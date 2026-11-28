@@ -27,6 +27,8 @@ jobs:
     services:
       qdrant:
         image: qdrant/qdrant@sha256:241edb9d7778327516ef218f8c74e1bd61b5ea42cd4f193cb8d0896199705636
+        ports:
+          - 6333:6333
         options: --workdir /qdrant --entrypoint /qdrant/entrypoint.sh --cpus 1 --memory 256m --tmpfs /qdrant/storage:rw,size=128m
       # Disposable PostgreSQL 16 + pgvector (one per shard job) for every live test module the sharded suite step runs:
       # tests/test_f114_live_drills.py, test_migration_runner_live.py, test_store_roles_live.py,
@@ -45,14 +47,15 @@ jobs:
       # erasure drill's prepared-transaction and replication-slot horizon tests run instead of skipping.
       postgres:
         image: pgvector/pgvector@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+        ports:
+          - 5432:5432
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_INITDB_ARGS: "-c max_connections=400 -c max_prepared_transactions=4 -c wal_level=logical"
         options: --cpus 2 --memory 1536m --shm-size 256m --tmpfs /var/lib/postgresql/data:rw,size=512m
     env:
-      RB_TEST_QDRANT: http://qdrant:6333
-      RB_TEST_PG_SERVICE_HOST: postgres
-      RB_TEST_PG_DSN: host=postgres port=5432 user=postgres dbname=postgres
+      RB_TEST_QDRANT: http://127.0.0.1:6333
+      RB_TEST_PG_DSN: host=127.0.0.1 port=5432 user=postgres dbname=postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -100,6 +103,25 @@ jobs:
                       raise
                   time.sleep(.5)
           PY
+      - name: Pin PostgreSQL 16 client tools for backup/restore drills
+        run: |
+          set -euo pipefail
+          PG_CID=$(docker ps --filter "publish=5432" --format "{{.ID}}" | head -n1)
+          if [ -z "$PG_CID" ]; then
+            docker ps --no-trunc >&2
+            echo "ERROR: could not find running PostgreSQL 16 service container" >&2
+            exit 1
+          fi
+          for tool in psql pg_dump pg_restore; do
+            sudo tee "/usr/local/bin/$tool" >/dev/null <<EOF
+          #!/usr/bin/env bash
+          exec docker exec -i "$PG_CID" "$tool" "\$@"
+          EOF
+            sudo chmod 0755 "/usr/local/bin/$tool"
+          done
+          env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} pg_dump --version | grep -F "16."
+          env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} pg_restore --version | grep -F "16."
+          env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} psql --version | grep -F "16."
       - name: Require isolated PostgreSQL 16 + pgvector readiness
         run: |
           .venv/bin/python - <<'PY'
