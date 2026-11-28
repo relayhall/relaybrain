@@ -112,18 +112,16 @@ jobs:
             echo "ERROR: could not find running PostgreSQL 16 service container" >&2
             exit 1
           fi
-          mkdir -p "$RUNNER_TEMP/pg16-bin"
           for tool in psql pg_dump pg_restore; do
-            cat > "$RUNNER_TEMP/pg16-bin/$tool" <<EOF
+            sudo tee "/usr/local/bin/$tool" >/dev/null <<EOF
           #!/usr/bin/env bash
           exec docker exec -i "$PG_CID" "$tool" "\$@"
           EOF
-            chmod +x "$RUNNER_TEMP/pg16-bin/$tool"
+            sudo chmod 0755 "/usr/local/bin/$tool"
           done
-          echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/pg16-bin/pg_dump" --version
-          "$RUNNER_TEMP/pg16-bin/pg_restore" --version
-          "$RUNNER_TEMP/pg16-bin/psql" --version
+          env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} pg_dump --version | grep -F "16."
+          env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} pg_restore --version | grep -F "16."
+          env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} psql --version | grep -F "16."
       - name: Require isolated PostgreSQL 16 + pgvector readiness
         run: |
           .venv/bin/python - <<'PY'
