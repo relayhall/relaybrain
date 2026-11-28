@@ -105,13 +105,25 @@ jobs:
           PY
       - name: Pin PostgreSQL 16 client tools for backup/restore drills
         run: |
-          if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ] || [ ! -x /usr/lib/postgresql/16/bin/pg_restore ] || [ ! -x /usr/lib/postgresql/16/bin/psql ]; then
-            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends postgresql-client-16
+          set -euo pipefail
+          PG_CID=$(docker ps --filter "publish=5432" --format "{{.ID}}" | head -n1)
+          if [ -z "$PG_CID" ]; then
+            docker ps --no-trunc >&2
+            echo "ERROR: could not find running PostgreSQL 16 service container" >&2
+            exit 1
           fi
-          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
-          /usr/lib/postgresql/16/bin/pg_dump --version
-          /usr/lib/postgresql/16/bin/pg_restore --version
-          /usr/lib/postgresql/16/bin/psql --version
+          mkdir -p "$RUNNER_TEMP/pg16-bin"
+          for tool in psql pg_dump pg_restore; do
+            cat > "$RUNNER_TEMP/pg16-bin/$tool" <<EOF
+          #!/usr/bin/env bash
+          exec docker exec -i "$PG_CID" "$tool" "\$@"
+          EOF
+            chmod +x "$RUNNER_TEMP/pg16-bin/$tool"
+          done
+          echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/pg16-bin/pg_dump" --version
+          "$RUNNER_TEMP/pg16-bin/pg_restore" --version
+          "$RUNNER_TEMP/pg16-bin/psql" --version
       - name: Require isolated PostgreSQL 16 + pgvector readiness
         run: |
           .venv/bin/python - <<'PY'
