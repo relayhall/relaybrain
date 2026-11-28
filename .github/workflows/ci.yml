@@ -103,6 +103,15 @@ jobs:
                       raise
                   time.sleep(.5)
           PY
+      - name: Pin PostgreSQL 16 client tools for backup/restore drills
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ] || [ ! -x /usr/lib/postgresql/16/bin/pg_restore ] || [ ! -x /usr/lib/postgresql/16/bin/psql ]; then
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends postgresql-client-16
+          fi
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          /usr/lib/postgresql/16/bin/pg_dump --version
+          /usr/lib/postgresql/16/bin/pg_restore --version
+          /usr/lib/postgresql/16/bin/psql --version
       - name: Require isolated PostgreSQL 16 + pgvector readiness
         run: |
           .venv/bin/python - <<'PY'
