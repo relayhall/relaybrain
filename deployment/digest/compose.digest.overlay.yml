@@ -1,0 +1,43 @@
+# relaybrain-digest (document door design 7.3 and 11): the supervisor and its per-request workers.
+# No store, staging, data, configuration or credential volume is mounted here: the digester receives one read-only
+# descriptor per request over its socket. The socket volume is shared with relaybrain-api and the ingest worker.
+# Each worker slot has its own uid (DIGEST_UID_BASE + slot) and its own 256 MiB tmpfs owned by that uid, mode 0700;
+# the supervisor runs as root WITHOUT any capability but SETUID and SETGID (it cannot read, signal or delete anything
+# of a slot uid; the slot reaper does that as the slot). init: true reaps orphaned worker children.
+services:
+  relaybrain-digest:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.digest
+    image: relaybrain-digest:local
+    user: "0:0"
+    init: true
+    network_mode: none
+    ipc: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    # 3 slot uids x RLIMIT_NPROC 32, the supervisor's threads (main, accept, one per active or queued connection),
+    # one reaper per slot and init: 113 at most (tests/test_digester.py tasks_needed)
+    pids_limit: 128
+    mem_limit: 2688m
+    environment:
+      DIGEST_UID_BASE: "64100"
+      RB_DIGEST_PROBE_SLOTS: "2"
+      RB_DIGEST_DIGEST_SLOTS: "1"
+      # no slot uid may be the core's PUID or the owner of the CAS files and credentials (the supervisor refuses)
+      RB_DIGEST_FORBIDDEN_UIDS: "${RELAYBRAIN_PUID:?set RELAYBRAIN_PUID},${RELAYBRAIN_CAS_OWNER_UID:?set RELAYBRAIN_CAS_OWNER_UID}"
+    tmpfs:
+      - /work/0:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=64100,gid=64100
+      - /work/1:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=64101,gid=64101
+      - /work/2:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=64102,gid=64102
+    volumes:
+      - relaybrain-digest-sock:/run/relaybrain-digest
+
+volumes:
+  relaybrain-digest-sock: {}

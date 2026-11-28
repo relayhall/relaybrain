@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "relaybrain"
+version = "0.1.0b1"
+description = "Governed knowledge source and document engine for RelayHall"
+requires-python = ">=3.10"
+license = "MIT"
+readme = "README.md"
+dependencies = ["fastmcp==4.0.3", "PyJWT==2.13.0", "cryptography==50.0.1", "uvicorn==0.52.4", "jsonschema==4.26.0"]
+
+[project.optional-dependencies]
+fabric = []
+fts = []
+connectors = []
+pg = ["psycopg==3.3.6", "psycopg-binary==3.3.6", "psycopg-pool==3.3.3"]
+
+[project.scripts]
+relaybrain = "relaybrain.__main__:main"
+relaybrain-source = "relaybrain.runtime:main"
+relaybrain-pg-source = "relaybrain.runtime_pg_service:main"
+relaybrain-pg-lifecycle = "relaybrain.runtime_pg_lifecycle:main"
+relaybrain-pg-ingest = "relaybrain.runtime_pg_ingest:main"
+relaybrain-pg-migrate = "relaybrain.foundation.postgres.migration_runner:main"
+relaybrain-legacy-areas = "relaybrain.legacy_areas:main"
+relaybrain-clockd = "relaybrain.clockd:main"
+relaybrain-digest = "relaybrain.digester:main"
+relaybrain-container = "relaybrain.container:main"
+relaybrain-timing-harness = "relaybrain.timing_harness:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+relaybrain = ["licenses/*.txt", "contracts/*.json", "foundation/postgres/sql/*.sql", "foundation/postgres/sql/*.json"]

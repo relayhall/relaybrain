@@ -1,0 +1,114 @@
+{
+  "1": {
+    "file": "0001_authority.sql",
+    "sha256": "580634960107effee71bee155f2ef3ef68a752360de0cf3a49966f1205d4d70a"
+  },
+  "2": {
+    "file": "0002_lifecycle.sql",
+    "sha256": "f94144c679e5e1568c25528f1ecedc06b0f07bcd3cb327fd4867e08689db0ca9"
+  },
+  "3": {
+    "file": "0003_access.sql",
+    "sha256": "b6d315ee9ecf6f776ae807fd72e9f5be9e7e3d56d7dafdd03507264a13fa540d"
+  },
+  "4": {
+    "file": "0004_channel_samples.sql",
+    "sha256": "05d270eb993341549bcba07adab79505745d9342c20da95acdb6616390603671"
+  },
+  "5": {
+    "file": "0005_lifecycle_capabilities.sql",
+    "sha256": "a30d259c2f8908a1721e57467324041c77a97f54086dbe477323e25b52c36a08"
+  },
+  "6": {
+    "file": "0006_channel_capability.sql",
+    "sha256": "c6521deca70718cfb6b2ae9b52b6170c4780b9e3505bf799838a9ebe0d7dc596"
+  },
+  "7": {
+    "file": "0007_native_capabilities.sql",
+    "sha256": "ef743aa7c25504dae1d9e877d436a8e02d81efe35874dcb8599f5a988e27b972"
+  },
+  "8": {
+    "file": "0008_lexical_capability.sql",
+    "sha256": "ad4b7dfdea0fe732e7799a6f71da148dc34e05038db643dbb897893788b52215"
+  },
+  "9": {
+    "file": "0009_content_and_jobs.sql",
+    "sha256": "df09e41f5c021f3ff4a12ef79d257d37859bf15ee82b9a53c73efe2d5ba34ae5"
+  },
+  "10": {
+    "file": "0010_provider_configs.sql",
+    "sha256": "77a3c6ceccc05bd9055841b68277535038d99372806685e505ec9f208840ba96"
+  },
+  "11": {
+    "file": "0011_generations.sql",
+    "sha256": "811c1888e89468b3281039abe3a4975caf9a0ad50bf05dcd06eb0bfe975c43bd"
+  },
+  "12": {
+    "file": "0012_revisions_and_chunks.sql",
+    "sha256": "524c52d8dc0fdc0751363671239665fed85a0e883a0e086eb63572f3b5e12ae5"
+  },
+  "13": {
+    "file": "0013_projections.sql",
+    "sha256": "66105b3f6f68c292f972b3ee71c417c95f1f7171f942a58dafb5b2b439e70f12"
+  },
+  "14": {
+    "file": "0014_erasure.sql",
+    "sha256": "7497cb516b02eaacfddf24ff9bc43b035cd970c25b7e3a87727e235d72ca115e"
+  },
+  "15": {
+    "file": "0015_rollback_verifier.sql",
+    "sha256": "888b626a7c54933c9d362d1415274efad344228eaad5a0b9dd49b0721a37d37e"
+  },
+  "16": {
+    "file": "0016_vector_search.sql",
+    "sha256": "66b20d0c1b4c27af4ea2be9785872f34e497b521db713ebff693ed24e5fa4092"
+  },
+  "17": {
+    "file": "0017_notes.sql",
+    "sha256": "6b7613442f98863ecc2e921b00d91962230f24ce15c2893ef5f4c2daf3dd97e5"
+  },
+  "18": {
+    "file": "0018_lexical_chunks.sql",
+    "sha256": "e23eaa2c815506c5cb40f56fbf50131dc38b88c3697cc2c5d3df2bb90e8e2009"
+  },
+  "19": {
+    "file": "0019_governor.sql",
+    "sha256": "81ab41b73f76cc006c85beb05003605adb016890faa04e0f156bd0f8997ec5e7"
+  },
+  "20": {
+    "file": "0020_note_neighbourhood.sql",
+    "sha256": "4fd9b319855dea05f2e42ccb44f485ff58aa0cc4472196c3668dc17e20cc33a1"
+  },
+  "21": {
+    "file": "0021_proposal_byte_length.sql",
+    "sha256": "a550a5d6676347f20bd9751a261e085dd34628de239cf4ec48519b0666a1ab2c"
+  },
+  "22": {
+    "file": "0022_documents.sql",
+    "sha256": "88d24e7782f06da42773bb3da00b9e3d83934ba55d44b953e2645a444f6f6340"
+  },
+  "23": {
+    "file": "0023_documents_ingest_door.sql",
+    "sha256": "9d444892b353970a31ddb9030e6495df2bb03b590b6e8be76b2055c1bdbf5f51"
+  },
+  "24": {
+    "file": "0024_governor_basis_kind.sql",
+    "sha256": "d7da2765c65237953678635e2573019f1a17ad2595028cfccacc7ad6b361867d"
+  },
+  "25": {
+    "file": "0025_lifecycle_schema_v2_group_spaces.sql",
+    "sha256": "663b58bc4957e9b2f7b9757e6309f7f2a5be523e9d6c85d3da72f23998022631"
+  },
+  "26": {
+    "file": "0026_group_and_public_compartments.sql",
+    "sha256": "6476259647d3a16d8541fe2b2c68a295d09201cdfbc5241dfd4fbcf641eaa7b3"
+  },
+  "27": {
+    "file": "0027_pg_cutover_parity_and_audit_archive.sql",
+    "sha256": "aba989395b84faa8482f5db8dd08b47140e8d327251fabb5daa1809e925a0825"
+  },
+  "28": {
+    "file": "0028_codemap_foundations.sql",
+    "sha256": "501be7091c787cc060906ac3c492878d46b9af594a804490f5a165860887143f"
+  }
+}

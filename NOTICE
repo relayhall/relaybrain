@@ -1,0 +1,37 @@
+RelayBrain
+Copyright 2026 RelayHall contributors.
+
+No third-party source is vendored in this bootstrap. Future incorporated Apache-2.0 material must retain its required licence and NOTICE attribution.
+
+Runtime FastMCP/fastmcp-slim4.0.3: Jeremiah Lowin and Nate Nowack; Apache-2.0. Upstream licence and provenance are bundled in relaybrain/licenses. No dependency source modified or vendored.
+
+PostgreSQL client (default store, design C4): psycopg 3.3.6, psycopg-binary 3.3.6 and psycopg-pool 3.3.3, Daniele Varrazzo and The Psycopg Team; LGPL-3.0-only. These three distributions are the only ones admitted under a licence outside allowed_licenses, through the licence_exceptions block of dependency-policy.json (name, version, licence and licence-file sha256 must all match). They are used unmodified, as separately installed distributions, at the versions and hashes pinned in requirements-ci.txt; RelayBrain imports them and links nothing into its own code. The GNU Lesser General Public License 3.0 and the GNU General Public License 3.0 it supplements are shipped in relaybrain/licenses (LGPL-3.0.txt, GPL-3.0.txt).
+
+Corresponding source of each LGPL distribution, offered with any image or bundle that redistributes it: the PyPI source distribution of the same version, mirrored beside that image or bundle:
+- psycopg 3.3.6: psycopg-3.3.6.tar.gz, sha256 c081f2250df751a943036e42db6df4571c66cd0aabe8291a7a506512b12007d2
+- psycopg-pool 3.3.3: psycopg_pool-3.3.3.tar.gz, sha256 df87b5d9d0ad7db37f6cdad4fa8ce113d250f5997f6db38e9a99192fb67f9e1d
+- psycopg-binary 3.3.6 is the compiled form of psycopg-c 3.3.6: psycopg_c-3.3.6.tar.gz, sha256 29c568426ad61c1b702c7d73505c43ca2c9fc5d97a8431d8d9049e731e319ff8
+
+psycopg-binary also bundles native libraries (libpq and the libraries it links: OpenSSL, MIT Kerberos, OpenLDAP, Cyrus SASL and others) under psycopg_binary.libs/. The SBOM (scripts/build_sbom.py) lists each one by file and sha256, and deployment/sbom/native-libraries-review.json records their N8 licence review:
+- libpq-e9b5c9ac.so.5.18 (sha256 adee4abe45a36e8f147b15e08aceca893c255dfd4133a047884807931ca8046d): PostgreSQL 18 client library (PostgreSQL License)
+- libssl-8bd944e8.so.3 (sha256 ef566b112dc7532a689c07de999c16efda3b4872df0c9d011bdcf00b94dd8a2e) and libcrypto-2d1629ee.so.3 (sha256 ac767da23afff24a34a1a86e6464f65ff45c8e3374850c117c1cffbfcd879da0): OpenSSL 3 (Apache-2.0)
+- libgssapi_krb5-497db0c6.so.2.2, libkrb5-fcafa220.so.3.3, libk5crypto-b1f99d5c.so.3.1, libkrb5support-d0bcff84.so.0.1, libcom_err-2abe824b.so.2.1: MIT Kerberos 5 (MIT)
+- libldap-7c3a4b12.so.2.0.200 and liblber-a44a5afb.so.2.0.200: OpenLDAP (OLDAP-2.8)
+- libsasl2-84219a89.so.3.0.0: Cyrus SASL (BSD-4-Clause-UC)
+- libpcre-9513aab5.so.1.2.0: PCRE (BSD-3-Clause)
+- libselinux-0922c95c.so.1: SELinux userspace library (LicenseRef-Public-Domain)
+- libcrypt-bc2db45e.so.1 (libxcrypt, https://github.com/besser82/libxcrypt) and libkeyutils-dfe70bd6.so.1.5 (Linux keyutils, https://git.kernel.org/pub/scm/linux/kernel/git/dhowells/keyutils.git): LGPL-2.1-or-later unmodified shared libraries, source mirrored beside any redistributed image (deployment/sbom/source-offer.json).
+
+Digester image MPL-2.0 distributions (dependency-policy.digest.json): certifi 2026.10.18 (MPL-2.0) and tqdm 4.70.1 (MPL-2.0 AND MIT). These distributions are used unmodified at the versions and wheel hashes pinned in requirements-digest.txt, and allowed_licenses in dependency-policy.json is unchanged. Under Mozilla Public License 2.0 section 3.2(a), the corresponding source code of each unmodified distribution is available from upstream PyPI and mirrored beside any redistributed digester image:
+- certifi 2026.10.18: https://pypi.org/project/certifi/2026.10.18/ (wheel sha256 73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62)
+- tqdm 4.70.1: https://pypi.org/project/tqdm/4.70.1/ (wheel sha256 c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73)
+
+Digester image native libraries and system packages (deployment/digester/sbom.digest.json, deployment/sbom/native-libraries-review.json):
+- pypdfium2 5.14.0 (BSD-3-Clause, Apache-2.0) bundling pypdfium2_raw/libpdfium.so (sha256 fd4de9f91f183476d04b1bc3fd17dacd95aba349c55d2c376512d95e082b441e, Chromium PDFium under Apache-2.0 and permissive bundled BUILD_LICENSES)
+- pillow 12.3.0 (MIT-CMU) bundling 18 permissive codec libraries under pillow.libs/ (libavif, libbrotli*, libfreetype under FTL, libharfbuzz, libjpeg-turbo, liblcms2, liblzma, libopenjp2, libpng16, libsharpyuv, libtiff, libwebp*, libXau, libxcb, libzstd)
+- lxml 6.1.3 (BSD-3-Clause) bundling libxml2, libxslt, libexslt (MIT), zlib (Zlib), and GNU libiconv (LGPL-2.1-only, https://www.gnu.org/software/libiconv/)
+- Debian runtime OCR packages tesseract-ocr 5.3.0-2 and tesseract-ocr-eng 1:4.1.0-2 (Apache-2.0) and Leptonica liblept5 (BSD-2-Clause).
+
+Clock daemon artifact (deployment/sbom/sbom.clockd.json): relaybrain-clockd and the static C helper scripts/clock_probe.c (sha256 c1e092298e779fb2ec05ef06535532e7b5f5ebd92aa05e53ff24f22dc7acd4dd; MIT).
+
+Database image (deployment/sbom/sbom.pgvector.json): pgvector/pgvector:0.8.7-pg16@sha256:f1447071e6c8449dcf4056aa0994c81d3566ce5ee232de36b04dc25696a116dd (PostgreSQL 16.15 and pgvector 0.8.7; PostgreSQL License).

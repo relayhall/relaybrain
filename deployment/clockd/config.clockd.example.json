@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "socket_dir": "/run/relaybrain-clockd",
+  "helper": "/usr/local/lib/relaybrain/clock_probe",
+  "helper_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "compose": {
+    "project": "relayhall",
+    "service": "relaybrain-pg",
+    "network": "relaybrain-internal",
+    "projects": ["relayhall"]
+  }
+}

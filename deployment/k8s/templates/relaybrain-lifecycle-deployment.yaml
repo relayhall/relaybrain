@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relaybrain-pg-lifecycle
+  labels:
+    app: relaybrain-pg-lifecycle
+spec:
+  # Active + warm standby using pg_try_advisory_lock(self._key); max 4 replicas per provision-k8s.sql
+  replicas: {{ .Values.relaybrain.lifecycle.replicas }}
+  selector:
+    matchLabels:
+      app: relaybrain-pg-lifecycle
+  template:
+    metadata:
+      labels:
+        app: relaybrain-pg-lifecycle
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1002
+        runAsGroup: 1002
+        fsGroup: 1002
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-secrets
+          image: {{ .Values.relaybrain.lifecycle.image }}
+          command:
+            - python3
+            - -c
+            - |
+              import os, pathlib
+              src = pathlib.Path("/run/rb/secrets-src")
+              dst = pathlib.Path("/run/rb/secrets")
+              for p in sorted(src.iterdir()):
+                  if not p.name.startswith(".") and p.is_file():
+                      t = dst / p.name
+                      t.unlink(missing_ok=True)
+                      fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+                      with os.fdopen(fd, "wb") as handle:
+                          handle.write(p.read_bytes())
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: secrets-src
+              mountPath: /run/rb/secrets-src
+              readOnly: true
+            - name: secrets
+              mountPath: /run/rb/secrets
+      containers:
+        - name: lifecycle
+          image: {{ .Values.relaybrain.lifecycle.image }}
+          args: ["relaybrain-pg-lifecycle", "--config", "/etc/relaybrain/lifecycle.json"]
+          ports:
+            - name: health
+              containerPort: {{ .Values.relaybrain.lifecycle.port }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: health
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/relaybrain
+              readOnly: true
+            - name: secrets
+              mountPath: /run/rb/secrets
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: relaybrain-lifecycle-config
+        - name: secrets-src
+          secret:
+            secretName: relaybrain-lifecycle-secrets
+            defaultMode: 0440
+        - name: secrets
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

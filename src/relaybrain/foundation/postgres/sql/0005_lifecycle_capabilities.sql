@@ -1,0 +1,203 @@
+-- UNREGISTERED REVIEW TEMPLATE. Install only in a disposable reviewed fixture.
+-- Created by migration owner; roles.sql transfers only function ownership to
+-- dedicated nonlogin capability owner. Mapping/table ownership stays separate.
+CREATE TABLE rb_authority.lifecycle_logins(
+ login_name name PRIMARY KEY,
+ deployment_id uuid NOT NULL REFERENCES rb_authority.deployments(id),
+ expected_config text NOT NULL CHECK(expected_config ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+ minimum_lifetime integer NOT NULL CHECK(minimum_lifetime BETWEEN 1 AND 60)
+);
+REVOKE ALL ON rb_authority.lifecycle_logins FROM PUBLIC;
+
+CREATE FUNCTION rb_authority.lifecycle_shape(v jsonb, names text[]) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $fn$
+ SELECT jsonb_typeof(v)='object' AND
+ (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(v) k)=
+ (SELECT array_agg(k ORDER BY k) FROM unnest(names) k)
+$fn$;
+CREATE FUNCTION rb_authority.lifecycle_text(v jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $fn$
+ SELECT jsonb_typeof(v)='string' AND length(v #>> '{}') BETWEEN 1 AND 256
+$fn$;
+
+CREATE FUNCTION rb_authority.lifecycle_deny() RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+DECLARE dep uuid;
+BEGIN
+ SELECT deployment_id INTO dep FROM rb_authority.lifecycle_logins WHERE login_name=session_user;
+ IF dep IS NULL THEN RAISE EXCEPTION 'unbound lifecycle login' USING ERRCODE='42501'; END IF;
+ PERFORM 1 FROM rb_authority.deployments WHERE id=dep FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'missing deployment' USING ERRCODE='23514'; END IF;
+ UPDATE rb_authority.deployments SET denied=true,acl_epoch=acl_epoch+CASE WHEN denied THEN 0 ELSE 1 END WHERE id=dep;
+ RETURN true;
+END $fn$;
+
+CREATE FUNCTION rb_authority.lifecycle_apply(payload jsonb,token_digest text,expected_config text,minimum_lifetime integer)
+RETURNS TABLE(generation bigint,replayed boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+DECLARE cfg record; old record; gen bigint; issued timestamptz; expiry timestamptz;
+ item jsonb; g jsonb; cid uuid; epoch bigint; n bigint; kind_value text; managed boolean;
+BEGIN
+ SELECT * INTO cfg FROM rb_authority.lifecycle_logins WHERE login_name=session_user;
+ IF NOT FOUND THEN RAISE EXCEPTION 'unbound lifecycle login' USING ERRCODE='42501'; END IF;
+ SELECT d.*,cp.snapshot_digest,cp.last_iat,cp.source_config_version,cp.initialized INTO old
+ FROM rb_authority.deployments d JOIN rb_authority.lifecycle_checkpoints cp ON cp.deployment_id=d.id
+ WHERE d.id=cfg.deployment_id FOR UPDATE OF d,cp;
+ IF NOT FOUND THEN RAISE EXCEPTION 'missing bootstrap' USING ERRCODE='23514'; END IF;
+ IF expected_config IS DISTINCT FROM cfg.expected_config OR minimum_lifetime IS DISTINCT FROM cfg.minimum_lifetime
+ OR token_digest IS NULL OR token_digest !~ '^[0-9a-f]{64}$' OR octet_length(payload::text)>8388608
+ OR NOT COALESCE(rb_authority.lifecycle_shape(payload,ARRAY['schema_version','iss','aud','iat','exp','generation','complete','source_config_version','accounts','projects','groups','personal_consents','actor_ref']),false)
+ THEN RAISE EXCEPTION 'snapshot admission' USING ERRCODE='23514'; END IF;
+ IF payload->'schema_version'<>'1'::jsonb OR payload->'complete'<>'true'::jsonb
+ OR payload->>'iss' IS DISTINCT FROM old.issuer OR payload->>'aud' IS DISTINCT FROM old.audience
+ OR payload->>'source_config_version' IS DISTINCT FROM cfg.expected_config
+ OR jsonb_typeof(payload->'source_config_version')<>'string'
+ OR NOT COALESCE(rb_authority.lifecycle_text(payload->'actor_ref'),false)
+ THEN RAISE EXCEPTION 'snapshot identity' USING ERRCODE='23514'; END IF;
+ FOREACH kind_value IN ARRAY ARRAY['iat','exp','generation'] LOOP
+  IF jsonb_typeof(payload->kind_value)<>'number' OR (payload->>kind_value)!~ '^-?[0-9]+$'
+  THEN RAISE EXCEPTION 'integer required' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ gen=(payload->>'generation')::bigint;
+ issued=to_timestamp((payload->>'iat')::double precision);expiry=to_timestamp((payload->>'exp')::double precision);
+ IF gen NOT BETWEEN 1 AND 9007199254740991 OR expiry-issued<make_interval(secs=>cfg.minimum_lifetime)
+ OR expiry-issued>interval '60 seconds' OR issued>clock_timestamp()+interval '10 seconds' OR expiry<=clock_timestamp()
+ THEN RAISE EXCEPTION 'snapshot time' USING ERRCODE='23514'; END IF;
+ FOREACH kind_value IN ARRAY ARRAY['accounts','projects','groups','personal_consents'] LOOP
+  IF jsonb_typeof(payload->kind_value)<>'array' THEN RAISE EXCEPTION 'array required' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ IF jsonb_array_length(payload->'accounts')+jsonb_array_length(payload->'projects')+jsonb_array_length(payload->'groups')>10000
+ THEN RAISE EXCEPTION 'entity cap' USING ERRCODE='23514'; END IF;
+ n=jsonb_array_length(payload->'personal_consents');
+ FOR item IN SELECT value FROM jsonb_array_elements(payload->'accounts') LOOP
+  IF NOT COALESCE(rb_authority.lifecycle_shape(item,ARRAY['id','assertion_sub','label','active'])
+   AND rb_authority.lifecycle_text(item->'id') AND rb_authority.lifecycle_text(item->'assertion_sub')
+   AND rb_authority.lifecycle_text(item->'label') AND jsonb_typeof(item->'active')='boolean',false)
+  THEN RAISE EXCEPTION 'account shape' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ FOR item IN SELECT value FROM jsonb_array_elements(payload->'groups') LOOP
+  IF NOT COALESCE(rb_authority.lifecycle_shape(item,ARRAY['id','assertion_grp','active'])
+   AND rb_authority.lifecycle_text(item->'id') AND rb_authority.lifecycle_text(item->'assertion_grp')
+   AND jsonb_typeof(item->'active')='boolean',false)
+  THEN RAISE EXCEPTION 'group shape' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ FOR item IN SELECT value FROM jsonb_array_elements(payload->'projects') LOOP
+  IF NOT COALESCE(rb_authority.lifecycle_shape(item,ARRAY['id','label','active','grants'])
+   AND rb_authority.lifecycle_text(item->'id') AND rb_authority.lifecycle_text(item->'label')
+   AND jsonb_typeof(item->'active')='boolean' AND jsonb_typeof(item->'grants')='array',false)
+  THEN RAISE EXCEPTION 'project shape' USING ERRCODE='23514'; END IF;
+  n=n+jsonb_array_length(item->'grants');
+  FOR g IN SELECT value FROM jsonb_array_elements(item->'grants') LOOP
+   IF NOT COALESCE(rb_authority.lifecycle_shape(g,ARRAY['subject_type','subject_id','operation','consent_ref'])
+    AND g->>'subject_type' IN ('user','group') AND g->>'operation' IN ('read','write')
+    AND rb_authority.lifecycle_text(g->'subject_id') AND rb_authority.lifecycle_text(g->'consent_ref'),false)
+   OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(payload->CASE WHEN g->>'subject_type'='user' THEN 'accounts' ELSE 'groups' END) x WHERE x->>'id'=g->>'subject_id')
+   THEN RAISE EXCEPTION 'grant shape/reference' USING ERRCODE='23514'; END IF;
+  END LOOP;
+ END LOOP;
+ IF n>100000 THEN RAISE EXCEPTION 'grant cap' USING ERRCODE='23514'; END IF;
+ FOR g IN SELECT value FROM jsonb_array_elements(payload->'personal_consents') LOOP
+  IF NOT COALESCE(rb_authority.lifecycle_shape(g,ARRAY['owner_id','reader_id','consent_ref']) AND rb_authority.lifecycle_text(g->'consent_ref')
+   AND rb_authority.lifecycle_text(g->'owner_id') AND rb_authority.lifecycle_text(g->'reader_id'),false)
+   OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(payload->'accounts') x WHERE x->>'id'=g->>'owner_id')
+   OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(payload->'accounts') x WHERE x->>'id'=g->>'reader_id')
+  THEN RAISE EXCEPTION 'consent reference' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ FOREACH kind_value IN ARRAY ARRAY['accounts','projects','groups'] LOOP
+  IF EXISTS(SELECT 1 FROM jsonb_array_elements(payload->kind_value) x GROUP BY x->>'id' HAVING count(*)>1)
+  THEN RAISE EXCEPTION 'duplicate identity' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(payload->'accounts') x GROUP BY x->>'assertion_sub' HAVING count(*)>1)
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(payload->'groups') x GROUP BY x->>'assertion_grp' HAVING count(*)>1)
+ THEN RAISE EXCEPTION 'duplicate assertion' USING ERRCODE='23514'; END IF;
+ IF gen<old.authority_generation OR (old.last_iat IS NOT NULL AND issued<old.last_iat-interval '10 seconds')
+ OR (old.initialized AND old.source_config_version IS DISTINCT FROM cfg.expected_config)
+ THEN RAISE EXCEPTION 'checkpoint rollback/config' USING ERRCODE='23514'; END IF;
+ IF gen=old.authority_generation THEN
+  IF NOT old.initialized OR token_digest IS DISTINCT FROM old.snapshot_digest OR old.authority_expires_at<=clock_timestamp()
+  THEN RAISE EXCEPTION 'replay conflict/expiry' USING ERRCODE='23514'; END IF;
+  UPDATE rb_authority.deployments SET denied=false WHERE id=cfg.deployment_id;
+  RETURN QUERY SELECT gen,true; RETURN;
+ END IF;
+ FOR item IN SELECT value FROM jsonb_array_elements(payload->'accounts') LOOP
+  IF EXISTS(SELECT 1 FROM rb_authority.principal_bindings WHERE deployment_id=cfg.deployment_id AND
+   ((principal_id=item->>'id' AND assertion_subject<>item->>'assertion_sub') OR
+    (assertion_subject=item->>'assertion_sub' AND principal_id<>item->>'id')))
+  THEN RAISE EXCEPTION 'principal rebind' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ FOR item IN SELECT value FROM jsonb_array_elements(payload->'groups') LOOP
+  IF EXISTS(SELECT 1 FROM rb_authority.group_bindings WHERE deployment_id=cfg.deployment_id AND
+   ((group_id=item->>'id' AND assertion_group<>item->>'assertion_grp') OR
+    (assertion_group=item->>'assertion_grp' AND group_id<>item->>'id')))
+  THEN RAISE EXCEPTION 'group rebind' USING ERRCODE='23514'; END IF;
+ END LOOP;
+ epoch=old.mapping_epoch+1;
+ UPDATE rb_authority.principal_bindings SET active=false,mapping_version=epoch WHERE deployment_id=cfg.deployment_id;
+ UPDATE rb_authority.group_bindings SET active=false WHERE deployment_id=cfg.deployment_id;
+ UPDATE rb_authority.compartments c SET state='disabled' WHERE c.deployment_id=cfg.deployment_id
+ AND EXISTS(SELECT 1 FROM rb_authority.managed_compartments m WHERE m.deployment_id=c.deployment_id AND m.compartment_id=c.id);
+ DELETE FROM rb_authority.compartment_grants WHERE deployment_id=cfg.deployment_id AND provenance='lifecycle';
+ FOR item IN SELECT value FROM jsonb_array_elements(payload->'accounts') LOOP
+  INSERT INTO rb_authority.principal_bindings VALUES(cfg.deployment_id,item->>'assertion_sub',item->>'id',(item->>'active')::boolean,epoch)
+  ON CONFLICT(deployment_id,assertion_subject) DO UPDATE SET active=excluded.active,mapping_version=excluded.mapping_version;
+ END LOOP;
+ FOR item IN SELECT value FROM jsonb_array_elements(payload->'groups') LOOP
+  INSERT INTO rb_authority.group_bindings VALUES(cfg.deployment_id,item->>'id',item->>'assertion_grp',(item->>'active')::boolean)
+  ON CONFLICT(deployment_id,group_id) DO UPDATE SET active=excluded.active;
+ END LOOP;
+ FOREACH kind_value IN ARRAY ARRAY['personal','project'] LOOP
+  FOR item IN SELECT value FROM jsonb_array_elements(payload->CASE WHEN kind_value='personal' THEN 'accounts' ELSE 'projects' END) LOOP
+   SELECT c.id,EXISTS(SELECT 1 FROM rb_authority.managed_compartments m WHERE m.deployment_id=c.deployment_id AND m.compartment_id=c.id)
+   INTO cid,managed FROM rb_authority.compartments c
+   WHERE c.deployment_id=cfg.deployment_id AND c.kind=kind_value AND c.stable_id=item->>'id';
+   IF FOUND AND NOT managed THEN RAISE EXCEPTION 'adoption refused' USING ERRCODE='23514'; END IF;
+   IF NOT FOUND THEN
+    cid=gen_random_uuid();
+    INSERT INTO rb_authority.compartments VALUES(cid,cfg.deployment_id,kind_value,item->>'id',item->>'label','pending');
+    INSERT INTO rb_authority.managed_compartments VALUES(cfg.deployment_id,cid);
+   END IF;
+   UPDATE rb_authority.compartments SET label=item->>'label',state=CASE WHEN (item->>'active')::boolean THEN 'active' ELSE 'disabled' END
+    WHERE id=cid AND deployment_id=cfg.deployment_id;
+   IF kind_value='personal' THEN
+    FOR g IN SELECT jsonb_build_object('subject_type','user','subject_id',item->>'id','operation',op,'consent_ref','owner')
+     FROM unnest(ARRAY['read','write']) op LOOP
+     INSERT INTO rb_authority.compartment_grants VALUES(cfg.deployment_id,cid,'user',g->>'subject_id',g->>'operation','lifecycle','owner',gen,g->>'subject_id',NULL)
+     ON CONFLICT(compartment_id,subject_type,subject_id,operation) DO NOTHING;
+    END LOOP;
+   ELSE
+    FOR g IN SELECT value FROM jsonb_array_elements(item->'grants') LOOP
+     INSERT INTO rb_authority.compartment_grants VALUES(cfg.deployment_id,cid,g->>'subject_type',g->>'subject_id',g->>'operation','lifecycle',g->>'consent_ref',gen,
+       CASE WHEN g->>'subject_type'='user' THEN g->>'subject_id' END,CASE WHEN g->>'subject_type'='group' THEN g->>'subject_id' END)
+     ON CONFLICT(compartment_id,subject_type,subject_id,operation) DO NOTHING;
+    END LOOP;
+   END IF;
+  END LOOP;
+ END LOOP;
+ FOR g IN SELECT value FROM jsonb_array_elements(payload->'personal_consents') LOOP
+  SELECT id INTO cid FROM rb_authority.compartments WHERE deployment_id=cfg.deployment_id AND kind='personal' AND stable_id=g->>'owner_id';
+  INSERT INTO rb_authority.compartment_grants VALUES(cfg.deployment_id,cid,'user',g->>'reader_id','read','lifecycle',g->>'consent_ref',gen,g->>'reader_id',NULL)
+  ON CONFLICT(compartment_id,subject_type,subject_id,operation) DO NOTHING;
+ END LOOP;
+ IF expiry<=clock_timestamp() THEN RAISE EXCEPTION 'expired during apply' USING ERRCODE='23514'; END IF;
+ UPDATE rb_authority.deployments SET authority_generation=gen,mapping_epoch=epoch,acl_epoch=acl_epoch+1,authority_expires_at=expiry,denied=false WHERE id=cfg.deployment_id;
+ UPDATE rb_authority.lifecycle_checkpoints SET snapshot_digest=token_digest,last_iat=issued,source_config_version=cfg.expected_config,initialized=true WHERE deployment_id=cfg.deployment_id;
+ RETURN QUERY SELECT gen,false;
+END $fn$;
+REVOKE ALL ON FUNCTION rb_authority.lifecycle_shape(jsonb,text[]),rb_authority.lifecycle_text(jsonb),
+ rb_authority.lifecycle_deny(),rb_authority.lifecycle_apply(jsonb,text,text,integer) FROM PUBLIC;
+
+
+-- Narrow additional capability: confirms only the caller's configured lease identity.
+CREATE FUNCTION rb_authority.lifecycle_matches_deployment(expected_deployment uuid) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+ SELECT EXISTS(SELECT 1 FROM rb_authority.lifecycle_logins
+   WHERE login_name=session_user AND deployment_id=expected_deployment)
+$fn$;
+REVOKE ALL ON FUNCTION rb_authority.lifecycle_matches_deployment(uuid) FROM PUBLIC;
+
+-- Additive privilege amendment only; historical migration 2 bytes remain unchanged.
+-- Deferred check fires after SECURITY DEFINER apply has returned. It must retain
+-- authority-table visibility without granting any SELECT to the runtime login.
+ALTER FUNCTION rb_authority.check_lifecycle_checkpoint() SECURITY DEFINER;
+ALTER FUNCTION rb_authority.check_lifecycle_checkpoint() SET search_path=pg_catalog;
+REVOKE ALL ON FUNCTION rb_authority.check_lifecycle_checkpoint() FROM PUBLIC;

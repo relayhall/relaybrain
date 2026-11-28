@@ -1,0 +1,2172 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "library",
+      "bom-ref": "pkg:pypi/relaybrain@0.1.0b1",
+      "name": "relaybrain",
+      "version": "0.1.0b1",
+      "purl": "pkg:pypi/relaybrain@0.1.0b1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/aiofile@3.9.0",
+      "name": "aiofile",
+      "version": "3.9.0",
+      "purl": "pkg:pypi/aiofile@3.9.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/annotated-types@0.8.0",
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "purl": "pkg:pypi/annotated-types@0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/anyio@4.15.1",
+      "name": "anyio",
+      "version": "4.15.1",
+      "purl": "pkg:pypi/anyio@4.15.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/attrs@26.1.0",
+      "name": "attrs",
+      "version": "26.1.0",
+      "purl": "pkg:pypi/attrs@26.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/authlib@1.8.0",
+      "name": "authlib",
+      "version": "1.8.0",
+      "purl": "pkg:pypi/authlib@1.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/backports.tarfile@1.2.0",
+      "name": "backports.tarfile",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/backports.tarfile@1.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/beartype@0.22.9",
+      "name": "beartype",
+      "version": "0.22.9",
+      "purl": "pkg:pypi/beartype@0.22.9",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/cachetools@7.1.8",
+      "name": "cachetools",
+      "version": "7.1.8",
+      "purl": "pkg:pypi/cachetools@7.1.8",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/caio@0.9.25",
+      "name": "caio",
+      "version": "0.9.25",
+      "purl": "pkg:pypi/caio@0.9.25",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/cffi@2.1.1",
+      "name": "cffi",
+      "version": "2.1.1",
+      "purl": "pkg:pypi/cffi@2.1.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT-0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/click@8.5.0",
+      "name": "click",
+      "version": "8.5.0",
+      "purl": "pkg:pypi/click@8.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/cryptography@50.0.1",
+      "name": "cryptography",
+      "version": "50.0.1",
+      "purl": "pkg:pypi/cryptography@50.0.1",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/cyclopts@4.25.2",
+      "name": "cyclopts",
+      "version": "4.25.2",
+      "purl": "pkg:pypi/cyclopts@4.25.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/dnspython@2.8.0",
+      "name": "dnspython",
+      "version": "2.8.0",
+      "purl": "pkg:pypi/dnspython@2.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/docstring-parser@0.18.0",
+      "name": "docstring-parser",
+      "version": "0.18.0",
+      "purl": "pkg:pypi/docstring-parser@0.18.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/email-validator@2.3.0",
+      "name": "email-validator",
+      "version": "2.3.0",
+      "purl": "pkg:pypi/email-validator@2.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Unlicense"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/exceptiongroup@1.3.1",
+      "name": "exceptiongroup",
+      "version": "1.3.1",
+      "purl": "pkg:pypi/exceptiongroup@1.3.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/fastmcp@4.0.3",
+      "name": "fastmcp",
+      "version": "4.0.3",
+      "purl": "pkg:pypi/fastmcp@4.0.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/fastmcp-slim@4.0.3",
+      "name": "fastmcp-slim",
+      "version": "4.0.3",
+      "purl": "pkg:pypi/fastmcp-slim@4.0.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/griffelib@2.3.0",
+      "name": "griffelib",
+      "version": "2.3.0",
+      "purl": "pkg:pypi/griffelib@2.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/h11@0.16.0",
+      "name": "h11",
+      "version": "0.16.0",
+      "purl": "pkg:pypi/h11@0.16.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/httpcore2@2.12.0",
+      "name": "httpcore2",
+      "version": "2.12.0",
+      "purl": "pkg:pypi/httpcore2@2.12.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/httpx2@2.12.0",
+      "name": "httpx2",
+      "version": "2.12.0",
+      "purl": "pkg:pypi/httpx2@2.12.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/idna@3.19",
+      "name": "idna",
+      "version": "3.19",
+      "purl": "pkg:pypi/idna@3.19",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/importlib-metadata@9.0.1",
+      "name": "importlib-metadata",
+      "version": "9.0.1",
+      "purl": "pkg:pypi/importlib-metadata@9.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jaraco.classes@3.4.0",
+      "name": "jaraco.classes",
+      "version": "3.4.0",
+      "purl": "pkg:pypi/jaraco.classes@3.4.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jaraco.context@6.1.2",
+      "name": "jaraco.context",
+      "version": "6.1.2",
+      "purl": "pkg:pypi/jaraco.context@6.1.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jaraco.functools@4.6.0",
+      "name": "jaraco.functools",
+      "version": "4.6.0",
+      "purl": "pkg:pypi/jaraco.functools@4.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jeepney@0.9.0",
+      "name": "jeepney",
+      "version": "0.9.0",
+      "purl": "pkg:pypi/jeepney@0.9.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/joserfc@1.7.5",
+      "name": "joserfc",
+      "version": "1.7.5",
+      "purl": "pkg:pypi/joserfc@1.7.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jsonref@1.1.0",
+      "name": "jsonref",
+      "version": "1.1.0",
+      "purl": "pkg:pypi/jsonref@1.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jsonschema@4.26.0",
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "purl": "pkg:pypi/jsonschema@4.26.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jsonschema-path@0.5.0",
+      "name": "jsonschema-path",
+      "version": "0.5.0",
+      "purl": "pkg:pypi/jsonschema-path@0.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/jsonschema-specifications@2025.9.1",
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "purl": "pkg:pypi/jsonschema-specifications@2025.9.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/keyring@25.7.0",
+      "name": "keyring",
+      "version": "25.7.0",
+      "purl": "pkg:pypi/keyring@25.7.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/markdown-it-py@4.2.0",
+      "name": "markdown-it-py",
+      "version": "4.2.0",
+      "purl": "pkg:pypi/markdown-it-py@4.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/mcp@2.2.0",
+      "name": "mcp",
+      "version": "2.2.0",
+      "purl": "pkg:pypi/mcp@2.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/mcp-types@2.2.0",
+      "name": "mcp-types",
+      "version": "2.2.0",
+      "purl": "pkg:pypi/mcp-types@2.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/mdurl@0.1.2",
+      "name": "mdurl",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/mdurl@0.1.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/more-itertools@11.1.0",
+      "name": "more-itertools",
+      "version": "11.1.0",
+      "purl": "pkg:pypi/more-itertools@11.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/openapi-pydantic@0.5.1",
+      "name": "openapi-pydantic",
+      "version": "0.5.1",
+      "purl": "pkg:pypi/openapi-pydantic@0.5.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/opentelemetry-api@1.44.0",
+      "name": "opentelemetry-api",
+      "version": "1.44.0",
+      "purl": "pkg:pypi/opentelemetry-api@1.44.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/packaging@26.3",
+      "name": "packaging",
+      "version": "26.3",
+      "purl": "pkg:pypi/packaging@26.3",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR BSD-2-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pathable@0.6.0",
+      "name": "pathable",
+      "version": "0.6.0",
+      "purl": "pkg:pypi/pathable@0.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pip@25.1.1",
+      "name": "pip",
+      "version": "25.1.1",
+      "purl": "pkg:pypi/pip@25.1.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "build"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/platformdirs@4.11.8",
+      "name": "platformdirs",
+      "version": "4.11.8",
+      "purl": "pkg:pypi/platformdirs@4.11.8",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg@3.3.6",
+      "name": "psycopg",
+      "version": "3.3.6",
+      "purl": "pkg:pypi/psycopg@3.3.6",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-3.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        },
+        {
+          "name": "relaybrain:licence-exception",
+          "value": "dependency-policy.json licence_exceptions (design C4): unmodified, pinned with hashes"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6",
+      "name": "psycopg-binary",
+      "version": "3.3.6",
+      "purl": "pkg:pypi/psycopg-binary@3.3.6",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-3.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        },
+        {
+          "name": "relaybrain:licence-exception",
+          "value": "dependency-policy.json licence_exceptions (design C4): unmodified, pinned with hashes"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-pool@3.3.3",
+      "name": "psycopg-pool",
+      "version": "3.3.3",
+      "purl": "pkg:pypi/psycopg-pool@3.3.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-3.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        },
+        {
+          "name": "relaybrain:licence-exception",
+          "value": "dependency-policy.json licence_exceptions (design C4): unmodified, pinned with hashes"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/py-key-value-aio@0.4.5",
+      "name": "py-key-value-aio",
+      "version": "0.4.5",
+      "purl": "pkg:pypi/py-key-value-aio@0.4.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pycparser@3.0",
+      "name": "pycparser",
+      "version": "3.0",
+      "purl": "pkg:pypi/pycparser@3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pydantic@2.13.5",
+      "name": "pydantic",
+      "version": "2.13.5",
+      "purl": "pkg:pypi/pydantic@2.13.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pydantic-core@2.46.5",
+      "name": "pydantic-core",
+      "version": "2.46.5",
+      "purl": "pkg:pypi/pydantic-core@2.46.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pydantic-settings@2.15.0",
+      "name": "pydantic-settings",
+      "version": "2.15.0",
+      "purl": "pkg:pypi/pydantic-settings@2.15.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pygments@2.21.0",
+      "name": "pygments",
+      "version": "2.21.0",
+      "purl": "pkg:pypi/pygments@2.21.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyjwt@2.13.0",
+      "name": "pyjwt",
+      "version": "2.13.0",
+      "purl": "pkg:pypi/pyjwt@2.13.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyperclip@1.11.0",
+      "name": "pyperclip",
+      "version": "1.11.0",
+      "purl": "pkg:pypi/pyperclip@1.11.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/python-dotenv@1.2.3",
+      "name": "python-dotenv",
+      "version": "1.2.3",
+      "purl": "pkg:pypi/python-dotenv@1.2.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/python-multipart@0.0.32",
+      "name": "python-multipart",
+      "version": "0.0.32",
+      "purl": "pkg:pypi/python-multipart@0.0.32",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pyyaml@6.0.3",
+      "name": "pyyaml",
+      "version": "6.0.3",
+      "purl": "pkg:pypi/pyyaml@6.0.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/referencing@0.37.0",
+      "name": "referencing",
+      "version": "0.37.0",
+      "purl": "pkg:pypi/referencing@0.37.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/rich@15.0.0",
+      "name": "rich",
+      "version": "15.0.0",
+      "purl": "pkg:pypi/rich@15.0.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/rich-rst@2.1.0",
+      "name": "rich-rst",
+      "version": "2.1.0",
+      "purl": "pkg:pypi/rich-rst@2.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/rpds-py@0.30.0",
+      "name": "rpds-py",
+      "version": "0.30.0",
+      "purl": "pkg:pypi/rpds-py@0.30.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/secretstorage@3.5.0",
+      "name": "secretstorage",
+      "version": "3.5.0",
+      "purl": "pkg:pypi/secretstorage@3.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/setuptools@80.9.0",
+      "name": "setuptools",
+      "version": "80.9.0",
+      "purl": "pkg:pypi/setuptools@80.9.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "build"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/sse-starlette@3.4.11",
+      "name": "sse-starlette",
+      "version": "3.4.11",
+      "purl": "pkg:pypi/sse-starlette@3.4.11",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/starlette@1.6.0",
+      "name": "starlette",
+      "version": "1.6.0",
+      "purl": "pkg:pypi/starlette@1.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/tomli@2.4.1",
+      "name": "tomli",
+      "version": "2.4.1",
+      "purl": "pkg:pypi/tomli@2.4.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/truststore@0.10.4",
+      "name": "truststore",
+      "version": "0.10.4",
+      "purl": "pkg:pypi/truststore@0.10.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/typing-extensions@4.16.0",
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "purl": "pkg:pypi/typing-extensions@4.16.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "PSF-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/typing-inspection@0.4.4",
+      "name": "typing-inspection",
+      "version": "0.4.4",
+      "purl": "pkg:pypi/typing-inspection@0.4.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/uncalled-for@0.4.0",
+      "name": "uncalled-for",
+      "version": "0.4.0",
+      "purl": "pkg:pypi/uncalled-for@0.4.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/uvicorn@0.52.4",
+      "name": "uvicorn",
+      "version": "0.52.4",
+      "purl": "pkg:pypi/uvicorn@0.52.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/watchfiles@1.2.0",
+      "name": "watchfiles",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/watchfiles@1.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/websockets@16.1.1",
+      "name": "websockets",
+      "version": "16.1.1",
+      "purl": "pkg:pypi/websockets@16.1.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/wheel@0.45.1",
+      "name": "wheel",
+      "version": "0.45.1",
+      "purl": "pkg:pypi/wheel@0.45.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "build"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/zipp@4.1.0",
+      "name": "zipp",
+      "version": "4.1.0",
+      "purl": "pkg:pypi/zipp@4.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/cryptography@50.0.1#cryptography/hazmat/bindings/_rust.abi3.so",
+      "name": "cryptography-rust-openssl",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3d6423664bffe926fd91d1913d1c5ddda5c31ee7ff1cae06fc8b71c47c9501a1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/cryptography@50.0.1"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "cryptography/hazmat/bindings/_rust.abi3.so"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: PyCA cryptography ABI3 Rust/OpenSSL 3 extension under Apache-2.0 OR BSD-3-Clause"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "PyCA cryptography + OpenSSL 3"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR BSD-3-Clause"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libcom_err-2abe824b.so.2.1",
+      "name": "libcom_err",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5426dcb54dd01c9eedda05e2179f0e47114e8b48a534ffe9e94916e79471b257"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libcom_err-2abe824b.so.2.1"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: permissive MIT com_err runtime bundled in psycopg-binary manylinux wheel"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "MIT Kerberos 5 / e2fsprogs com_err"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libcrypt-bc2db45e.so.1",
+      "name": "libcrypt",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e2a6f6ff300e287a60dfc0c6fdb76ee01e333068df7c60b4e87453d942ccda65"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libcrypt-bc2db45e.so.1"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: unmodified dynamic shared library bundled by manylinux auditwheel in psycopg-binary; source pointer in NOTICE and source-offer.json"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "libxcrypt"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libcrypto-2d1629ee.so.3",
+      "name": "libcrypto",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ac767da23afff24a34a1a86e6464f65ff45c8e3374850c117c1cffbfcd879da0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libcrypto-2d1629ee.so.3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: OpenSSL 3 libcrypto under Apache-2.0 bundled in psycopg-binary"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "OpenSSL 3"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libgssapi_krb5-497db0c6.so.2.2",
+      "name": "libgssapi_krb5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ef73998b86c24e54667a843be6d589442dd082e1b9fc605aa15bcc2293858806"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libgssapi_krb5-497db0c6.so.2.2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: MIT Kerberos 5 GSSAPI library under MIT licence bundled in psycopg-binary"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "MIT Kerberos 5"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libk5crypto-b1f99d5c.so.3.1",
+      "name": "libk5crypto",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bf04d7ebe3937aba3855c15acbd991482286a484aeea38bb9ced85e772ea2fb0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libk5crypto-b1f99d5c.so.3.1"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: MIT Kerberos 5 k5crypto library under MIT licence bundled in psycopg-binary"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "MIT Kerberos 5"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libkeyutils-dfe70bd6.so.1.5",
+      "name": "libkeyutils",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c29e41b03cf4b2dffbfb4960946e2b42f82c0ca5d53d231d3f0fc597ba274488"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libkeyutils-dfe70bd6.so.1.5"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: unmodified dynamic shared library libkeyutils under LGPL-2.1-or-later bundled in psycopg-binary; source pointer in NOTICE and source-offer.json"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "Linux keyutils"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libkrb5-fcafa220.so.3.3",
+      "name": "libkrb5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "94dc6413050486a6c8de4b6f3bfdd288390892b72bc68580c6c53929721fa07b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libkrb5-fcafa220.so.3.3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: MIT Kerberos 5 core library under MIT licence bundled in psycopg-binary"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "MIT Kerberos 5"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libkrb5support-d0bcff84.so.0.1",
+      "name": "libkrb5support",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0eb5322b05ac46e4db7ddb779ee0269006dd01801aaa67b84f8e7f753bfdddf2"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libkrb5support-d0bcff84.so.0.1"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: MIT Kerberos 5 support library under MIT licence bundled in psycopg-binary"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "MIT Kerberos 5"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/liblber-a44a5afb.so.2.0.200",
+      "name": "liblber",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "862a4715f500831283bebf04347491b17a3adb93e56a335d00a6e1b278258929"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/liblber-a44a5afb.so.2.0.200"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: OpenLDAP ASN.1 BER library under permissive OpenLDAP Public License 2.8"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "OpenLDAP"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "OLDAP-2.8"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libldap-7c3a4b12.so.2.0.200",
+      "name": "libldap",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1408b751ee5e666470af890e13a508b38a57870b6a261697e27f9c6493b645fc"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libldap-7c3a4b12.so.2.0.200"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: OpenLDAP client library under permissive OpenLDAP Public License 2.8"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "OpenLDAP"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "OLDAP-2.8"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libpcre-9513aab5.so.1.2.0",
+      "name": "libpcre",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "02eda850e04931656d8af81f5171bff74d8bec1553d3d85c3d32d7fc5efe8864"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libpcre-9513aab5.so.1.2.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: PCRE library under BSD-3-Clause bundled in psycopg-binary"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "PCRE"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libpq-e9b5c9ac.so.5.18",
+      "name": "libpq",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "adee4abe45a36e8f147b15e08aceca893c255dfd4133a047884807931ca8046d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libpq-e9b5c9ac.so.5.18"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: PostgreSQL client library libpq 18 under permissive PostgreSQL License"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "PostgreSQL 18 libpq"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "PostgreSQL"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libsasl2-84219a89.so.3.0.0",
+      "name": "libsasl2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e84be55110f16f7ca930af373e9f41fa7f4ec60733c013d933d1443ae5056a98"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libsasl2-84219a89.so.3.0.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: Cyrus SASL library under permissive CMU BSD/HPND licence"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "Cyrus SASL"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-4-Clause-UC"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libselinux-0922c95c.so.1",
+      "name": "libselinux",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "99e60178aed625f6d2e2af58bccf605b13619b1544058e9f985a2772affb4a88"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libselinux-0922c95c.so.1"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: SELinux userspace library dedicated to the public domain"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "SELinux userspace libselinux"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "LicenseRef-Public-Domain"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/psycopg-binary@3.3.6#psycopg_binary.libs/libssl-8bd944e8.so.3",
+      "name": "libssl",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ef566b112dc7532a689c07de999c16efda3b4872df0c9d011bdcf00b94dd8a2e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/psycopg-binary@3.3.6"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "psycopg_binary.libs/libssl-8bd944e8.so.3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: OpenSSL 3 libssl under Apache-2.0 bundled in psycopg-binary"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "OpenSSL 3"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    }
+  ]
+}

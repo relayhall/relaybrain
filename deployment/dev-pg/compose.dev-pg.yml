@@ -1,0 +1,150 @@
+# RelayBrain DEV PostgreSQL candidate -- compose TEMPLATE. PREPARED, NOT EXECUTED.
+#
+# Separate compose project beside the running `relaybrain-dev` project, which is
+# never touched by this file. Nothing here is a secret: every credential is a
+# host file referenced by path, the image is pinned to an immutable identity,
+# no port is published. `${...:?}` placeholders refuse `docker compose up` until
+# the coordinator supplies the private values outside Git (docs/dev-pg-candidate.md);
+# the validator's --strict mode refuses every placeholder left in the file.
+#
+# Image pin rule (docs/dev-pg-candidate.md S1): images are pinned the way the
+# existing relaybrain-dev overlay pins them -- `image: sha256:<local image id>`
+# with `pull_policy: never`, so `up` never resolves a name. The registry
+# provenance (repository digest) of each id is recorded in the doc, never here
+# as the pin; `name@sha256:<repo digest>` is the documented pull fallback only.
+#
+# Runtime placement (docs/dev-pg-candidate.md, decisions D1 and D5): this
+# project runs the isolated PostgreSQL primary ONLY. Both RelayBrain entrypoints
+# (relaybrain-pg-source, relaybrain-pg-lifecycle) are HOST units from the estate
+# venv: the API replica's clock-evidence contract reads host systemd and the
+# Docker socket (D1), and the policy-clean image has no psycopg (LGPL, excluded
+# by dependency-policy.json), so no container can run either entrypoint (D5).
+#
+# SAME-UID topology (D9, owner direction 2026-09-13; the capability route is
+# withdrawn): the server runs as the SAME uid AND gid as those two host units,
+# so the collector reads /proc/<postgres pid>/ns/time as the OWNER of that
+# process and needs no capability at all. Both halves matter: the kernel's
+# ptrace access mode denies the read unless the target's real, effective and
+# saved-set UIDs *and* GIDs all equal the caller's. Two consequences are encoded here and
+# in S3, and neither weakens anything else:
+#   * the official entrypoint chowns nothing when it is not root, so the data
+#     directory is a BIND MOUNT of ${ESTATE}/pgdata which the estate creates in
+#     advance (0700, service uid:gid). A named volume is created root-owned on
+#     first use and a non-root server cannot write it, which is why the named
+#     volume of rounds 1-8 is gone.
+#   * initdb resolves its effective uid through the container's user database
+#     (getpwuid); a host uid is unknown there, so the estate's one-line
+#     ${ESTATE}/postgres/passwd is mounted read-only over /etc/passwd. Proven
+#     only at first boot (gate G-boot, S8 step 2), like every other runtime
+#     behaviour of this image.
+# Everything else is unchanged: internal network, no published port, read-only
+# root filesystem, cap_drop ALL, no-new-privileges, pinned image id with
+# pull_policy never, tmpfs for the two writable runtime paths, resource limits.
+name: relaybrain-dev-pg
+
+services:
+  postgres:
+    read_only: true
+    # cap_drop ALL is load-bearing for the CLOCK PATH as well as for the container
+    # (D9): commoncap grants a ptrace-mode read only when the CALLER's capabilities
+    # are a superset of the target's PERMITTED set, and both host units hold none.
+    # Adding any capability here would silently make /proc/<postgres pid>/ns/time
+    # unreadable and the collector would fail closed. cap_add is refused outright.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    pull_policy: never
+    logging:
+      driver: json-file
+      options:
+        max-size: "8m"
+        max-file: "3"
+    # pgvector/pgvector:0.8.7-pg16 (PostgreSQL 16.15 + pgvector 0.8.7), local image
+    # id = the config digest of its linux/amd64 image, pulled by its repository
+    # digest (docs/dev-pg-candidate.md S1/S1a). It replaces postgres:16 (80f4c7a5…,
+    # the same PostgreSQL 16.15): registered migration 0013 needs pgvector, and the
+    # validator refuses an image without it for a store at version 13 or above.
+    # The server runs as the service uid/gid (never the in-image uid 999): the
+    # data bind mount, the TLS key, the parameter files and the superuser
+    # password file are owned by / readable for exactly that uid (S3, P2).
+    # First boot (gate G-boot, S8 step 2): the image entrypoint runs initdb and
+    # then a temporary server WITH THESE COMMAND ARGUMENTS, connecting over the
+    # Unix socket as POSTGRES_USER to create POSTGRES_DB; the shipped pg_hba
+    # therefore admits exactly that local superuser login with scram.
+    image: sha256:f1447071e6c8449dcf4056aa0994c81d3566ce5ee232de36b04dc25696a116dd
+    user: "${RELAYBRAIN_DEV_PG_SERVICE_UID:?service uid of the RelayBrain host units}:${RELAYBRAIN_DEV_PG_SERVICE_GID:?service gid of the RelayBrain host units}"
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/relaybrain-pg/postgresql.conf
+      - -c
+      - hba_file=/etc/relaybrain-pg/pg_hba.conf
+    environment:
+      POSTGRES_DB: relaybrain
+      POSTGRES_USER: relaybrain_superuser
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256 --data-checksums"
+      PGDATA: /var/lib/postgresql/data/pgdata
+    secrets:
+      - pg_superuser_password
+    volumes:
+      # The ONLY writable mount: ${ESTATE}/pgdata, pre-created 0700 and owned by
+      # the service uid:gid (S3). create_host_path false, so a missing or
+      # mis-owned directory fails the start instead of being invented as root.
+      - type: bind
+        source: ${RELAYBRAIN_DEV_PG_ESTATE:?private estate directory outside Git}/pgdata
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RELAYBRAIN_DEV_PG_ESTATE:?private estate directory outside Git}/postgres/conf
+        target: /etc/relaybrain-pg
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RELAYBRAIN_DEV_PG_ESTATE:?private estate directory outside Git}/postgres/tls
+        target: /run/relaybrain-pg-tls
+        read_only: true
+        bind:
+          create_host_path: false
+      # One-line user database so getpwuid(service uid) resolves for initdb; it
+      # carries no secret and replaces (never extends) the image's /etc/passwd.
+      - type: bind
+        source: ${RELAYBRAIN_DEV_PG_ESTATE:?private estate directory outside Git}/postgres/passwd
+        target: /etc/passwd
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,uid=${RELAYBRAIN_DEV_PG_SERVICE_UID:?service uid of the RelayBrain host units},gid=${RELAYBRAIN_DEV_PG_SERVICE_GID:?service gid of the RelayBrain host units},mode=0700
+      - /var/run/postgresql:rw,noexec,nosuid,size=8m,uid=${RELAYBRAIN_DEV_PG_SERVICE_UID:?service uid of the RelayBrain host units},gid=${RELAYBRAIN_DEV_PG_SERVICE_GID:?service gid of the RelayBrain host units},mode=0700
+    networks:
+      pgnet:
+        ipv4_address: ${RELAYBRAIN_DEV_PG_PRIMARY_ADDR:?static primary address inside RELAYBRAIN_DEV_PG_SUBNET}
+    healthcheck:
+      # Container-local liveness only; never the product readiness (/healthz).
+      test: ["CMD", "pg_isready", "-U", "relaybrain_superuser", "-d", "relaybrain", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 20s
+    mem_limit: 1g
+    cpus: 1
+    stop_grace_period: 30s
+
+secrets:
+  # Host FILE only; ownership and mode per docs/dev-pg-candidate.md S3.
+  pg_superuser_password:
+    file: ${RELAYBRAIN_DEV_PG_ESTATE:?private estate directory outside Git}/secrets/pg_superuser.pw
+
+networks:
+  pgnet:
+    # Isolated primary network: PostgreSQL is reachable only from this project
+    # and from the host-side bridge address both host units use (Q-net).
+    internal: true
+    ipam:
+      config:
+        - subnet: ${RELAYBRAIN_DEV_PG_SUBNET:?private /28 that collides with nothing on the host}

@@ -1,0 +1,36 @@
+# Escape drill override for deployment/digest/compose.digest.overlay.yml (tests/test_digest_escape_drill_live.py).
+# The digester service keeps EVERY setting of the shipped overlay; this file only swaps in the drill image (the
+# shipped image plus the test build of the worker), shortens the probe deadline for the timeout fixture, and adds
+# the caller's side: a one-shot seeder and a caller that run in their OWN containers with the store volume, which
+# the digester never mounts.
+services:
+  relaybrain-digest:
+    image: ${RB_DRILL_IMAGE:?set RB_DRILL_IMAGE}
+    pull_policy: never
+    environment:
+      RB_DIGEST_PROBE_TIMEOUT: "20"
+
+  drill-seed:
+    image: ${RB_DRILL_IMAGE:?set RB_DRILL_IMAGE}
+    pull_policy: never
+    profiles: ["drill"]
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["python", "-I", "/opt/drill/digest_drill_caller.py", "seed"]
+    volumes:
+      - rbdrill-store:/var/lib/relaybrain
+
+  drill-caller:
+    image: ${RB_DRILL_IMAGE:?set RB_DRILL_IMAGE}
+    pull_policy: never
+    profiles: ["drill"]
+    user: "64000:64000"
+    network_mode: none
+    read_only: true
+    entrypoint: ["python", "-I", "/opt/drill/digest_drill_caller.py", "run"]
+    volumes:
+      - rbdrill-store:/var/lib/relaybrain
+      - relaybrain-digest-sock:/run/relaybrain-digest
+
+volumes:
+  rbdrill-store: {}

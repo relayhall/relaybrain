@@ -1,0 +1,307 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "container",
+      "bom-ref": "pkg:oci/pgvector@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a",
+      "name": "pgvector/pgvector",
+      "version": "0.8.7-pg16",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "PostgreSQL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:image-pin",
+          "value": "pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a"
+        },
+        {
+          "name": "relaybrain:repo-digest",
+          "value": "sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a"
+        },
+        {
+          "name": "relaybrain:postgres-version",
+          "value": "16.15"
+        },
+        {
+          "name": "relaybrain:pgvector-version",
+          "value": "0.8.7"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "pkg:deb/debian/postgresql-16@16.15-1.pgdg12+2?arch=amd64",
+      "name": "postgresql-16",
+      "version": "16.15-1.pgdg12+2",
+      "purl": "pkg:deb/debian/postgresql-16@16.15-1.pgdg12+2?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "PostgreSQL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/postgresql-16-pgvector@0.8.7-1.pgdg12+1?arch=amd64",
+      "name": "postgresql-16-pgvector",
+      "version": "0.8.7-1.pgdg12+1",
+      "purl": "pkg:deb/debian/postgresql-16-pgvector@0.8.7-1.pgdg12+1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "PostgreSQL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpq5@16.15-1.pgdg12+2?arch=amd64",
+      "name": "libpq5",
+      "version": "16.15-1.pgdg12+2",
+      "purl": "pkg:deb/debian/libpq5@16.15-1.pgdg12+2?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "PostgreSQL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libicu72@72.1-3+deb12u1?arch=amd64",
+      "name": "libicu72",
+      "version": "72.1-3+deb12u1",
+      "purl": "pkg:deb/debian/libicu72@72.1-3+deb12u1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "ICU"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9+deb12u9?arch=amd64",
+      "name": "libc6",
+      "version": "2.36-9+deb12u9",
+      "purl": "pkg:deb/debian/libc6@2.36-9+deb12u9?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libssl3@3.0.15-1~deb12u1?arch=amd64",
+      "name": "libssl3",
+      "version": "3.0.15-1~deb12u1",
+      "purl": "pkg:deb/debian/libssl3@3.0.15-1~deb12u1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/ca-certificates@20230311?arch=all",
+      "name": "ca-certificates",
+      "version": "20230311",
+      "purl": "pkg:deb/debian/ca-certificates@20230311?arch=all&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64",
+      "name": "zlib1g",
+      "version": "1:1.2.13.dfsg-1",
+      "purl": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libexpat1@2.5.0-1+deb12u1?arch=amd64",
+      "name": "libexpat1",
+      "version": "2.5.0-1+deb12u1",
+      "purl": "pkg:deb/debian/libexpat1@2.5.0-1+deb12u1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libffi8@3.4.4-1?arch=amd64",
+      "name": "libffi8",
+      "version": "3.4.4-1",
+      "purl": "pkg:deb/debian/libffi8@3.4.4-1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblzma5@5.4.1-0.2?arch=amd64",
+      "name": "liblzma5",
+      "version": "5.4.1-0.2",
+      "purl": "pkg:deb/debian/liblzma5@5.4.1-0.2?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "0BSD"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsqlite3-0@3.40.1-2+deb12u1?arch=amd64",
+      "name": "libsqlite3-0",
+      "version": "3.40.1-2+deb12u1",
+      "purl": "pkg:deb/debian/libsqlite3-0@3.40.1-2+deb12u1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "LicenseRef-Public-Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/tzdata@2024a-0+deb12u1?arch=all",
+      "name": "tzdata",
+      "version": "2024a-0+deb12u1",
+      "purl": "pkg:deb/debian/tzdata@2024a-0+deb12u1?arch=all&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "LicenseRef-Public-Domain"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    }
+  ]
+}

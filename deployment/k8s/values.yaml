@@ -1,0 +1,43 @@
+# Placeholder endpoints strictly use RFC 2606 (.example / .test) so zero deployment identifiers exist in Git.
+namespace: relaybrain
+
+core:
+  replicas: 2
+  image: registry.example.com/relayhall/core:0.1.0
+  port: 3001
+  internalPort: 3002
+  migrateOnBoot: false
+  strictSchemaReadiness: true
+  lifecycleStorage: postgres
+  realtimeTransport: postgres
+  dbPoolMax: 15
+  terminationGracePeriodSeconds: 30
+
+relaybrain:
+  api:
+    replicas: 2
+    image: registry.example.com/relaybrain/api:0.1.0
+    port: 8769
+  lifecycle:
+    # Bounded 1..4 matching provision-k8s.sql ALTER ROLE relaybrain_lifecycle CONNECTION LIMIT 4
+    replicas: 2
+    image: registry.example.com/relaybrain/lifecycle:0.1.0
+    port: 8770
+  ingest:
+    replicas: 2
+    image: registry.example.com/relaybrain/ingest:0.1.0
+
+postgres:
+  host: relaybrain-pg-rw.example.test
+  coreHost: relayhall-pg-rw.example.test
+  port: 5432
+  sslMode: verify-full
+  hotStandbyFeedback: "off"
+  maxSlotWalKeepSize: "2048MB"
+
+cas:
+  backend: s3
+  endpoint: https://s3.example.test
+  bucket: relaybrain-cas-example
+  prefix: estate-v1
+  region: us-east-1

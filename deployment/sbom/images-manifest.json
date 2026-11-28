@@ -1,0 +1,46 @@
+{
+  "schema": "relaybrain-n8-images-manifest/1",
+  "design": "DS \u00a710, \u00a713 N8; D1 \u00a75; DD \u00a77.2",
+  "images": {
+    "relaybrain": {
+      "dockerfile": "deployment/solo-compose/Dockerfile",
+      "targets": [
+        "relaybrain-api",
+        "relaybrain-lifecycle"
+      ],
+      "base_image": "python:3.11-slim@sha256:e031123e3d85762b141ad1cbc56452ba69c6e722ebf2f042cc0dc86c47c0d8b3",
+      "sbom": "deployment/sbom/sbom.relaybrain.json",
+      "wheel_sbom": "deployment/sbom/sbom.wheel.json",
+      "policy": "dependency-policy.json",
+      "lock": "requirements-ci.txt"
+    },
+    "relaybrain-clockd": {
+      "unit": "deployment/clockd/relaybrain-clockd.service",
+      "helper_source": "scripts/clock_probe.c",
+      "helper_source_sha256": "c1e092298e779fb2ec05ef06535532e7b5f5ebd92aa05e53ff24f22dc7acd4dd",
+      "supported_archs": [
+        "amd64",
+        "arm64"
+      ],
+      "sbom": "deployment/sbom/sbom.clockd.json"
+    },
+    "relaybrain-digest": {
+      "dockerfile": "Dockerfile.digest",
+      "base_image": "python:3.12-slim-bookworm@sha256:e031123e3d85762b141ad1cbc56452ba69c6e722ebf2f042cc0dc86c47c0d8b3",
+      "sbom": "deployment/digester/sbom.digest.json",
+      "sbom_mirror": "deployment/sbom/sbom.digest.json",
+      "policy": "dependency-policy.digest.json",
+      "policy_mirror": "deployment/digester/dependency-policy.digest.json",
+      "lock": "requirements-digest.txt",
+      "weights_manifest": "deployment/digester/weights-manifest.json"
+    },
+    "pgvector": {
+      "image_pin": "pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a",
+      "repo_digest": "sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a",
+      "postgres_version": "16.15",
+      "pgvector_version": "0.8.7",
+      "license": "PostgreSQL",
+      "sbom": "deployment/sbom/sbom.pgvector.json"
+    }
+  }
+}

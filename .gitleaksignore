@@ -1,0 +1,11 @@
+# Verified deterministic false positives (non-secret hashes, calibration vector, fixture paths, dummy key).
+# SHA-256 hex digest of config.dev-pg.api.example.json in candidate-manifest.json
+deployment/dev-pg/candidate-manifest.json:generic-api-key:7
+# Synthetic high-entropy calibration vector (api_secret = ...) for secret prescan tests
+scripts/secret_prescan_calibration.py:generic-api-key:215
+# SHA-256 hex digest of SQL migration 0003_access.sql in migrations registry
+src/relaybrain/foundation/postgres/migrations.py:generic-api-key:16
+# Synthetic passwd/shadow fixture path tuple in clockd unit test
+tests/test_clockd.py:generic-api-key:163
+# Synthetic dummy SSH key test string in governor unit test
+tests/test_governor.py:generic-api-key:740

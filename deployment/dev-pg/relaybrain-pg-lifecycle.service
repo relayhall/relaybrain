@@ -1,0 +1,56 @@
+# RelayBrain DEV PostgreSQL candidate -- HOST-PROCESS unit TEMPLATE for the
+# lifecycle singleton. PREPARED, NOT INSTALLED, NOT ENABLED. Decision D5 in
+# docs/dev-pg-candidate.md: psycopg/psycopg_pool are LGPL and excluded from the
+# repository and the image, so the singleton runs from the estate venv (the
+# owner's acquisition decision) as the same service user as the API replica.
+# It needs no Docker socket and no clock helper: one dedicated connection, the
+# mounted signed snapshot read in place, exit 3 on a durable denial/expiry.
+# Placeholders are upper-case tokens.
+[Unit]
+Description=RelayBrain PostgreSQL lifecycle singleton (DEV candidate)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=RELAYBRAIN_DEV_PG_SERVICE_USER
+Group=RELAYBRAIN_DEV_PG_SERVICE_GROUP
+# No capability on either unit (D9/G1c, owner direction 2026-09-13): this
+# singleton opens one TLS connection and reads the mounted snapshot in place, and
+# the API replica needs none either now that PostgreSQL runs as the same uid.
+# The bounding set is declared EMPTY rather than left absent, for the reason in
+# D9: absent keeps systemd's full default set, so the property would depend on
+# this unit staying non-root with NoNewPrivileges; empty makes any future
+# capability inert. No ambient set is declared, ever.
+CapabilityBoundingSet=
+ExecStart=RELAYBRAIN_DEV_PG_VENV/bin/relaybrain-pg-lifecycle --config RELAYBRAIN_DEV_PG_ESTATE/config/lifecycle.json
+# libpq probes ~/.postgresql/postgresql.crt whenever sslcert is unset; under
+# ProtectHome=yes that stat() returns EACCES (not ENOENT; libpq prints Permission denied) and libpq aborts the TLS
+# connect. Point the client-certificate probe at a path that does not exist so
+# it yields ENOENT (= no client certificate). ProtectHome=yes stays (D8).
+Environment=PGSSLCERT=/nonexistent/postgresql.crt
+Environment=PGSSLKEY=/nonexistent/postgresql.key
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+KillSignal=SIGTERM
+# Exit codes (docs/pg-deployment.md): 3 = durable denial, expiry at the margin,
+# refused lease/configuration -- never auto-restarted into a denial loop.
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=RELAYBRAIN_DEV_PG_ESTATE RELAYBRAIN_DEV_LIFECYCLE_OUTPUT
+ReadWritePaths=
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+MemoryMax=256M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

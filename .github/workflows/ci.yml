@@ -1,0 +1,160 @@
+name: CI
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    # The runner's job lifetime is 899 s, whatever timeout-minutes says (fast CI run 6520, job 18235): its job container
+    # is created with the entrypoint /bin/sleep 899, and the runner's own deadline also ends the job's log and status
+    # reporting. A job still running at 899 s logs nothing more and is marked failed about ten minutes later by the
+    # forge's stale-task sweep. That is how 6504 (job budget 15 min) and 6520 (45 min) both ended: 6520's last line
+    # came at 04:26:17, the deadline was at about 04:36:40 and the failure at 04:49:38. The suite (922 tests) takes
+    # about 5 min on an unloaded lane host and more than 11 min on this shared runner, plus about 3 min of install,
+    # so it no longer fits in one job. Each matrix job runs one shard (scripts/ci_test_shard.py: a total partition by
+    # test module, proven by tests/test_ci_shards.py). Every job runs every step, so no step is removed or weakened.
+    # timeout-minutes 14 ends inside the runner's lifetime, so an overrun is cancelled and reported by the job itself.
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    services:
+      qdrant:
+        image: qdrant/qdrant@sha256:241edb9d7778327516ef218f8c74e1bd61b5ea42cd4f193cb8d0896199705636
+        options: --workdir /qdrant --entrypoint /qdrant/entrypoint.sh --cpus 1 --memory 256m --tmpfs /qdrant/storage:rw,size=128m
+      # Disposable PostgreSQL 16 + pgvector (one per shard job) for every live test module the sharded suite step runs:
+      # tests/test_f114_live_drills.py, test_migration_runner_live.py, test_store_roles_live.py,
+      # test_migration_equality_live.py, test_vector_search_live.py, test_inheritance_live.py (N2b),
+      # test_erasure_live.py (N2b, registered 0014), test_rollback_verifier_live.py (0015),
+      # test_reembedding_live.py (N3a; its stub https server and CA are created by the test),
+      # test_ingest_live.py (N5; its stub https embeddings server and CA are created by the test) and
+      # test_lifecycle_projection_live.py (the 13-key lifecycle projection, owner ruling E438(4)) and
+      # test_lifecycle_retry_live.py (the bounded transient retry, DEV stage 2 finding F-2) and
+      # test_lifecycle_locktimeout_live.py (a lock held past every retry is deferred, never a denial) and
+      # test_embedder_parity_live.py and test_model_switch_live.py (N3 rest; stub https server, no model). The mutation proofs
+      # (scripts/*_mutation_proof.py) are NOT run here. pgvector/pgvector:0.8.7-pg16 (PostgreSQL 16.15,
+      # pgvector 0.8.7), pinned by digest. Reached only as the job-network alias `postgres`; trust auth inside that
+      # network, no published port. initdb -c (PostgreSQL 16) writes the settings into postgresql.conf:
+      # max_connections for the 200-connection drills, max_prepared_transactions and wal_level=logical so the
+      # erasure drill's prepared-transaction and replication-slot horizon tests run instead of skipping.
+      postgres:
+        image: pgvector/pgvector@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_INITDB_ARGS: "-c max_connections=400 -c max_prepared_transactions=4 -c wal_level=logical"
+        options: --cpus 2 --memory 1536m --shm-size 256m --tmpfs /var/lib/postgresql/data:rw,size=512m
+    env:
+      RB_TEST_QDRANT: http://qdrant:6333
+      RB_TEST_PG_SERVICE_HOST: postgres
+      RB_TEST_PG_DSN: host=postgres port=5432 user=postgres dbname=postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Isolated locked build tools
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --require-hashes -r requirements-ci.txt
+      - name: Build and install all declared extras
+        run: |
+          .venv/bin/python -m pip wheel --no-build-isolation --no-deps . -w dist
+          .venv/bin/python -m pip install --no-index --find-links dist "relaybrain[fabric,fts,connectors,pg]==0.1.0b1"
+      - name: Installed set equals the lock
+        run: .venv/bin/python scripts/check_venv_lock.py requirements-ci.txt
+      - name: Licence inventory and unknown-dependency controls
+        run: .venv/bin/python scripts/audit_licenses.py
+      - name: Produce SBOM
+        run: .venv/bin/python scripts/build_sbom.py
+      # The N8 publication gate run directly (once, in shard 1), so this log states which deployment pattern set the
+      # residue check used: "residue gate: deployment pattern set loaded (N patterns, ...)" or "WARNING: residue gate
+      # passed WITHOUT the deployment pattern set (NOT LOADED: ...)", plus the allowed exceptions it applied. The set
+      # is never in the tree: it comes from the repository secret RELAYBRAIN_RESIDUE_PATTERNS (a JSON list of
+      # [pattern, label]), and RELAYBRAIN_RESIDUE_PATTERNS_REQUIRED=1 makes a missing or empty secret (an unset secret
+      # expands to "") fail the step instead of passing.
+      - name: Residue gate states its deployment pattern set
+        if: matrix.shard == 1
+        env:
+          RELAYBRAIN_RESIDUE_PATTERNS: ${{ secrets.RELAYBRAIN_RESIDUE_PATTERNS }}
+        run: .venv/bin/python scripts/verify_n8_publication_pack.py
+      - name: Require isolated Qdrant readiness and pinned version
+        run: |
+          .venv/bin/python - <<'PY'
+          import json, os, time, urllib.request
+          url = os.environ["RB_TEST_QDRANT"]
+          for attempt in range(30):
+              try:
+                  with urllib.request.urlopen(url + "/", timeout=1) as response:
+                      info = json.load(response)
+                  assert info["version"] == "1.12.4", info["version"]
+                  print("Isolated Qdrant 1.12.4 ready")
+                  break
+              except (OSError, TimeoutError):
+                  if attempt == 29:
+                      raise
+                  time.sleep(.5)
+          PY
+      - name: Require isolated PostgreSQL 16 + pgvector readiness
+        run: |
+          .venv/bin/python - <<'PY'
+          import os, time
+          import psycopg
+          for attempt in range(60):
+              try:
+                  with psycopg.connect(os.environ["RB_TEST_PG_DSN"], connect_timeout=2) as connection:
+                      major = connection.execute("SELECT current_setting('server_version_num')::int / 10000").fetchone()[0]
+                      limit = connection.execute("SHOW max_connections").fetchone()[0]
+                      prepared = connection.execute("SHOW max_prepared_transactions").fetchone()[0]
+                      wal_level = connection.execute("SHOW wal_level").fetchone()[0]
+                      vector = connection.execute("SELECT default_version FROM pg_available_extensions WHERE name='vector'").fetchone()
+                  assert major == 16 and int(limit) >= 400 and int(prepared) >= 1 and wal_level == "logical", (major, limit, prepared, wal_level)
+                  assert vector is not None and tuple(map(int, vector[0].split("."))) >= (0, 8, 0), vector
+                  print("Isolated PostgreSQL 16 ready, max_connections", limit, "pgvector", vector[0])
+                  break
+              except psycopg.OperationalError:
+                  if attempt == 59:
+                      raise
+                  time.sleep(1)
+          PY
+      # One shard of the suite, from closed stdin. The script prints one complete line when each test starts, so
+      # the log names a test that hangs, and it dumps every thread's stack when one test runs longer than 300 s.
+      - name: Bootstrap and actual isolated driver conformance
+        run: .venv/bin/python scripts/ci_test_shard.py --shard ${{ matrix.shard }} --of 3 < /dev/null
+  # D1 §3.7: clock_probe ships as a static binary per architecture, built here. The job prints each binary's sha256 in
+  # its log and publishes the binaries with SHA256SUMS as the run's artifact `clock-probe`; an install pins the
+  # digest (`relaybrain install init --clock-probe-sha256`). amd64 is always built; arm64 only when this runner has an
+  # aarch64 cross compiler (it says so either way). Signing the release manifest stays out (no publisher-trust rule).
+  clock-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the static clock helper
+        run: |
+          set -eu
+          if ! command -v cc >/dev/null 2>&1; then apt-get update -q && apt-get install -y -q --no-install-recommends gcc libc6-dev; fi
+          mkdir -p clock-probe
+          cc --version | head -1
+          cc -O2 -Wall -Werror -static -o clock-probe/clock_probe-linux-amd64 scripts/clock_probe.c
+          if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+            aarch64-linux-gnu-gcc -O2 -Wall -Werror -static -o clock-probe/clock_probe-linux-arm64 scripts/clock_probe.c
+          else
+            echo "arm64: not built (no aarch64-linux-gnu-gcc on this runner)"
+          fi
+          for binary in clock-probe/clock_probe-linux-*; do
+            readelf -l "$binary" > readelf-headers.txt
+            if grep -q "program interpreter" readelf-headers.txt; then echo "$binary is not static"; exit 1; fi
+          done
+          (cd clock-probe && sha256sum clock_probe-linux-* > SHA256SUMS && cat SHA256SUMS)
+      - name: Publish the helper and its digests
+        uses: actions/upload-artifact@v4
+        with:
+          name: clock-probe
+          path: clock-probe/
+          if-no-files-found: error

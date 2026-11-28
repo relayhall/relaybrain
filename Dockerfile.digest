@@ -1,0 +1,28 @@
+# relaybrain-digest (document door design 7.2, 7.3): its own lock (requirements-digest.txt), its own licence policy
+# (dependency-policy.digest.json) and its own SBOM (wheels and Debian packages). The RelayBrain wheel is installed
+# WITHOUT its runtime dependencies: the digester imports only relaybrain.digester, digest_work, digest_worker,
+# digest_reaper, digest_prescan and parsers, which need nothing outside this lock.
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+WORKDIR /app
+ARG TESSERACT_VERSION=5.3.0-2
+ARG TESSDATA_ENG_VERSION=1:4.1.0-2
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       "tesseract-ocr=${TESSERACT_VERSION}" "tesseract-ocr-eng=${TESSDATA_ENG_VERSION}" \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements-digest.txt dependency-policy.digest.json ./
+RUN python -m pip install --no-cache-dir --require-hashes -r requirements-digest.txt
+COPY pyproject.toml README.md LICENSE NOTICE ./
+COPY src ./src
+COPY scripts/check_venv_lock.py scripts/audit_licenses.py scripts/build_sbom.py ./scripts/
+RUN python -m pip install --no-cache-dir --no-build-isolation --no-deps . \
+    && python scripts/check_venv_lock.py requirements-digest.txt \
+    && python scripts/audit_licenses.py --policy dependency-policy.digest.json > /app/licence-audit.digest.json \
+    && python scripts/build_sbom.py --policy dependency-policy.digest.json --dpkg-status /var/lib/dpkg/status \
+       --output /app/sbom.digest.cdx.json \
+    && python -I -c "import relaybrain.digester, relaybrain.digest_worker, relaybrain.digest_reaper" \
+    && rm -rf /app/src /app/scripts /app/build
+RUN mkdir -p /run/relaybrain-digest /work && chmod 0711 /run/relaybrain-digest /work
+ENV DIGEST_UID_BASE=64100
+USER 0:0
+ENTRYPOINT ["relaybrain-digest"]

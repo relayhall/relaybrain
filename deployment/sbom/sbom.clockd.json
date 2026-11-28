@@ -1,0 +1,155 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:generic/relaybrain-clockd@0.1.0b1",
+      "name": "relaybrain-clockd",
+      "version": "0.1.0b1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:artifact-kind",
+          "value": "host-unit-and-static-helper"
+        },
+        {
+          "name": "relaybrain:supported-archs",
+          "value": "amd64,arm64"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "pkg:generic/clock_probe@0.1.0b1",
+      "name": "clock_probe",
+      "version": "0.1.0b1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c1e092298e779fb2ec05ef06535532e7b5f5ebd92aa05e53ff24f22dc7acd4dd"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:source-file",
+          "value": "scripts/clock_probe.c"
+        },
+        {
+          "name": "relaybrain:linkage",
+          "value": "static"
+        },
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "pkg:generic/relaybrain-clockd.service@0.1.0b1",
+      "name": "relaybrain-clockd.service",
+      "version": "0.1.0b1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0a4b97d85bd10ef0fcbfe5dadcfe1a1750c630b61024e7000dadfe8d5dc3541d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:source-file",
+          "value": "deployment/clockd/relaybrain-clockd.service"
+        },
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/relaybrain@0.1.0b1",
+      "name": "relaybrain",
+      "version": "0.1.0b1",
+      "purl": "pkg:pypi/relaybrain@0.1.0b1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/musl@1.2.3-1?arch=amd64",
+      "name": "musl",
+      "version": "1.2.3-1",
+      "purl": "pkg:deb/debian/musl@1.2.3-1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "static-libc-closure"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9+deb12u9?arch=amd64",
+      "name": "libc6",
+      "version": "2.36-9+deb12u9",
+      "purl": "pkg:deb/debian/libc6@2.36-9+deb12u9?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    }
+  ]
+}

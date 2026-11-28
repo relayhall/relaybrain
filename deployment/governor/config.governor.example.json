@@ -1,0 +1,13 @@
+{
+  "_about": "RB-11 Governor v0: the block added to the deployment config.json beside the existing kf block. Placeholders only; the real file lives in the deployment tree, never in Git. The governor inherits kf.broker_url and kf.identity_map and requires exactly one kf driver. shared_notes (RB-11 A1, E258): the RelayHall account principal ids that may write non-project notes into the shared area, a FALLBACK used only while the applied lifecycle snapshot carries no shared_writers element (549cc51f; a later release removes this key); the id here is a synthetic placeholder; leave the block out and nobody writes the shared area (fail closed).",
+  "governor": {
+    "credential_file": "/run/relaybrain-kf-governor/credential",
+    "proposal_ttl_seconds": 540,
+    "kf_timeout_seconds": 4.0,
+    "request_deadline_seconds": 7.0,
+    "open_per_account": 20,
+    "open_total": 40,
+    "daily_commits_per_account": 100,
+    "shared_notes": {"accounts": ["00000000-0000-4000-8000-000000000000"]}
+  }
+}

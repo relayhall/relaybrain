@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "deployment": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "issuer": "REPLACE-with-the-issuer-string-of-the-existing-DEV-source-config",
+    "audience": "REPLACE-with-the-audience-string-of-the-existing-DEV-source-config",
+    "chain": "00000000-0000-4000-8000-000000000002"
+  },
+  "database": {
+    "host": "relaybrain-dev-pg-primary.invalid",
+    "hostaddr": "0.0.0.0",
+    "port": 5432,
+    "dbname": "relaybrain",
+    "sslrootcert_file": "/opt/relaybrain-dev-pg-estate/postgres/ca-public/ca.pem",
+    "connect_timeout": 3
+  },
+  "logins": {
+    "native": {
+      "user": "relaybrain_native",
+      "password_file": "/opt/relaybrain-dev-pg-estate/secrets/native.pw"
+    },
+    "channel": {
+      "user": "relaybrain_channel",
+      "password_file": "/opt/relaybrain-dev-pg-estate/secrets/channel.pw"
+    }
+  },
+  "channel_secret_file": "/opt/relaybrain-dev-pg-estate/secrets/channel.secret",
+  "public_key_files": {
+    "assertion-kid-placeholder": "/opt/relaybrain-dev-pg-estate/public/assertion.pem"
+  },
+  "cas": "/opt/relaybrain-dev-pg-estate/cas",
+  "categories": [
+    "relaybrain:note"
+  ],
+  "resources": {
+    "replicas": 1,
+    "database_budget": 32
+  },
+  "clock": {
+    "helper": "/opt/relaybrain-dev-pg-estate/bin/clock-probe",
+    "helper_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "bounds": {
+      "primary_uncertainty_ns": 2000000000,
+      "verifier_uncertainty_ns": 2000000000,
+      "rate_ppm": 500,
+      "margin_ns": 1000000,
+      "guard_age_ns": 500000000
+    },
+    "primary": {
+      "container_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "address": "0.0.0.0"
+    }
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8768
+  },
+  "startup_timeout": 5,
+  "ready_wait": 3
+}

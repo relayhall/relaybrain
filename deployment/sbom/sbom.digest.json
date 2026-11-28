@@ -1,0 +1,1066 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "library",
+      "bom-ref": "pkg:pypi/relaybrain@0.1.0b1",
+      "name": "relaybrain",
+      "version": "0.1.0b1",
+      "purl": "pkg:pypi/relaybrain@0.1.0b1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "relaybrain:image-name",
+        "value": "relaybrain-digest"
+      },
+      {
+        "name": "relaybrain:dockerfile",
+        "value": "Dockerfile.digest"
+      },
+      {
+        "name": "relaybrain:base-image",
+        "value": "python:3.12-slim-bookworm@sha256:e031123e3d85762b141ad1cbc56452ba69c6e722ebf2f042cc0dc86c47c0d8b3"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/lxml@6.1.3",
+      "name": "lxml",
+      "version": "6.1.3",
+      "purl": "pkg:pypi/lxml@6.1.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0",
+      "name": "pillow",
+      "version": "12.3.0",
+      "purl": "pkg:pypi/pillow@12.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT-CMU"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        },
+        {
+          "name": "relaybrain:licence-exception",
+          "value": "dependency-policy.json licence_exceptions (design C4): unmodified, pinned with hashes"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pip@25.1.1",
+      "name": "pip",
+      "version": "25.1.1",
+      "purl": "pkg:pypi/pip@25.1.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "build"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pypdfium2@5.14.0",
+      "name": "pypdfium2",
+      "version": "5.14.0",
+      "purl": "pkg:pypi/pypdfium2@5.14.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause, Apache-2.0, dependency licenses"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        },
+        {
+          "name": "relaybrain:licence-exception",
+          "value": "dependency-policy.json licence_exceptions (design C4): unmodified, pinned with hashes"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/python-docx@1.2.0",
+      "name": "python-docx",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/python-docx@1.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/setuptools@80.9.0",
+      "name": "setuptools",
+      "version": "80.9.0",
+      "purl": "pkg:pypi/setuptools@80.9.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "build"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/typing-extensions@4.16.0",
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "purl": "pkg:pypi/typing-extensions@4.16.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "PSF-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/wheel@0.45.1",
+      "name": "wheel",
+      "version": "0.45.1",
+      "purl": "pkg:pypi/wheel@0.45.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "build"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/lxml@6.1.3#lxml/etree.cpython-312-x86_64-linux-gnu.so",
+      "name": "lxml-etree-extlibs",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "857d4774abd3ac4382f2de2e0e8e38d4e5bdbd18afb88781b6405cefee6fa02a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/lxml@6.1.3"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "lxml/etree.cpython-312-x86_64-linux-gnu.so"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: lxml Cython extension bundling libxml2/libxslt/libexslt (MIT), zlib (Zlib), and libiconv (LGPL-2.1-only) per lxml-6.1.3.dist-info/licenses/LICENSES.txt (sha256 388fa99f...)"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "lxml + libxml2 + libxslt + libexslt + zlib + GNU libiconv"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause AND MIT AND Zlib AND LGPL-2.1-only"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pypdfium2@5.14.0#pypdfium2_raw/libpdfium.so",
+      "name": "libpdfium",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fd4de9f91f183476d04b1bc3fd17dacd95aba349c55d2c376512d95e082b441e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pypdfium2@5.14.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pypdfium2_raw/libpdfium.so"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: PDFium shared library under Apache-2.0 and permissive bundled BUILD_LICENSES (sha256 961eacd9...)"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "Chromium PDFium (pdfium-binaries)"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 AND BSD-3-Clause AND FTL AND ICU AND MIT AND IJG AND BSD-2-Clause AND Libpng AND Zlib"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libXau-154567c4.so.6.0.0",
+      "name": "libXau",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "05484d24bf78cb8ed03169f1cb067204d829cb7af21de8820400d29d115e4320"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libXau-154567c4.so.6.0.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: X.Org libXau under MIT licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "X.Org libXau"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libavif-8a7f9d56.so.16.4.2",
+      "name": "libavif",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3a8819e60f0fd7c716ef14776085a81c941db354002a9f9a679da38447e5507f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libavif-8a7f9d56.so.16.4.2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: AOMedia libavif under BSD-2-Clause bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "AOMedia libavif"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libbrotlicommon-53534446.so.1.2.0",
+      "name": "libbrotlicommon",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d0034d3c0dc0dc698266f9ce61ef1701402960eb0f18c0defadc61b91f793d88"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libbrotlicommon-53534446.so.1.2.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: Brotli common dictionary library under MIT licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "Google Brotli"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libbrotlidec-7e5462ba.so.1.2.0",
+      "name": "libbrotlidec",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "301d8f1b7365c0204485f7bdc89165936fa8212b36c4f78563fe4229df53863c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libbrotlidec-7e5462ba.so.1.2.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: Brotli decoder library under MIT licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "Google Brotli"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libfreetype-9fc94c80.so.6.20.6",
+      "name": "libfreetype",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "994d650f4fe686013580524dd868d7001325fa3bbf408800eaa4778138a7e690"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libfreetype-9fc94c80.so.6.20.6"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: FreeType 2 font engine elected under permissive FreeType License (FTL)"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "FreeType 2"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "FTL"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libharfbuzz-172d1f63.so.0.61421.0",
+      "name": "libharfbuzz",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7ff87422406706600619c8467a2daa42a8122207dcb95337273ae18419f7a220"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libharfbuzz-172d1f63.so.0.61421.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: HarfBuzz text shaping library under Old-MIT/MIT licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "HarfBuzz"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libjpeg-31e2ca52.so.62.4.0",
+      "name": "libjpeg",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6d7c754529b30aff22efaaf88ba02061714591702c03f297f00ccb32ee6d9d9a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libjpeg-31e2ca52.so.62.4.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: libjpeg-turbo under permissive IJG, BSD-3-Clause, and Zlib licences bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "libjpeg-turbo"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "IJG AND BSD-3-Clause AND Zlib"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/liblcms2-dade1fbf.so.2.0.19",
+      "name": "liblcms2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2549d6886e7de9960792e10ac87acfb9895e2afae85b7aac02108080cc7d3a71"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/liblcms2-dade1fbf.so.2.0.19"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: Little CMS 2 color engine under MIT licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "Little CMS 2"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/liblzma-2be87c3e.so.5.8.3",
+      "name": "liblzma",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "535737fa00b49f62d14d6d9bce76482440df700b33d2666d636894f751dd25f1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/liblzma-2be87c3e.so.5.8.3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: XZ Utils liblzma compression library under 0BSD bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "XZ Utils liblzma"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "0BSD"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libopenjp2-b07f72ad.so.2.5.4",
+      "name": "libopenjp2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "185cb358047fd8b351c1d05b84a7e906c59d68d7f41222805f7042895ae266d8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libopenjp2-b07f72ad.so.2.5.4"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: OpenJPEG 2000 codec under BSD-2-Clause bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "OpenJPEG"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libpng16-abb096d5.so.16.58.0",
+      "name": "libpng16",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "44f1d1d821c9b57cda2b32d4a278eeaa03bc9930ae9da0ec0f384c3daf165e12"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libpng16-abb096d5.so.16.58.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: libpng 1.6 reference library under permissive Libpng licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "libpng"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Libpng"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libsharpyuv-0066295b.so.0.1.2",
+      "name": "libsharpyuv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c2c5e89368b3bf9276a3cfea7e52ceb624db1c0c986c127169616219d5325807"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libsharpyuv-0066295b.so.0.1.2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: WebP libsharpyuv colour conversion library under BSD-3-Clause bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "WebP libsharpyuv"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libtiff-fc87e79d.so.6.2.0",
+      "name": "libtiff",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "522bafb6812978fc53db6c32e5c57786186b551fc5fd6a7c61b857ca01261d16"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libtiff-fc87e79d.so.6.2.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: LibTIFF library under permissive libtiff BSD-style licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "LibTIFF"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "libtiff"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libwebp-51b0b3f7.so.7.2.0",
+      "name": "libwebp",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7df9ad3680dd09d756511334791c8c896207863816eb2910840e5fc4ae10028a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libwebp-51b0b3f7.so.7.2.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: WebP codec library under BSD-3-Clause bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "WebP libwebp"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libwebpdemux-9fe2abcc.so.2.0.17",
+      "name": "libwebpdemux",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a7ccaaf4388d8ec212ca85be17907e8e021b7da113f7f48c47722c1ebe602f8e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libwebpdemux-9fe2abcc.so.2.0.17"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: WebP demuxer library under BSD-3-Clause bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "WebP libwebpdemux"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libwebpmux-8fb1c9f6.so.3.1.2",
+      "name": "libwebpmux",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "48ebf91c4d208901a48f851fb4c851d380fededd2a272104e3ca24c17499deba"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libwebpmux-8fb1c9f6.so.3.1.2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: WebP muxer library under BSD-3-Clause bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "WebP libwebpmux"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libxcb-ad31f5a3.so.1.1.0",
+      "name": "libxcb",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "633fe8df9f1bfc0ef60de6a3495a599ec56e56216491b90b79604cfecfb88000"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libxcb-ad31f5a3.so.1.1.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: X.Org C Binding library under MIT licence bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "X.Org libxcb"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libzstd-44be1190.so.1.5.7",
+      "name": "libzstd",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9501ab40e92a57491cadd2d02df46b596f24e74e6c0476b8500793f822fa0072"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:bundled-in",
+          "value": "pkg:pypi/pillow@12.3.0"
+        },
+        {
+          "name": "relaybrain:bundled-file",
+          "value": "pillow.libs/libzstd-44be1190.so.1.5.7"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "N8 reviewed: Zstandard compression library elected under BSD-3-Clause bundled in pillow"
+        },
+        {
+          "name": "relaybrain:upstream-project",
+          "value": "Zstandard libzstd"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:deb/debian/tesseract-ocr@5.3.0-2?arch=amd64",
+      "name": "tesseract-ocr",
+      "version": "5.3.0-2",
+      "purl": "pkg:deb/debian/tesseract-ocr@5.3.0-2?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "data",
+      "bom-ref": "pkg:deb/debian/tesseract-ocr-eng@1:4.1.0-2?arch=all",
+      "name": "tesseract-ocr-eng",
+      "version": "1:4.1.0-2",
+      "purl": "pkg:deb/debian/tesseract-ocr-eng@1:4.1.0-2?arch=all&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtesseract5@5.3.0-2?arch=amd64",
+      "name": "libtesseract5",
+      "version": "5.3.0-2",
+      "purl": "pkg:deb/debian/libtesseract5@5.3.0-2?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblept5@1.82.0-3+b3?arch=amd64",
+      "name": "liblept5",
+      "version": "1.82.0-3+b3",
+      "purl": "pkg:deb/debian/liblept5@1.82.0-3+b3?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9+deb12u9?arch=amd64",
+      "name": "libc6",
+      "version": "2.36-9+deb12u9",
+      "purl": "pkg:deb/debian/libc6@2.36-9+deb12u9?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libssl3@3.0.15-1~deb12u1?arch=amd64",
+      "name": "libssl3",
+      "version": "3.0.15-1~deb12u1",
+      "purl": "pkg:deb/debian/libssl3@3.0.15-1~deb12u1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64",
+      "name": "zlib1g",
+      "version": "1:1.2.13.dfsg-1",
+      "purl": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    }
+  ]
+}

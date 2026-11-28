@@ -1,0 +1,65 @@
+# relaybrain-digest, host-unit shape (document door design 7.3, D1 C9). Its own user (never the RelayBrain service
+# user, the core's PUID or the owner of the CAS files and credentials), no network, the RelayBrain data, credential
+# and configuration directories inaccessible, and only CAP_SETUID and CAP_SETGID, which it uses to start each worker
+# and each slot reaper under the slot's own uid (DIGEST_UID_BASE + slot; create those uids with no login and no home).
+#
+# Placeholders are upper-case tokens the installer replaces: RELAYBRAIN_PUID (the core backend's uid, read from the
+# running backend container) and RELAYBRAIN_CAS_OWNER_UID (the owner of the CAS files and credentials). Unreplaced,
+# the supervisor does not start (it refuses a forbidden-uid list that is not numbers).
+#
+# The two capabilities arrive as AMBIENT capabilities of a non-root user, and an ambient capability survives the
+# change to a slot uid and the exec. The supervisor therefore clears its ambient and inheritable sets before it starts
+# any thread and again on the spawning thread before every worker and reaper, so each worker execs with no capability
+# in any set; the worker checks its own sets first and refuses otherwise (docs/digester.md). Drilled with a non-root
+# supervisor holding these ambient capabilities (DigestHostShapeCapabilitiesLive), not under systemd itself.
+#
+# Per-request cgroups: Delegate=yes gives the supervisor its unit's cgroup; RB_DIGEST_CGROUP_ROOT=auto makes it move
+# itself into <unit>/supervisor and run every worker in its own child cgroup, ended with cgroup.kill. ProtectProc=
+# invisible hides the workers from the supervisor's /proc, so here the reaper's census (run as the slot uid, which
+# sees its own processes) and the cgroup's `populated 0` are what confirm a slot is clean. The unit itself is not run
+# under systemd on the lane host (no root, no system manager there); the container shape is drilled whole and the
+# unit's capability state as above (tests/test_digest_escape_drill_live.py).
+[Unit]
+Description=RelayBrain document digester (supervisor and per-request workers)
+
+[Service]
+Type=simple
+User=relaybrain-digest
+Group=relaybrain-digest
+AmbientCapabilities=CAP_SETUID CAP_SETGID
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateIPC=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+InaccessiblePaths=/var/lib/relaybrain /etc/relaybrain /run/relaybrain /run/secrets
+RuntimeDirectory=relaybrain-digest
+RuntimeDirectoryMode=0711
+TemporaryFileSystem=/var/lib/relaybrain-digest-work:mode=0711,size=768m
+ExecStartPre=+/usr/bin/install -d -m 0700 -o 64100 -g 64100 /var/lib/relaybrain-digest-work/0
+ExecStartPre=+/usr/bin/install -d -m 0700 -o 64101 -g 64101 /var/lib/relaybrain-digest-work/1
+ExecStartPre=+/usr/bin/install -d -m 0700 -o 64102 -g 64102 /var/lib/relaybrain-digest-work/2
+Delegate=yes
+Environment=DIGEST_UID_BASE=64100
+Environment=RB_DIGEST_SOCKET_DIR=/run/relaybrain-digest
+Environment=RB_DIGEST_WORK_ROOT=/var/lib/relaybrain-digest-work
+Environment=RB_DIGEST_CGROUP_ROOT=auto
+Environment=RB_DIGEST_FORBIDDEN_UIDS=RELAYBRAIN_PUID,RELAYBRAIN_CAS_OWNER_UID
+ExecStart=/usr/local/bin/relaybrain-digest
+Restart=on-failure
+RestartSec=2s
+KillMode=control-group
+TimeoutStopSec=15s
+MemoryMax=2688M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

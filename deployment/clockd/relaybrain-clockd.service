@@ -1,0 +1,53 @@
+# RelayBrain Solo-Compose profile -- HOST unit TEMPLATE for relaybrain-clockd, the one host service of the profile
+# (docs/clockd.md). Placeholders are upper-case tokens the installer replaces:
+#   RELAYBRAIN_PUID / RELAYBRAIN_PGID  the core backend's uid and gid, read from the running backend container,
+#                                      never assumed; every RelayBrain container runs as the same pair
+#   RELAYBRAIN_CLOCKD_EXEC            the relaybrain-clockd entrypoint
+#   RELAYBRAIN_CLOCKD_CONFIG          its JSON configuration (deployment/clockd/config.clockd.example.json)
+# The uid must not be a host login account and no host process of it may run outside the RelayHall/RelayBrain
+# containers: clockd refuses to start (exit 3) and refuses every resolve otherwise.
+[Unit]
+Description=RelayBrain clock evidence (Solo-Compose profile)
+After=docker.service time-sync.target
+Wants=time-sync.target
+
+[Service]
+Type=simple
+User=RELAYBRAIN_PUID
+Group=RELAYBRAIN_PGID
+# The docker group is root-equivalent: it moves here from the API process, which then holds no Docker access.
+# clockd has no network listener (PrivateNetwork below).
+SupplementaryGroups=docker
+# Empty, not absent: no capability, for clockd or anything it execs (the clock helper, systemctl). The reads of the
+# PostgreSQL container's /proc/<pid>/ns/time are same-uid reads of a capability-free process (cap_drop ALL).
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+# The socket directory: owned by this uid, mode 0755, bind-mounted read-only into the API container only.
+RuntimeDirectory=relaybrain-clockd
+RuntimeDirectoryMode=0755
+ExecStart=RELAYBRAIN_CLOCKD_EXEC --config RELAYBRAIN_CLOCKD_CONFIG
+Restart=on-failure
+RestartSec=2s
+# 3 = refused configuration, socket directory or account: an operator act, never restarted.
+RestartPreventExitStatus=3
+TimeoutStopSec=10s
+KillSignal=SIGTERM
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+# /proc must stay fully visible: boot_id, the time namespaces and the primary container's process are read, and the
+# account census reads every process's status and cgroup.
+ProtectProc=default
+ProcSubset=all
+# Not ProtectClock: its system call filter denies adjtimex even in the helper's read-only mode 0.
+# Not PrivateUsers: in a user namespace the API's SO_PEERCRED check would read the overflow uid.
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+MemoryMax=128M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

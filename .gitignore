@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+graphify-out/
+.env
+.env.*
+!.env.example
+.residue-patterns.local.json

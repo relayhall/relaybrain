@@ -1,0 +1,3041 @@
+"""`relaybrain install`: the Solo-Compose and host-units installer (default-store design §9, §13 N6; D1 §3, §4).
+
+Every step an operator would otherwise do by hand is a function here that issues exact commands through one runner
+(`Runner`): the host check (D1 §4 step 1, DS §9.1 step 0), the clock helper and relaybrain-clockd (step 2), the overlay,
+certificates, password files, PostgreSQL start, role provisioning and migrations (step 3), the clock soak (step 4), the
+gateway and the registration bundle (step 5), the return bundle, the owner bootstrap and the login binding (step 6),
+the lifecycle soak and the start of the lifecycle singleton and the API after a fresh checkpoint (step 6a), readiness
+(step 7) and the embedder weights (DS §9.1 step 5). The runner is the one seam: tests pass a recording runner, the
+operator's run passes the real one. Nothing is ever printed that is a secret; secrets live in files owned by the core's
+PUID:PGID with mode 0600 and are mounted by path.
+
+What this installer does NOT do, and says so where it applies:
+- the smoke search (DS §9.1 step 6): /knowledge/search needs a caller assertion signed by the core's assertion key,
+  which the installer never holds. `verify` checks readiness through the gateway and reports the smoke search as not
+  run; the operator runs one search from RelayHall.
+- the signed release manifest of the clock helper (D1 §3.7): no publisher-trust rule for RelayBrain artifacts exists
+  yet. The helper's sha256 must be given out of band (`--clock-probe-sha256`); a digest read from the same place as
+  the binary (an air-gapped bundle's manifest) is never accepted as the pin.
+- the embedder runtime: `embedder` imports or downloads the pinned weights and records the acceptance; serving them
+  and registering the provider are not part of this command.
+"""
+import argparse
+import base64
+import errno
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import secrets as _secrets
+import shutil
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from . import clockd
+from .foundation import embedding_models
+from .foundation.postgres import clock_collector as cc
+from .foundation.postgres import clockd_protocol
+from .foundation.postgres.notes import declared_categories
+
+# ---------------------------------------------------------------------------------------------------- constants
+
+PROFILES = ("solo-compose", "host-units")
+DEFAULT_PROFILE = "solo-compose"
+STATE_FILE = "install-state.json"
+OVERLAY_FILE = "docker-compose.relaybrain.yml"
+PG_SERVICE = "relaybrain-pg"
+API_SERVICE = "relaybrain-api"
+LIFECYCLE_SERVICE = "relaybrain-lifecycle"
+INGEST_SERVICE = "relaybrain-ingest"
+DIGEST_SERVICE = "relaybrain-digest"
+GATEWAY_SERVICE = "relaybrain-gateway"
+INTERNAL_NETWORK = "relaybrain-internal"
+DATA_VOLUME = "relaybrain-data"
+DATA_MOUNT = "/var/lib/relaybrain"
+DIGEST_SOCK_VOLUME = "relaybrain-digest-sock"
+DIGEST_SOCKET_DIR = "/run/relaybrain-digest"
+# The digest container's user, and the one source of the supervisor uid the ingest worker's DigesterClient expects on
+# SO_PEERCRED (config/ingest.json digester.uid): both are written from this one number. Document door design 7.3 gives
+# the supervisor only CAP_SETUID and CAP_SETGID and leaves its uid open; in a container only uid 0 holds them (Docker
+# grants a non-root user no effective capability), so the uid follows the reviewed DD-3 container shape
+# (deployment/digest/compose.digest.overlay.yml: user "0:0", cap_drop ALL, cap_add SETUID and SETGID) - a steering
+# decision of 12 Nov on review round 1. tests/test_installer.py binds the Solo-Compose digest service to that file.
+DIGEST_UID = DIGEST_GID = 0
+DIGEST_USER = "%d:%d" % (DIGEST_UID, DIGEST_GID)
+# The digester's worker slots, as in deployment/digest/compose.digest.overlay.yml: uid DIGEST_UID_BASE + slot, each with
+# its own 256 MiB tmpfs /work/<slot> owned by that uid, mode 0700 (the supervisor refuses to start without them).
+DIGEST_UID_BASE = 64100
+DIGEST_SLOTS = 3
+DIGEST_UNIT = "relaybrain-digest.service"
+SUPERUSER = "relaybrain_superuser"
+DATABASE = "relaybrain"
+CLOCKD_UNIT = "relaybrain-clockd.service"
+HOST_UNITS = ("relaybrain-pg-source.service", "relaybrain-pg-lifecycle.service")
+CLOCKD_SOCKET_DIR = "/run/relaybrain-clockd"
+LIFECYCLE_MOUNT = "/run/relayhall-lifecycle"
+SNAPSHOT_NAME = "snapshot.jwt"
+GATEWAY_PORT = 8443
+API_PORT = 8765
+# Every image init builds: (image name, its Dockerfile in the source tree, its build stage or None for a single-stage
+# file). The digest image has its own Dockerfile (own lock, licence policy and SBOM: document door design 7.2).
+SOLO_DOCKERFILE = "deployment/solo-compose/Dockerfile"
+IMAGE_BUILDS = ((API_SERVICE, SOLO_DOCKERFILE, API_SERVICE), (LIFECYCLE_SERVICE, SOLO_DOCKERFILE, LIFECYCLE_SERVICE),
+                (INGEST_SERVICE, SOLO_DOCKERFILE, INGEST_SERVICE), (DIGEST_SERVICE, "Dockerfile.digest", None))
+
+# Images are named by repository digest everywhere (pull, overlay, air-gapped load), with pull_policy never in the
+# overlay, so Docker resolves exactly that content. PostgreSQL 16.15 + pgvector 0.8.7 is the digest CI runs. An
+# air-gapped `docker load` keeps the repository digest only on the containerd image store, so on the classic store
+# the reference does not resolve and the install refuses (docs/installer.md).
+PG_IMAGE = "pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a"
+GATEWAY_IMAGE = "nginx:1.27-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591"
+SUPPORTED_ARCH = "amd64"
+
+# The provisioning files past migration 8, in the order docs/migration-runner.md "Roles past migration 8" gives.
+STORE_PROVISIONING = ("provision-store.sql", "provision-erasure.sql", "provision-notes.sql", "provision-neighbourhood.sql",
+                      "provision-store-capabilities.sql", "provision-ingest.sql", "provision-governor.sql",
+                      "provision-documents.sql", "provision-documents-ingest.sql", "provision-cutover.sql")
+# Every login the provisioning files create, with the password file the installer writes for it.
+LOGIN_PASSWORD_FILES = (
+    ("relaybrain_migration_owner", "migration.pw"),
+    ("relaybrain_lifecycle", "lifecycle.pw"),
+    ("relaybrain_native", "native.pw"),
+    ("relaybrain_channel", "channel.pw"),
+    ("relaybrain_ingest", "ingest.pw"),
+    ("relaybrain_store_reader", "store_reader.pw"),
+    ("relaybrain_erasure", "erasure.pw"),
+    ("relaybrain_governor", "governor.pw"),
+    ("relaybrain_governor_reader", "governor_reader.pw"),
+    ("relaybrain_archive_auditor", "archive_auditor.pw"),
+)
+CAPABILITY_OWNER_ROLES = (
+    "relaybrain_capability_owner",
+    "relaybrain_channel_owner",
+    "relaybrain_native_owner",
+    "relaybrain_lexical_owner",
+    "relaybrain_vector_owner",
+)
+ALL_STORE_ROLES = tuple(r for r, _f in LOGIN_PASSWORD_FILES) + CAPABILITY_OWNER_ROLES
+SUPERUSER_PASSWORD_FILE = "pg_superuser.pw"
+CHANNEL_SECRET_FILE = "channel.secret"
+# The secret files each long-running container reads (its configuration names exactly these); a one-off `compose run`
+# that needs another (the migration runner, the owner bootstrap) mounts that one file for its own run only.
+API_SECRET_FILES = ("native.pw", "channel.pw", CHANNEL_SECRET_FILE)
+LIFECYCLE_SECRET_FILES = ("lifecycle.pw",)
+INGEST_SECRET_FILES = ("ingest.pw",)
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+
+REGISTRATION_SCHEMA_V1 = "rh.knowledge-source.registration/1"
+REGISTRATION_SCHEMA_V2 = "rh.knowledge-source.registration/2"
+RETURN_SCHEMA = "rh.knowledge-source.return/1"
+REGISTRATION_FIELDS_V1 = ("schema", "name", "slug", "description", "endpoint", "getEndpoint", "writeEndpoint",
+                          "descriptor", "certificateSha256")
+REGISTRATION_FIELDS_V2 = REGISTRATION_FIELDS_V1 + ("certificatePem",)
+RETURN_FIELDS = ("schema", "serviceId", "audience", "issuer", "certificateSha256", "credentialReference",
+                 "assertionKeys", "lifecycleKey")
+RETURN_JWK_MEMBERS = ("kty", "crv", "x", "kid", "alg", "use")
+CREDENTIAL_REFERENCE_PREFIX = "knowledge-source/"
+REGISTRATION_MAX_BYTES = 300 * 1024
+CERTIFICATE_PEM_MAX = 16384
+CERT_VALIDITY_DAYS = 730
+CERT_RENEW_DAYS = 30
+SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
+KID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----")
+AIRGAP_SCHEMA = "relaybrain-airgap-bundle/1"
+AIRGAP_IMAGES = ("images/relaybrain-api.tar", "images/relaybrain-lifecycle.tar", "images/relaybrain-ingest.tar",
+                 "images/relaybrain-digest.tar", "images/pgvector.tar", "images/gateway.tar")
+MAX_JSON_BYTES = 300 * 1024
+MAX_SNAPSHOT_BYTES = 12 * 1024 * 1024
+CHECKPOINT_WAIT_SECONDS = 300
+# Licence pages the embedder prompt shows next to the profile's terms (DS §6.2 "Weights").
+LICENCE_LINKS = {
+    "Apache-2.0": "https://www.apache.org/licenses/LICENSE-2.0",
+    "Gemma Prohibited Use Policy": "https://ai.google.dev/gemma/prohibited_use_policy",
+    "MIT": "https://opensource.org/license/mit",
+}
+
+
+class InstallerRefused(ValueError):
+    """A named refusal: nothing unsafe was committed. Exit status 3."""
+
+
+def _require(condition, reason):
+    if not condition:
+        raise InstallerRefused(reason)
+
+
+# ---------------------------------------------------------------------------------------------------- assets
+
+# The deployment files the installer writes or runs, by name -> their path in the RelayBrain source tree (--source-dir).
+# They are read from the tree, never copied into the package: the ratified and proposal provisioning files must have
+# exactly one copy in the repository (tests/test_ratified_0014.py, tests/test_notes.py and their siblings).
+ASSET_SOURCES = {
+    "postgresql.conf": "deployment/dev-pg/postgresql.dev-pg.conf",
+    "pg_hba.conf": "deployment/dev-pg/pg_hba.dev-pg.conf",
+    "relaybrain-clockd.service": "deployment/clockd/relaybrain-clockd.service",
+    "relaybrain-pg-source.service": "deployment/dev-pg/relaybrain-pg-source.service",
+    "relaybrain-pg-lifecycle.service": "deployment/dev-pg/relaybrain-pg-lifecycle.service",
+    "preflight_content_dir.py": "deployment/content-store/preflight_content_dir.py",
+    "clock_probe.c": "scripts/clock_probe.c",
+    **{"target-roles/" + name: "deployment/target-roles/" + name for name in (
+        "provision-vector.sql", "provision.sql", "bind-logins.sql", "canary.sql") + STORE_PROVISIONING},
+}
+
+
+def source_tree(path):
+    """A RelayBrain source tree: every deployment file the installer uses is present in it."""
+    root = real_root(path, "--source-dir")
+    for rel in ASSET_SOURCES.values():
+        _require(os.path.isfile(root / rel) and not os.path.islink(root / rel),
+                 "--source-dir is not a RelayBrain source tree (no %s)" % rel)
+    return str(root)
+
+
+def asset_bytes(source, name):
+    _require(name in ASSET_SOURCES, "unknown installer asset " + repr(name))
+    return read_regular(os.path.join(source, ASSET_SOURCES[name]), 4 << 20)
+
+
+# ---------------------------------------------------------------------------------------------------- files (B10)
+
+def _clean_relative(rel):
+    """A relative path inside a root: no absolute path, no '..' or '.', no empty component, no backslash or NUL."""
+    _require(type(rel) is str and 0 < len(rel) <= 512 and not rel.startswith("/") and "\\" not in rel
+             and "\0" not in rel, "path %r is not a clean relative path" % (rel,))
+    parts = rel.split("/")
+    _require(all(part not in ("", ".", "..") for part in parts), "path %r is not a clean relative path" % (rel,))
+    return parts
+
+
+def real_root(path, what):
+    """An absolute directory whose every component is a real directory (no symbolic link anywhere on the way)."""
+    _require(type(path) is str and os.path.isabs(path) and "\0" not in path, what + " must be an absolute path")
+    norm = os.path.normpath(path)
+    _require(os.path.realpath(norm) == norm, what + " must not pass through a symbolic link: " + path)
+    info = os.lstat(norm) if os.path.lexists(norm) else None
+    _require(info is not None and stat.S_ISDIR(info.st_mode), what + " is not a directory: " + path)
+    return Path(norm)
+
+
+def _walk(root, parts, *, create_dirs=False, dir_mode=0o755):
+    """root/parts[0]/.../parts[-1]: every existing intermediate component is a directory and no component is a link."""
+    current = Path(root)
+    for index, part in enumerate(parts):
+        current = current / part
+        last = index == len(parts) - 1
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            info = None
+        if info is not None:
+            _require(not stat.S_ISLNK(info.st_mode), "refused symbolic link at " + str(current))
+            if not last:
+                _require(stat.S_ISDIR(info.st_mode), "not a directory: " + str(current))
+        elif not last:
+            _require(create_dirs, "missing directory: " + str(current))
+            os.mkdir(current, dir_mode)
+    return current
+
+
+def open_nofollow(path, flags, mode=0o600):
+    """os.open that never follows a symbolic link in the last component (ELOOP becomes a named refusal)."""
+    try:
+        return os.open(str(path), flags | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), mode)
+    except OSError as error:
+        # O_NOFOLLOW on a link: ELOOP, or ENOTDIR together with O_DIRECTORY.
+        if error.errno == errno.ELOOP or (error.errno == errno.ENOTDIR and os.path.islink(str(path))):
+            raise InstallerRefused("refused symbolic link at " + str(path)) from None
+        raise
+
+
+class Estate:
+    """The installer's directory. Every write stays inside it and never follows a symbolic link. Mode and owner are
+    set through a descriptor opened without following a link (`os.fchmod`, and `chown(fd, uid, gid)`: os.fchown in an
+    install, a recorder in tests), never by path, so a path swapped for a link after the check cannot redirect them."""
+
+    def __init__(self, root, *, chown=os.fchown):
+        self.root = real_root(root, "estate")
+        self.chown = chown
+
+    def path(self, rel):
+        return _walk(self.root, _clean_relative(rel))
+
+    def entry(self, rel):
+        """The path of an entry that may be absent or a stale link: every directory on the way is checked, the last
+        component is not (the caller removes or creates it without following a link)."""
+        parts = _clean_relative(rel)
+        return _walk(self.root, parts[:-1]) / parts[-1] if len(parts) > 1 else self.root / parts[0]
+
+    def ensure_dir(self, rel, mode, owner=None):
+        target = _walk(self.root, _clean_relative(rel), create_dirs=True)
+        try:
+            os.mkdir(target, mode)
+        except FileExistsError:
+            pass
+        fd = open_nofollow(target, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            _require(stat.S_ISDIR(os.fstat(fd).st_mode), "not a directory: " + str(target))
+            os.fchmod(fd, mode)
+            if owner is not None:
+                self.chown(fd, owner[0], owner[1])
+        finally:
+            os.close(fd)
+        return target
+
+    def own(self, rel, mode, owner):
+        """An existing regular file (a re-run of init): mode and owner set through a descriptor, a link refused."""
+        target = self.path(rel)
+        fd = open_nofollow(target, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            _require(stat.S_ISREG(os.fstat(fd).st_mode), "not a regular file: " + str(target))
+            os.fchmod(fd, mode)
+            self.chown(fd, owner[0], owner[1])
+        finally:
+            os.close(fd)
+        return target
+
+    def write(self, rel, data, mode, owner=None):
+        target = _walk(self.root, _clean_relative(rel), create_dirs=False)
+        try:
+            info = os.lstat(target)
+            _require(stat.S_ISREG(info.st_mode), "refused to replace a non-regular file: " + str(target))
+        except FileNotFoundError:
+            pass
+        fd, tmp = tempfile.mkstemp(prefix=".rb-install-", dir=str(target.parent))
+        try:
+            os.fchmod(fd, mode)
+            if owner is not None:
+                self.chown(fd, owner[0], owner[1])
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                view = view[written:]
+            os.fsync(fd)
+            os.close(fd)
+            fd = None
+            os.replace(tmp, target)
+        except BaseException:
+            if fd is not None:
+                os.close(fd)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return target
+
+    def write_json(self, rel, doc, mode, owner=None):
+        return self.write(rel, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode, owner)
+
+    def read(self, rel, maximum=MAX_JSON_BYTES):
+        return read_regular(str(self.path(rel)), maximum)
+
+    def read_json(self, rel):
+        return parse_json(self.read(rel), rel)
+
+
+def read_regular(path, maximum):
+    """A bounded read of a regular file that is not a symbolic link, reached through no symbolic link."""
+    _require(type(path) is str and os.path.isabs(path), "path must be absolute: %r" % (path,))
+    norm = os.path.normpath(path)
+    _require(os.path.realpath(norm) == norm, "refused symbolic link on the way to " + path)
+    try:
+        fd = os.open(norm, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    except OSError as error:
+        raise InstallerRefused("unreadable: %s (%s)" % (path, errno.errorcode.get(error.errno, error.errno))) from None
+    try:
+        info = os.fstat(fd)
+        _require(stat.S_ISREG(info.st_mode), "not a regular file: " + path)
+        _require(info.st_size <= maximum, "file larger than %d bytes: %s" % (maximum, path))
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            _require(sum(map(len, chunks)) <= maximum, "file larger than %d bytes: %s" % (maximum, path))
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def parse_json(raw, what):
+    def pairs(items):
+        out = {}
+        for key, value in items:
+            _require(key not in out, "duplicate key %r in %s" % (key, what))
+            out[key] = value
+        return out
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+    except (UnicodeDecodeError, ValueError):
+        raise InstallerRefused("invalid JSON: " + what) from None
+
+
+def sha256_file(path, maximum):
+    return hashlib.sha256(read_regular(path, maximum)).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------------- the runner
+
+class Runner:
+    """Runs one fixed argv (never a shell on the host). `secret=True` keeps stderr out of the refusal text, for commands
+    whose input carries a password. `user` runs the command as (uid, gid) with no supplementary groups."""
+
+    def __init__(self, log=None):
+        self.log = log
+
+    def __call__(self, argv, *, input_bytes=None, timeout=900, user=None, secret=False, interactive=False):
+        _require(type(argv) is list and argv and all(type(a) is str for a in argv), "runner argv")
+        if self.log is not None:
+            self.log.write("+ " + " ".join(argv) + "\n")
+            self.log.flush()
+        kwargs = {}
+        if user is not None:
+            kwargs.update(user=user[0], group=user[1], extra_groups=[])
+        env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
+               "LC_ALL": "C.UTF-8", "HOME": "/nonexistent" if user is not None else os.environ.get("HOME", "/root")}
+        for passthrough in ("DOCKER_HOST", "XDG_RUNTIME_DIR"):
+            if passthrough in os.environ:
+                env[passthrough] = os.environ[passthrough]
+        if interactive:
+            completed = subprocess.run(argv, timeout=timeout, env=env, check=False, **kwargs)
+            _require(completed.returncode == 0, "%s exited %d" % (" ".join(argv[:3]), completed.returncode))
+            return b""
+        completed = subprocess.run(argv, input=input_bytes if input_bytes is not None else b"",
+                                   capture_output=True, timeout=timeout, env=env, check=False, **kwargs)
+        if completed.returncode != 0:
+            detail = "" if secret else ": " + completed.stderr.decode("utf-8", "replace").strip()[-600:]
+            raise InstallerRefused("%s exited %d%s" % (" ".join(argv[:4]), completed.returncode, detail))
+        return completed.stdout
+
+
+# ---------------------------------------------------------------------------------------------------- host check (B1, B2)
+
+class HostProbes:
+    """The real host reads of D1 §4 step 1 / DS §9.1 step 0. Each method returns the observed fact or raises
+    InstallerRefused with a named reason; none defaults to a passing value."""
+
+    def __init__(self, runner):
+        self.run = runner
+
+    def platform(self):
+        return sys.platform
+
+    def euid(self):
+        return os.geteuid()
+
+    def systemd(self):
+        return os.path.isdir("/run/systemd/system")
+
+    def discipline_daemon(self):
+        """(unit, InvocationID) of the one active discipline daemon, through the same parser clockd uses."""
+        try:
+            raw = cc.bounded(["/usr/bin/systemctl", "show", *cc.DAEMONS, "--property=Id,ActiveState,InvocationID"],
+                             time.monotonic() + 5)
+            return cc.active_daemon(cc.daemon_blocks(raw))
+        except cc.ClockUnavailable:
+            raise InstallerRefused("no single active discipline daemon (exactly one of %s must be active)"
+                                   % ", ".join(cc.DAEMONS)) from None
+
+    def chrony_rtcsync(self):
+        try:
+            return cc.chrony_rtcsync()
+        except cc.ClockUnavailable as error:
+            raise InstallerRefused("chrony configuration: " + str(error)) from None
+
+    def synchronized(self):
+        """The kernel's synchronization flag as systemd reads it (adjtimex: not TIME_ERROR). Only 'yes' passes."""
+        try:
+            raw = cc.bounded(["/usr/bin/timedatectl", "show", "--property=NTPSynchronized", "--value"],
+                             time.monotonic() + 5)
+        except cc.ClockUnavailable:
+            return False
+        return raw.strip() == b"yes"
+
+    def docker_info(self):
+        raw = self.run(["docker", "info", "--format", "{{json .}}"], timeout=30)
+        doc = parse_json(raw, "docker info")
+        _require(type(doc) is dict, "docker info is not an object")
+        return doc
+
+    def inspect(self, ref):
+        doc = parse_json(self.run(["docker", "inspect", "--type", "container", ref], timeout=30), "docker inspect")
+        _require(type(doc) is list and len(doc) == 1 and type(doc[0]) is dict, "docker inspect " + ref)
+        return doc[0]
+
+    def containers(self, project, service):
+        raw = self.run(["docker", "ps", "--no-trunc", "--format", "{{.ID}}",
+                        "--filter", "label=com.docker.compose.project=" + project,
+                        "--filter", "label=com.docker.compose.service=" + service], timeout=30)
+        return [line for line in raw.decode("ascii", "replace").split() if line]
+
+    def process_ids(self, pid):
+        """(real uid, real gid) of a host process, from /proc/<pid>/status."""
+        text = Path("/proc", str(int(pid)), "status").read_text()
+        uid = gid = None
+        for line in text.splitlines():
+            if line.startswith("Uid:"):
+                uid = int(line.split()[1])
+            elif line.startswith("Gid:"):
+                gid = int(line.split()[1])
+        _require(uid is not None and gid is not None, "process %d status unreadable" % pid)
+        return uid, gid
+
+    def account_refusal(self, uid, projects):
+        def container_project(container_id):
+            try:
+                labels = self.inspect(container_id)["Config"]["Labels"] or {}
+            except (InstallerRefused, KeyError, TypeError):
+                return False
+            return labels.get("com.docker.compose.project") in projects
+        return clockd.account_refusal(uid, os.getpid(), container_project)
+
+    def uid_known(self, uid):
+        import pwd  # noqa: PLC0415
+        try:
+            pwd.getpwuid(uid)
+            return True
+        except KeyError:
+            return False
+
+    def gid_known(self, gid):
+        import grp  # noqa: PLC0415
+        try:
+            grp.getgrgid(gid)
+            return True
+        except KeyError:
+            return False
+
+    def passwd_entry(self, name):
+        for line in Path("/etc/passwd").read_text(errors="replace").splitlines():
+            fields = line.split(":")
+            if len(fields) == 7 and fields[0] == name:
+                return fields
+        return None
+
+
+def check_docker_engine(info):
+    """Rootful Docker Engine without userns-remap, not Docker Desktop (D1 §2, §3.1, §4 step 1)."""
+    options = [str(x) for x in (info.get("SecurityOptions") or [])]
+    _require("docker desktop" not in str(info.get("OperatingSystem") or "").lower(),
+             "Docker Desktop is not supported (D1 §2): a Linux host with Docker Engine is required")
+    _require(not any(option.startswith("name=rootless") for option in options),
+             "rootless Docker is not supported (D1 §3.1): the peer uid check needs a rootful engine")
+    _require(not any(option.startswith("name=userns") for option in options),
+             "Docker with userns-remap is not supported (D1 §3.1): the peer uid reads as the overflow uid")
+
+
+def check_clock(probes):
+    """Exactly one active discipline daemon (chrony only with rtcsync) and a synchronized kernel clock."""
+    unit, _invocation = probes.discipline_daemon()
+    if unit in cc.CHRONY_UNITS:
+        _require(probes.chrony_rtcsync() is True, "chrony is active without rtcsync (D1 §3.2)")
+    _require(probes.synchronized() is True, "the kernel clock is not synchronized (D1 §4 step 1)")
+    return unit
+
+
+def backend_identity(probes, project, service):
+    """The core backend's PUID:PGID, read from its running main process (D1 §3.4), and its network."""
+    found = probes.containers(project, service)
+    _require(len(found) == 1, "the RelayHall stack is not running: %d containers of %s/%s" % (len(found), project, service))
+    doc = probes.inspect(found[0])
+    pid = doc.get("State", {}).get("Pid")
+    _require(type(pid) is int and pid > 0 and doc["State"].get("Running") is True, "the core backend is not running")
+    uid, gid = probes.process_ids(pid)
+    _require(uid > 0 and gid > 0, "the core backend runs as root; RelayBrain needs the core's non-root PUID:PGID")
+    networks = sorted((doc.get("NetworkSettings") or {}).get("Networks") or {})
+    return {"container": found[0], "puid": uid, "pgid": gid, "networks": networks}
+
+
+def check_host(probes, profile, *, core_project="relayhall", backend_service="relayhall-backend", service_user=None):
+    """D1 §4 step 1 (solo-compose) / DS §9.1 step 0 (host-units). Returns the facts the next steps use."""
+    _require(profile in PROFILES, "unknown profile %r" % (profile,))
+    _require(str(probes.platform()).startswith("linux"), "a Linux host is required")
+    _require(probes.euid() == 0, "run the installer as root: it installs a systemd unit and gives files to PUID:PGID")
+    _require(probes.systemd() is True, "systemd is required")
+    daemon = check_clock(probes)
+    check_docker_engine(probes.docker_info())
+    facts = {"profile": profile, "daemon": daemon}
+    if profile == "solo-compose":
+        backend = backend_identity(probes, core_project, backend_service)
+        refusal = probes.account_refusal(backend["puid"], (core_project,))
+        _require(refusal is None, "the core's uid %d cannot run clockd: %s (D1 §3.1)" % (backend["puid"], refusal))
+        facts.update(puid=backend["puid"], pgid=backend["pgid"], core_project=core_project,
+                     core_networks=backend["networks"])
+    else:
+        _require(type(service_user) is str and service_user, "host-units needs --service-user")
+        entry = probes.passwd_entry(service_user)
+        _require(entry is not None, "no such service user: " + service_user)
+        _require(entry[6] in clockd.NOLOGIN_SHELLS, "service user %s has a login shell" % service_user)
+        uid, gid = int(entry[2]), int(entry[3])
+        _require(uid > 0 and gid > 0, "the service user must not be root")
+        facts.update(puid=uid, pgid=gid, service_user=service_user)
+    return facts
+
+
+# ---------------------------------------------------------------------------------------------------- certificates
+
+def _san(names):
+    entries, seen = [], set()
+    for name in names:
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            entries.append(x509.IPAddress(ipaddress.ip_address(name)))
+        except ValueError:
+            entries.append(x509.DNSName(name))
+    _require(entries, "a certificate needs at least one name")
+    return x509.SubjectAlternativeName(entries)
+
+
+def _key_pem(key):
+    return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+
+
+def make_pg_tls(names, *, now=None):
+    """A CA and a server certificate for PostgreSQL (verify-full against `names`). Returns PEM bytes."""
+    now = now or datetime.now(timezone.utc)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "RelayBrain PostgreSQL CA")])
+    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key())
+          .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
+          .not_valid_after(now + timedelta(days=3650))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+          .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False, key_encipherment=False,
+                                       data_encipherment=False, key_agreement=False, key_cert_sign=True, crl_sign=True,
+                                       encipher_only=False, decipher_only=False), critical=True)
+          .sign(ca_key, hashes.SHA256()))
+    key = ec.generate_private_key(ec.SECP256R1())
+    server = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])]))
+              .issuer_name(ca_name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+              .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(days=CERT_VALIDITY_DAYS))
+              .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+              .add_extension(_san(names), critical=False)
+              .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+              .sign(ca_key, hashes.SHA256()))
+    pem = serialization.Encoding.PEM
+    return {"ca": ca.public_bytes(pem), "ca_key": _key_pem(ca_key), "server": server.public_bytes(pem),
+            "server_key": _key_pem(key)}
+
+
+def make_gateway_certificate(names, *, now=None, days=CERT_VALIDITY_DAYS):
+    """The gateway's self-signed leaf (D1 §3.5): its SAN carries the registered endpoint's exact host name."""
+    now = now or datetime.now(timezone.utc)
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])])
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=days))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(_san(names), critical=False)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+            .sign(key, hashes.SHA256()))
+    pem = cert.public_bytes(serialization.Encoding.PEM)
+    return {"pem": pem, "key": _key_pem(key),
+            "sha256": hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest(),
+            "not_after": cert.not_valid_after_utc.isoformat()}
+
+
+def display_fingerprint(digest):
+    upper = digest.upper()
+    return ":".join(upper[i:i + 2] for i in range(0, 64, 2))
+
+
+def parse_certificate(pem_text, *, now=None):
+    """The core's endpoint-certificate rule: exactly one PEM CERTIFICATE block, at most 16384 characters, current."""
+    _require(type(pem_text) is str and 0 < len(pem_text) <= CERTIFICATE_PEM_MAX, "certificate PEM size")
+    blocks = list(PEM_BLOCK.finditer(pem_text))
+    _require(len(blocks) == 1 and blocks[0].group(1) == "CERTIFICATE" and not PEM_BLOCK.sub("", pem_text).strip(),
+             "exactly one PEM CERTIFICATE block (no chain, no key)")
+    try:
+        cert = x509.load_pem_x509_certificate(pem_text.encode("ascii"))
+    except ValueError:
+        raise InstallerRefused("not an X.509 certificate") from None
+    now = now or datetime.now(timezone.utc)
+    _require(cert.not_valid_before_utc <= now <= cert.not_valid_after_utc, "certificate is not current")
+    try:
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        names = {n.lower() for n in san.get_values_for_type(x509.DNSName)}
+        names |= {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
+    except x509.ExtensionNotFound:
+        names = set()
+    return {"sha256": hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest(), "names": names,
+            "not_after": cert.not_valid_after_utc}
+
+
+def _endpoint(url, what):
+    _require(type(url) is str and 0 < len(url) <= 2048, what + " must be a URL")
+    parts = urllib.parse.urlsplit(url)
+    _require(parts.scheme == "https" and parts.hostname, what + " must be an https URL with a host")
+    _require(parts.username is None and parts.password is None and not parts.query and not parts.fragment,
+             what + " carries credentials, a query or a fragment")
+    host = parts.hostname.lower()
+    _require(host != "localhost", what + ": loopback refused")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    _require(address is None or not (address.is_loopback or address.is_unspecified or address.is_link_local),
+             what + ": loopback, unspecified or link-local address refused")
+    return host
+
+
+# ---------------------------------------------------------------------------------------------------- bundles
+
+def build_registration_bundle(*, name, slug, endpoint, get_endpoint, certificate_pem, description=""):
+    """The two-way registration bundle, format /2 (D1 §3.5): the gateway certificate PEM next to its sha256."""
+    info = parse_certificate(certificate_pem)
+    bundle = {
+        "schema": REGISTRATION_SCHEMA_V2, "name": name, "slug": slug, "description": description,
+        "endpoint": endpoint, "getEndpoint": get_endpoint, "writeEndpoint": None,
+        "descriptor": {"options": [], "knowledgeSource": {
+            "protocol_version": 2, "compartment_mode": "dynamic-opaque", "classes": [{"key": "notes", "content": "docs"}],
+            "compartments": [], "categories": list(declared_categories(["relaybrain:note"]))}},
+        "certificateSha256": info["sha256"], "certificatePem": certificate_pem,
+    }
+    return validate_registration_bundle(bundle)
+
+
+def validate_registration_bundle(bundle, *, now=None):
+    _require(type(bundle) is dict, "registration bundle must be an object")
+    _require(len(json.dumps(bundle).encode("utf-8")) <= REGISTRATION_MAX_BYTES, "registration bundle too large")
+    schema = bundle.get("schema")
+    _require(schema in (REGISTRATION_SCHEMA_V1, REGISTRATION_SCHEMA_V2), "registration bundle schema")
+    allowed = REGISTRATION_FIELDS_V2 if schema == REGISTRATION_SCHEMA_V2 else REGISTRATION_FIELDS_V1
+    _require(set(bundle) <= set(allowed), "unknown registration bundle fields")
+    _require(type(bundle.get("name")) is str and 1 <= len(bundle["name"].strip()) <= 128, "bundle name")
+    _require(bundle.get("slug") is None or (type(bundle["slug"]) is str and SLUG.fullmatch(bundle["slug"])),
+             "bundle slug")
+    _require(type(bundle.get("certificateSha256")) is str and HEX64.fullmatch(bundle["certificateSha256"]),
+             "bundle certificateSha256")
+    urls = [bundle.get("endpoint")] + [bundle[k] for k in ("getEndpoint", "writeEndpoint") if bundle.get(k) is not None]
+    hosts = [_endpoint(url, "bundle endpoint") for url in urls]
+    knowledge = (bundle.get("descriptor") or {}).get("knowledgeSource") if type(bundle.get("descriptor")) is dict else None
+    _require(type(knowledge) is dict and knowledge.get("protocol_version") == 2
+             and knowledge.get("compartment_mode") == "dynamic-opaque", "descriptor must be v2 dynamic-opaque")
+    if schema == REGISTRATION_SCHEMA_V2:
+        info = parse_certificate(bundle.get("certificatePem"), now=now)
+        _require(info["sha256"] == bundle["certificateSha256"], "certificatePem does not match certificateSha256")
+        for host in hosts:
+            _require(host in info["names"], "the certificate does not name the endpoint host " + host)
+    return bundle
+
+
+def _ed25519_pem(jwk, what):
+    _require(type(jwk) is dict and set(jwk) <= set(RETURN_JWK_MEMBERS), what + ": only public JWK members allowed")
+    _require(jwk.get("kty") == "OKP" and jwk.get("crv") == "Ed25519", what + ": Ed25519 OKP key required")
+    x = jwk.get("x")
+    _require(type(x) is str and re.fullmatch(r"[A-Za-z0-9_-]{43}", x), what + ".x")
+    raw = base64.urlsafe_b64decode(x + "=")
+    key = ed25519.Ed25519PublicKey.from_public_bytes(raw)
+    return key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+def validate_return_bundle(bundle, expected_certificate_sha256):
+    """The core's return bundle (rh.knowledge-source.return/1): public material only. The lifecycle key must be there
+    (the core root act ran) and the certificate must be the one this installer issued."""
+    _require(type(bundle) is dict and set(bundle) == set(RETURN_FIELDS), "return bundle fields")
+    _require(bundle["schema"] == RETURN_SCHEMA, "return bundle schema")
+    try:
+        service_id = str(uuid.UUID(bundle["serviceId"]))
+    except (TypeError, ValueError, AttributeError):
+        raise InstallerRefused("return bundle serviceId") from None
+    _require(bundle["serviceId"] == service_id and bundle["audience"] == service_id, "return bundle audience")
+    issuer = bundle["issuer"]
+    _require(type(issuer) is str and 0 < len(issuer) <= 256 and not any(c.isspace() for c in issuer), "issuer")
+    _require(bundle["certificateSha256"] == expected_certificate_sha256,
+             "the return bundle names another certificate than this installer issued")
+    reference = bundle["credentialReference"]
+    _require(reference is None or (type(reference) is str and reference.startswith(CREDENTIAL_REFERENCE_PREFIX)
+                                   and len(reference) > len(CREDENTIAL_REFERENCE_PREFIX)), "credentialReference")
+    keys = bundle["assertionKeys"]
+    _require(type(keys) is dict and set(keys) == {"keys"} and type(keys["keys"]) is list and 1 <= len(keys["keys"]) <= 32,
+             "the core has no assertion keys configured")
+    assertion = {}
+    for index, jwk in enumerate(keys["keys"]):
+        kid = jwk.get("kid") if type(jwk) is dict else None
+        _require(type(kid) is str and KID.fullmatch(kid) and kid not in assertion, "assertion key %d kid" % index)
+        assertion[kid] = _ed25519_pem(jwk, "assertionKeys[%d]" % index)
+    lifecycle = bundle["lifecycleKey"]
+    _require(type(lifecycle) is dict and set(lifecycle) == {"kid", "jwk"},
+             "no lifecycle key: run `sudo ./setup.sh --with-knowledge-exporter --service %s` on the core first"
+             % service_id)
+    _require(type(lifecycle["kid"]) is str and KID.fullmatch(lifecycle["kid"]), "lifecycle kid")
+    _require(lifecycle["jwk"].get("kid", lifecycle["kid"]) == lifecycle["kid"] if type(lifecycle["jwk"]) is dict else False,
+             "lifecycle kid mismatch")
+    return {"service_id": service_id, "issuer": issuer, "credential_reference": reference, "assertion": assertion,
+            "lifecycle_kid": lifecycle["kid"], "lifecycle_pem": _ed25519_pem(lifecycle["jwk"], "lifecycleKey")}
+
+
+def read_lifecycle_snapshot(raw, lifecycle_kid, lifecycle_pem, issuer, audience):
+    """Verify the core exporter's current snapshot with the lifecycle key; return its source_config_version and
+    lifetime (exp - iat). Both are what the core wrote, never a default."""
+    from .lifecycle import verify_snapshot  # noqa: PLC0415 - needs the signing stack only here
+    _require(type(raw) is bytes and 0 < len(raw) <= MAX_SNAPSHOT_BYTES, "lifecycle snapshot missing or too large")
+    try:
+        body = raw.strip().split(b".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + b"=" * (-len(body) % 4)))
+        version = claims["source_config_version"]
+        _require(type(version) is str, "source_config_version")
+        key = serialization.load_pem_public_key(lifecycle_pem)
+        payload, _digest = verify_snapshot(raw, {lifecycle_kid: key}, issuer, audience, version)
+    except InstallerRefused:
+        raise
+    except Exception:
+        raise InstallerRefused("the lifecycle snapshot does not verify with the return bundle's lifecycle key, issuer "
+                               "and audience, or it has expired") from None
+    from .foundation.postgres.lifecycle import config_revision  # noqa: PLC0415
+    try:
+        config_revision(version)
+    except ValueError:
+        raise InstallerRefused("source_config_version has a shape the login binding refuses") from None
+    return {"config_version": version, "lifetime": payload["exp"] - payload["iat"]}
+
+
+# ---------------------------------------------------------------------------------------------------- air-gapped (B8, B10)
+
+def verify_airgap_bundle(bundle_dir, arch=SUPPORTED_ARCH):
+    """The prepared assets of an air-gapped install: manifest.json lists every file with its sha256; every path is a
+    clean relative path to a regular file reached through no symbolic link, and every digest matches. The manifest
+    is not signed (no publisher-trust rule exists yet), so it pins nothing on its own: the clock helper's digest
+    still comes out of band."""
+    root = real_root(bundle_dir, "air-gapped bundle")
+    manifest = parse_json(read_regular(str(root / "manifest.json"), MAX_JSON_BYTES), "manifest.json")
+    _require(type(manifest) is dict and set(manifest) == {"schema", "arch", "files"}, "manifest keys")
+    _require(manifest["schema"] == AIRGAP_SCHEMA, "manifest schema")
+    _require(manifest["arch"] == arch, "manifest architecture %r, host %r" % (manifest["arch"], arch))
+    files = manifest["files"]
+    _require(type(files) is dict and files, "manifest files")
+    for rel, digest in sorted(files.items()):
+        parts = _clean_relative(rel)
+        _require(type(digest) is str and HEX64.fullmatch(digest), "manifest digest for " + rel)
+        target = _walk(root, parts)
+        _require(sha256_file(str(target), 8 << 30) == digest, "sha256 mismatch: " + rel)
+    for required in AIRGAP_IMAGES + ("bin/clock_probe",):
+        _require(required in files, "air-gapped bundle lacks " + required)
+    return {rel: str(root / rel) for rel in files}
+
+
+# ---------------------------------------------------------------------------------------------------- rendering
+
+def render_overlay(estate, state):
+    """docker-compose.relaybrain.yml (D1 §3): JSON, which compose reads as YAML. Secrets by path only."""
+    est = str(estate)
+    user = "%d:%d" % (state["puid"], state["pgid"])
+    tag = state["image_tag"]
+    hardening = {"read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"], "user": user}
+    def bind(source, target, read_only=True):
+        return {"type": "bind", "source": source, "target": target, "read_only": read_only,
+                "bind": {"create_host_path": False}}
+    # Each service gets exactly the secret files its configuration names, one bind each, never the secrets directory.
+    def secret_files(names):
+        return [bind(est + "/secrets/" + name, est + "/secrets/" + name) for name in names]
+    shared = [bind(est + "/public", est + "/public"), bind(est + "/postgres/ca-public", est + "/postgres/ca-public")]
+    lifecycle_volume = [{"type": "volume", "source": "relayhall-lifecycle", "target": LIFECYCLE_MOUNT,
+                         "read_only": True}] if state.get("lifecycle_volume") else []
+    # nocopy: Docker copies an image's directory (its owner and mode included) into an EMPTY named volume at every
+    # mount; the digest image's root-owned /run/relaybrain-digest would undo the owner init gave the socket volume
+    # (prepare_volumes), and the supervisor would refuse to start (found by the real-container drill).
+    data_vol = {"type": "volume", "source": DATA_VOLUME, "target": DATA_MOUNT, "read_only": False,
+                "volume": {"nocopy": True}}
+    digest_sock_vol = {"type": "volume", "source": DIGEST_SOCK_VOLUME, "target": DIGEST_SOCKET_DIR, "read_only": False,
+                       "volume": {"nocopy": True}}
+    digest_vols = [digest_sock_vol]
+    if (state.get("digester") or {}).get("mode") == "pinned":
+        digest_vols.append(bind(est + "/digester-models", "/opt/relaybrain/digester-models", True))
+    tmp = ["/tmp:rw,noexec,nosuid,size=16m,uid=%d,gid=%d,mode=0700" % (state["puid"], state["pgid"])]
+    services = {
+        PG_SERVICE: dict(hardening, **{
+            "image": state["images"]["pg"], "pull_policy": "never", "restart": "unless-stopped",
+            "command": ["postgres", "-c", "config_file=/etc/relaybrain-pg/postgresql.conf",
+                        "-c", "hba_file=/etc/relaybrain-pg/pg_hba.conf"],
+            "environment": {"POSTGRES_DB": DATABASE, "POSTGRES_USER": SUPERUSER,
+                            "POSTGRES_PASSWORD_FILE": "/run/secrets/pg_superuser_password",
+                            "POSTGRES_INITDB_ARGS": "--auth-host=scram-sha-256 --auth-local=scram-sha-256 --data-checksums",
+                            "PGDATA": "/var/lib/postgresql/data/pgdata"},
+            "secrets": ["pg_superuser_password"],
+            "volumes": [bind(est + "/pgdata", "/var/lib/postgresql/data", False),
+                        bind(est + "/postgres/conf", "/etc/relaybrain-pg"),
+                        bind(est + "/postgres/tls", "/run/relaybrain-pg-tls"),
+                        bind(est + "/postgres/passwd", "/etc/passwd")],
+            "tmpfs": ["/tmp:rw,noexec,nosuid,size=64m,uid=%d,gid=%d,mode=0700" % (state["puid"], state["pgid"]),
+                      "/var/run/postgresql:rw,noexec,nosuid,size=8m,uid=%d,gid=%d,mode=0700" % (state["puid"], state["pgid"])],
+            "networks": {INTERNAL_NETWORK: {"ipv4_address": state["pg_address"]}},
+            "healthcheck": {"test": ["CMD", "pg_isready", "-U", SUPERUSER, "-d", DATABASE, "-h", "127.0.0.1"],
+                            "interval": "5s", "timeout": "3s", "retries": 30, "start_period": "20s"},
+            "mem_limit": "1g", "cpus": 1, "pids_limit": 256, "stop_grace_period": "30s"}),
+        API_SERVICE: dict(hardening, **{
+            "image": "relaybrain-api:" + tag, "pull_policy": "never", "restart": "on-failure",
+            "environment": {"PGSSLCERT": "/nonexistent/postgresql.crt", "PGSSLKEY": "/nonexistent/postgresql.key"},
+            "volumes": [bind(est + "/config/api.json", "/run/relaybrain/config.json"), *shared,
+                        *secret_files(API_SECRET_FILES), data_vol, digest_sock_vol, bind(CLOCKD_SOCKET_DIR, CLOCKD_SOCKET_DIR), *lifecycle_volume],
+            "tmpfs": tmp, "networks": [INTERNAL_NETWORK], "mem_limit": "512m", "cpus": 1, "pids_limit": 128,
+            "ulimits": {"nofile": 4096}}),
+        INGEST_SERVICE: dict(hardening, **{
+            "image": "relaybrain-ingest:" + tag, "pull_policy": "never", "restart": "on-failure",
+            "environment": {"PGSSLCERT": "/nonexistent/postgresql.crt", "PGSSLKEY": "/nonexistent/postgresql.key"},
+            "volumes": [bind(est + "/config/ingest.json", "/run/relaybrain/config.json"), *shared,
+                        *secret_files(INGEST_SECRET_FILES), data_vol, digest_sock_vol],
+            "tmpfs": tmp, "networks": [INTERNAL_NETWORK], "mem_limit": "512m", "cpus": 1, "pids_limit": 128,
+            "ulimits": {"nofile": 2048}}),
+        DIGEST_SERVICE: {
+            "image": "relaybrain-digest:" + tag, "pull_policy": "never", "restart": "on-failure",
+            "user": DIGEST_USER, "read_only": True, "cap_drop": ["ALL"], "cap_add": ["SETUID", "SETGID"],
+            "security_opt": ["no-new-privileges:true"], "network_mode": "none", "ipc": "none", "init": True,
+            # Exactly the DD-3 overlay's service (bound by a test): the slot layout relaybrain.digester.main reads, and
+            # no slot uid may be the core's PUID or the CAS files' owner (both the PUID here; the supervisor refuses).
+            "environment": {"DIGEST_UID_BASE": str(DIGEST_UID_BASE), "RB_DIGEST_PROBE_SLOTS": "2",
+                            "RB_DIGEST_DIGEST_SLOTS": str(DIGEST_SLOTS - 2),
+                            "RB_DIGEST_FORBIDDEN_UIDS": "%d,%d" % (state["puid"], state["puid"])},
+            "volumes": digest_vols,
+            # Workers write only in their own slot tmpfs (TMPDIR and HOME are the slot directory).
+            "tmpfs": ["/work/%d:rw,noexec,nosuid,nodev,size=256m,mode=0700,uid=%d,gid=%d"
+                      % (slot, DIGEST_UID_BASE + slot, DIGEST_UID_BASE + slot) for slot in range(DIGEST_SLOTS)],
+            "mem_limit": "2688m", "pids_limit": 128},
+        LIFECYCLE_SERVICE: dict(hardening, **{
+            "image": "relaybrain-lifecycle:" + tag, "pull_policy": "never", "restart": "on-failure",
+            "environment": {"PGSSLCERT": "/nonexistent/postgresql.crt", "PGSSLKEY": "/nonexistent/postgresql.key"},
+            "volumes": [bind(est + "/config/lifecycle.json", "/run/relaybrain/config.json"), *shared,
+                        *secret_files(LIFECYCLE_SECRET_FILES), *lifecycle_volume],
+            "tmpfs": tmp, "networks": [INTERNAL_NETWORK], "mem_limit": "256m", "cpus": 0.5, "pids_limit": 64,
+            "ulimits": {"nofile": 1024}}),
+        GATEWAY_SERVICE: dict(hardening, **{
+            "image": state["images"]["gateway"], "pull_policy": "never", "restart": "unless-stopped",
+            "volumes": [bind(est + "/gateway/nginx.conf", "/etc/nginx/conf.d/default.conf"),
+                        bind(est + "/tls/gateway.pem", "/run/relaybrain-gateway/server.pem"),
+                        bind(est + "/tls/gateway-key.pem", "/run/relaybrain-gateway/server-key.pem")],
+            # Writable by the PUID: nginx makes its temp directories under /var/cache/nginx at start (the drill
+            # found a root-owned tmpfs refused with EACCES).
+            "tmpfs": [t % (state["puid"], state["pgid"]) for t in (
+                "/tmp:rw,noexec,nosuid,size=16m,uid=%d,gid=%d,mode=0700",
+                "/var/cache/nginx:rw,noexec,nosuid,size=16m,uid=%d,gid=%d,mode=0700",
+                "/var/run:rw,noexec,nosuid,size=4m,uid=%d,gid=%d,mode=0700")],
+            "networks": [INTERNAL_NETWORK, "core"], "mem_limit": "128m", "cpus": 0.5, "pids_limit": 64}),
+    }
+    volumes = {DATA_VOLUME: {}, DIGEST_SOCK_VOLUME: {}}
+    if state.get("lifecycle_volume"):
+        volumes["relayhall-lifecycle"] = {"external": True, "name": state["lifecycle_volume"]}
+    doc = {
+        "services": services,
+        "secrets": {"pg_superuser_password": {"file": est + "/secrets/" + SUPERUSER_PASSWORD_FILE}},
+        "networks": {INTERNAL_NETWORK: {"internal": True, "ipam": {"config": [{"subnet": state["subnet"]}]}},
+                     "core": {"external": True, "name": state["core_network"]}},
+        "volumes": volumes,
+    }
+    return (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def render_digest_unit(estate, state):
+    """Host-units systemd unit for relaybrain-digest (design sections 7.3 and 11): own user, PrivateNetwork=yes,
+    ProtectProc=invisible, and InaccessiblePaths barring /var/lib/relaybrain and the estate's data/secret/config dirs."""
+    est = str(estate)
+    inaccessible = " ".join(["/var/lib/relaybrain"] + sorted({
+        est + "/cas", est + "/staging", est + "/secrets", est + "/config", est + "/pgdata",
+    } - {"/var/lib/relaybrain"}))
+    lines = [
+        "[Unit]",
+        "Description=RelayBrain Document Digester Sandbox Supervisor",
+        "After=network.target",
+        "",
+        "[Service]",
+        "Type=simple",
+        "User=relaybrain-digest",
+        "Group=relaybrain-digest",
+        "RuntimeDirectory=relaybrain-digest",
+        "RuntimeDirectoryMode=0750",
+        "PrivateNetwork=yes",
+        "ProtectProc=invisible",
+        "ProcSubset=pid",
+        "ProtectSystem=strict",
+        "ProtectHome=yes",
+        "PrivateTmp=yes",
+        "NoNewPrivileges=yes",
+        "CapabilityBoundingSet=CAP_SETUID CAP_SETGID",
+        "AmbientCapabilities=CAP_SETUID CAP_SETGID",
+        "InaccessiblePaths=" + inaccessible,
+        "ExecStart=%s/bin/python -I -m relaybrain.digester --socket %s/digester.sock" % (state["venv"], DIGEST_SOCKET_DIR),
+        "Restart=on-failure",
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        "",
+    ]
+    return "\n".join(lines).encode("utf-8")
+
+
+def render_gateway_conf(upstream=API_SERVICE, listen_port=GATEWAY_PORT):
+    """Exactly /knowledge/search, /knowledge/get and /healthz (D1 §3, DS §9.4); everything else is 404.
+
+    The upstream is a variable, resolved per request through Docker's embedded resolver when it is a name: the
+    gateway starts at step 5, before the API exists (step 6a), and nginx refuses to start on an upstream name it cannot
+    resolve at load (found by the clean-machine drill)."""
+    def location(path, method, read_timeout):
+        return ("  location = %s {\n    limit_except %s { deny all; }\n"
+                "    proxy_pass http://$relaybrain_api:%d%s;\n    proxy_connect_timeout 2s;\n    proxy_read_timeout %s;\n"
+                "    proxy_send_timeout 5s;\n    proxy_buffering off;\n  }\n"
+                % (path, method, API_PORT, path, read_timeout))
+    try:
+        ipaddress.ip_address(upstream)
+        resolver = ""
+    except ValueError:
+        resolver = "  resolver 127.0.0.11 valid=10s ipv6=off;\n  resolver_timeout 2s;\n"
+    return ("server {\n  listen %d ssl;\n  ssl_certificate /run/relaybrain-gateway/server.pem;\n"
+            "  ssl_certificate_key /run/relaybrain-gateway/server-key.pem;\n  ssl_protocols TLSv1.2 TLSv1.3;\n"
+            "  client_max_body_size 64k;\n  client_body_timeout 5s;\n" % listen_port + resolver
+            + "  set $relaybrain_api %s;\n" % upstream
+            + location("/knowledge/search", "POST", "9s") + location("/knowledge/get", "POST", "9s")
+            + location("/healthz", "GET", "3s") + "  location / { return 404; }\n}\n").encode("ascii")
+
+
+def render_unit(source, template_asset, replacements):
+    text = asset_bytes(source, template_asset).decode("utf-8")
+    for token, value in replacements.items():
+        _require(token in text, "unit template lacks " + token)
+        _require(re.fullmatch(r"[A-Za-z0-9_./:@-]+", value) is not None, "unit value %r" % (value,))
+        text = text.replace(token, value)
+    return text.encode("utf-8")
+
+
+# ---------------------------------------------------------------------------------------------------- operations (B3)
+
+class Operations:
+    """Every operational step, as exact commands through one runner."""
+
+    def __init__(self, estate, state, runner, *, systemd_dir="/etc/systemd/system", output=sys.stdout):
+        self.estate = estate
+        self.state = state
+        self.run = runner
+        self.systemd_dir = systemd_dir
+        self.output = output
+
+    # compose ------------------------------------------------------------------------------------------------
+    def compose(self, *args, **kwargs):
+        argv = ["docker", "compose", "--project-name", self.state["core_project"], "--file",
+                str(self.estate.root / OVERLAY_FILE), *args]
+        return self.run(argv, **kwargs)
+
+    def owner(self):
+        return (self.state["puid"], self.state["pgid"])
+
+    def secret_volume(self, *names):
+        """`--volume` arguments that mount these secret files (read-only, same path) into ONE `compose run`."""
+        argv = []
+        for name in names:
+            path = str(self.estate.root / "secrets" / name)
+            argv += ["--volume", path + ":" + path + ":ro"]
+        return argv
+
+    def asset(self, name):
+        return asset_bytes(self.state["source_dir"], name)
+
+    # images ---------------------------------------------------------------------------------------------------
+    def image_id(self, ref):
+        """The local image id `ref` resolves to (a digest reference resolves only to that content)."""
+        value = self.run(["docker", "image", "inspect", "--format", "{{.Id}}", ref], timeout=60).decode().strip()
+        _require(re.fullmatch(r"sha256:[0-9a-f]{64}", value) is not None, "image %s did not resolve to an id" % ref)
+        return value
+
+    def pull_pinned(self, ref):
+        """Pulled by repository digest; the overlay then names the local id the digest resolved to."""
+        _require("@sha256:" in ref, "image %s is not pinned by digest" % ref)
+        self.run(["docker", "pull", ref], timeout=1800)
+        return self.image_id(ref)
+
+    def build_images(self, source_dir):
+        source = real_root(source_dir, "--source-dir")
+        for name, rel, target in IMAGE_BUILDS:
+            dockerfile = source / rel
+            _require(dockerfile.is_file() and not dockerfile.is_symlink(), "--source-dir is not a RelayBrain source tree")
+            self.run(["docker", "build", "--file", str(dockerfile), *(["--target", target] if target else []),
+                      "--tag", name + ":" + self.state["image_tag"], str(source)], timeout=3600)
+
+    def prepare_volumes(self):
+        """solo-compose: owner and mode of the two named volumes before any service uses them (prepare_volumes), in a
+        one-off root run of the API image that mounts both and holds CAP_CHOWN only."""
+        self.compose("run", "--rm", "--no-deps", "--user", "0:0", "--cap-add", "CHOWN", "--entrypoint", "python",
+                     API_SERVICE, "-I", "-m", "relaybrain.installer", "prepare-volumes", "--owner",
+                     "%d:%d" % self.owner(), timeout=600)
+
+    def load_images(self, files):
+        """docker load, then each pinned image is found by its content digest: a loaded image keeps its index digest
+        as its id on the containerd image store, while the name@digest reference is not restored (found by the
+        air-gapped drill). An image that is not exactly the pinned content does not resolve, and the install refuses."""
+        for rel in AIRGAP_IMAGES:
+            self.run(["docker", "load", "--input", files[rel]], timeout=1800)
+        ids = {}
+        for key, ref in (("pg", PG_IMAGE), ("gateway", GATEWAY_IMAGE)):
+            digest = ref.split("@", 1)[1]
+            try:
+                ids[key] = self.image_id(digest)
+            except InstallerRefused:
+                raise InstallerRefused("the loaded %s image is not the pinned content %s" % (key, digest)) from None
+            _require(ids[key] == digest, "the loaded %s image is not the pinned content %s" % (key, digest))
+        for name in (API_SERVICE, LIFECYCLE_SERVICE, INGEST_SERVICE, DIGEST_SERVICE):
+            self.image_id(name + ":" + self.state["image_tag"])
+        return ids
+
+    # PostgreSQL ---------------------------------------------------------------------------------------------
+    def start_pg(self):
+        self.compose("up", "--detach", "--wait", "--wait-timeout", "180", PG_SERVICE, timeout=600)
+
+    def superuser_sql(self, sql):
+        """SQL on stdin to psql as the superuser over the container's Unix socket; the password is read inside the
+        container from the mounted secret, never placed in an argument."""
+        script = ('PGPASSWORD="$(cat /run/secrets/pg_superuser_password)" exec psql -X -q -v ON_ERROR_STOP=1 '
+                  '--no-psqlrc -U %s -d %s -f -' % (SUPERUSER, DATABASE))
+        return self.compose("exec", "-T", PG_SERVICE, "sh", "-c", script, input_bytes=sql, secret=True, timeout=600)
+
+    def superuser_query(self, sql):
+        script = ('PGPASSWORD="$(cat /run/secrets/pg_superuser_password)" exec psql -X -q -A -t -v ON_ERROR_STOP=1 '
+                  '--no-psqlrc -U %s -d %s -f -' % (SUPERUSER, DATABASE))
+        return self.compose("exec", "-T", PG_SERVICE, "sh", "-c", script, input_bytes=sql, secret=True,
+                            timeout=60).decode().strip()
+
+    def superuser_dump(self):
+        """Custom-format pg_dump over the container's Unix socket; PGPASSWORD is read inside the container shell from
+        the mounted secret, never placed in host argv."""
+        script = ('PGPASSWORD="$(cat /run/secrets/pg_superuser_password)" exec pg_dump --no-password '
+                  '--username %s --dbname %s --format=custom' % (SUPERUSER, DATABASE))
+        return self.compose("exec", "-T", PG_SERVICE, "sh", "-c", script, secret=True, timeout=1800)
+
+    def superuser_restore(self, dump_bytes):
+        """Restore custom-format archive over the container's Unix socket preserving owners and grants; PGPASSWORD is
+        read inside the container shell from the mounted secret, never placed in host argv."""
+        script = ('PGPASSWORD="$(cat /run/secrets/pg_superuser_password)" exec pg_restore --no-password '
+                  '--clean --if-exists --username %s --dbname %s' % (SUPERUSER, DATABASE))
+        return self.compose("exec", "-T", PG_SERVICE, "sh", "-c", script, input_bytes=dump_bytes, secret=True,
+                            timeout=1800)
+
+    def prepare_restore_store_sql(self):
+        """Ensure pgvector and all cluster roles exist (for a fresh pgdata/) and drop any existing rb_* schemas cleanly
+        before pg_restore recreates them with their owners and grants."""
+        roles_lit = ",".join("'" + r + "'" for r in ALL_STORE_ROLES)
+        body = (
+            "DO $r$ DECLARE r text; s text; BEGIN "
+            "FOREACH r IN ARRAY ARRAY[" + roles_lit + "] LOOP "
+            "IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=r) THEN "
+            "EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', r); "
+            "END IF; END LOOP; "
+            "EXECUTE format('GRANT CREATE ON DATABASE %I TO relaybrain_migration_owner', current_database()); "
+            "FOR s IN SELECT nspname FROM pg_catalog.pg_namespace WHERE left(nspname, 3) = 'rb_' LOOP "
+            "EXECUTE format('DROP SCHEMA IF EXISTS %I CASCADE', s); "
+            "END LOOP; END $r$;\n"
+        ).encode("ascii")
+        return self.asset("target-roles/provision-vector.sql") + b"\n" + body
+
+    def reapply_store_provisioning(self, *, apply_sql, sync_passwords=True):
+        """Re-apply role attributes, SECURITY DEFINER owners (leaving rb_authority.lifecycle_apply owned by
+        relaybrain_capability_owner per target-roles/provision.sql), STORE_PROVISIONING grants, passwords, and canary."""
+        apply_sql(self.asset("target-roles/provision.sql"))
+        for name in STORE_PROVISIONING:
+            apply_sql(self.asset("target-roles/" + name))
+        if sync_passwords:
+            apply_sql(self.password_sql(LOGIN_PASSWORD_FILES))
+        apply_sql(self.asset("target-roles/canary.sql"))
+
+    def migration_conninfo(self):
+        return ("host=%s hostaddr=%s port=5432 dbname=%s user=relaybrain_migration_owner sslmode=verify-full "
+                "sslrootcert=%s/postgres/ca-public/ca.pem" % (PG_SERVICE, self.state["pg_address"], DATABASE,
+                                                              self.estate.root))
+
+    def migrate(self, command, target=None):
+        args = [command, "--conninfo", self.migration_conninfo(), "--password-file",
+                str(self.estate.root / "secrets" / "migration.pw")]
+        if target is not None:
+            args += ["--target", str(target)]
+        if self.state["profile"] == "solo-compose":
+            out = self.compose("run", "--rm", "--no-deps", *self.secret_volume("migration.pw"), "--entrypoint",
+                               "relaybrain-pg-migrate", API_SERVICE, *args, timeout=1800)
+        else:
+            out = self.run([self.state["venv"] + "/bin/relaybrain-pg-migrate", *args], user=self.owner(), timeout=1800)
+        result = parse_json(out.strip().splitlines()[-1] if out.strip() else b"{}", "migration runner output")
+        _require(result.get("ok") is True, "migration runner %s did not succeed" % command)
+        return result
+
+    def password_sql(self, logins):
+        lines = []
+        for role, filename in logins:
+            value = self.estate.read("secrets/" + filename).decode("ascii").strip()
+            _require(TOKEN.fullmatch(value) is not None, "password file shape: " + filename)
+            lines.append("ALTER ROLE %s PASSWORD '%s';" % (role, value))
+        return ("\n".join(lines) + "\n").encode("ascii")
+
+    def provision(self):
+        """docs/migration-runner.md "Roles past migration 8", as the live operator build of the suites runs it."""
+        role = "relaybrain_migration_owner"
+        self.superuser_sql(self.asset("target-roles/provision-vector.sql"))
+        self.superuser_sql((
+            "DO $m$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='%s') THEN "
+            "CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS; "
+            "END IF; END $m$;\nGRANT CREATE ON DATABASE %s TO %s;\n"
+            % (role, role, self.state.get("database", DATABASE), role)).encode("ascii"))
+        self.superuser_sql(self.password_sql(LOGIN_PASSWORD_FILES[:1]))
+        if self.migrate("status").get("version", 0) < 8:  # a re-run of init finds the store migrated already
+            self.migrate("upgrade", 8)
+        self.superuser_sql(self.asset("target-roles/provision.sql"))
+        if self.migrate("status").get("version", 0) < 24:
+            self.migrate("upgrade", 24)
+        self.superuser_sql(
+            b"ALTER FUNCTION rb_authority.lifecycle_apply(jsonb,text,text,integer) OWNER TO relaybrain_migration_owner;\n"
+            b"ALTER FUNCTION rb_access.native_scope(uuid,uuid,text,text[],text,text) OWNER TO relaybrain_migration_owner;\n"
+        )
+        self.migrate("upgrade")
+        self.superuser_sql(self.asset("target-roles/provision.sql"))
+        for name in STORE_PROVISIONING:
+            self.superuser_sql(self.asset("target-roles/" + name))
+        self.superuser_sql(self.password_sql(LOGIN_PASSWORD_FILES))
+        self.superuser_sql(self.asset("target-roles/canary.sql"))
+        return self.migrate("verify")
+
+    def require_fresh_store(self):
+        """init (E823 Q6 d): the server init just started holds no RelayBrain schema, so no deployment and no chain."""
+        found = self.superuser_query(b"SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname LIKE 'rb\\_%';\n")
+        _require(found == "0", "the PostgreSQL store already holds RelayBrain schemas (%s): a deployment and its "
+                 "chain may exist. " % (found or "no answer") + START_OVER % STATE_FILE)
+
+    def require_store_admits(self, deployment_id, chain_id, manifest_sha256, config_version, minimum_lifetime):
+        """apply-return (E823 Q6 d), read-only, before anything is written: the store holds no deployment, chain head
+        or login binding but this install's own (a resumed apply-return finds exactly those). Any other deployment
+        or chain, the same chain with another genesis manifest, or a login bound elsewhere refuses, so the owner
+        bootstrap and bind-logins.sql never write a second genesis next to an existing one."""
+        _require(HEX64.fullmatch(manifest_sha256) is not None, "genesis manifest digest")
+        _require(all(str(uuid.UUID(v)) == v for v in (deployment_id, chain_id)), "deployment and chain ids")
+        _require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", config_version) is not None
+                 and type(minimum_lifetime) is int, "config version and minimum lifetime")
+        prelude = ("\\set deployment_id '%s'\n\\set chain_id '%s'\n\\set manifest '%s'\n\\set config_version '%s'\n"
+                   "\\set minimum_lifetime '%d'\n" % (deployment_id, chain_id, manifest_sha256, config_version,
+                                                     minimum_lifetime)).encode("ascii")
+        query = (b"SELECT (SELECT count(*) FROM rb_authority.deployments WHERE id <> :'deployment_id'::uuid)"
+                 b" || '|' || (SELECT count(*) FROM rb_access.chain_heads WHERE NOT (deployment_id = "
+                 b":'deployment_id'::uuid AND chain_id = :'chain_id'::uuid AND segment_manifest_sha256 = "
+                 b"decode(:'manifest', 'hex')))"
+                 b" || '|' || (SELECT count(*) FROM rb_authority.lifecycle_logins WHERE NOT (deployment_id = "
+                 b":'deployment_id'::uuid AND expected_config = :'config_version' AND minimum_lifetime = "
+                 b":'minimum_lifetime'::integer))"
+                 b" || '|' || (SELECT count(*) FROM rb_access.native_logins WHERE NOT (deployment_id = "
+                 b":'deployment_id'::uuid AND chain_id = :'chain_id'::uuid))"
+                 b" || '|' || (SELECT count(*) FROM rb_access.channel_logins WHERE NOT (deployment_id = "
+                 b":'deployment_id'::uuid AND chain_id = :'chain_id'::uuid));\n")
+        found = self.superuser_query(prelude + query)
+        _require(found == "0|0|0|0|0", "the store already holds another deployment, chain or login binding "
+                 "(deployments|chain heads|lifecycle|native|channel logins not this install's: %s); nothing was "
+                 "written. " % (found or "no answer") + START_OVER % STATE_FILE)
+
+    def bind_logins(self, deployment_id, chain_id, config_version, minimum_lifetime):
+        prelude = ("\\set deployment_id '%s'\n\\set chain_id '%s'\n\\set config_version '%s'\n"
+                   "\\set minimum_lifetime '%d'\nSET ROLE relaybrain_migration_owner;\n"
+                   % (deployment_id, chain_id, config_version, minimum_lifetime)).encode("ascii")
+        self.superuser_sql(prelude + self.asset("target-roles/bind-logins.sql"))
+
+    def owner_bootstrap(self, deployment_id, chain_id, issuer, audience, manifest_sha256):
+        args = ["owner-bootstrap", "--conninfo", self.migration_conninfo(), "--password-file",
+                str(self.estate.root / "secrets" / "migration.pw"), "--deployment", deployment_id, "--chain", chain_id,
+                "--issuer", issuer, "--audience", audience, "--manifest-sha256", manifest_sha256]
+        if self.state["profile"] == "solo-compose":
+            self.compose("run", "--rm", "--no-deps", *self.secret_volume("migration.pw"), "--entrypoint", "python",
+                         API_SERVICE, "-I", "-m", "relaybrain.installer", *args, timeout=600)
+        else:
+            self.run([self.state["venv"] + "/bin/python", "-I", "-m", "relaybrain.installer", *args],
+                     user=self.owner(), timeout=600)
+
+    def checkpoint_state(self, deployment_id):
+        out = self.superuser_query(
+            ("SELECT cp.initialized, d.denied, d.authority_expires_at > clock_timestamp() "
+             "FROM rb_authority.deployments d JOIN rb_authority.lifecycle_checkpoints cp ON cp.deployment_id=d.id "
+             "WHERE d.id='%s';\n" % deployment_id).encode("ascii"))
+        return tuple(part == "t" for part in out.split("|")) if out else (False, True, False)
+
+    def wait_checkpoint(self, deployment_id, *, timeout=CHECKPOINT_WAIT_SECONDS, sleep=time.sleep,
+                        clock=time.monotonic):
+        """Until the lifecycle checkpoint is initialized, undenied and unexpired (D1 §4 step 6a), or a named refusal."""
+        deadline = clock() + timeout
+        while True:
+            if self.checkpoint_state(deployment_id) == (True, False, True):
+                return True
+            _require(clock() < deadline, "no initialized, unexpired lifecycle checkpoint within %d s" % timeout)
+            sleep(2)
+
+    # systemd ----------------------------------------------------------------------------------------------------
+    def install_unit(self, name, text, *, start=True):
+        _require(re.fullmatch(r"relaybrain-[a-z-]+\.service", name) is not None, "unit name")
+        # DS §9.1 step 2: a unit in the docker group (root-equivalent) is installed only after the operator accepted
+        # that grant, shown by name (docker_group_consent); the acceptance is recorded in the install state.
+        _require(not grants_docker_group(text) or self.state.get("docker_group_accepted") is True,
+                 "%s joins the docker group (root-equivalent) and the operator has not accepted that grant" % name)
+        target = os.path.join(self.systemd_dir, name)
+        _require(not os.path.islink(target), "refused symbolic link at " + target)
+        fd, tmp = tempfile.mkstemp(prefix=".rb-unit-", dir=self.systemd_dir)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+        self.run(["systemctl", "daemon-reload"], timeout=60)
+        if start:
+            self.run(["systemctl", "enable", "--now", name], timeout=120)
+            for _attempt in range(10):  # a unit that fails at start leaves "activating" within a few seconds
+                state = self.run(["systemctl", "show", "--property=ActiveState", "--value", name],
+                                 timeout=30).decode().strip()
+                if state != "activating":
+                    break
+                time.sleep(1)
+            if state != "active":
+                journal = self.run(["journalctl", "--unit", name, "--lines", "15", "--no-pager", "--output", "cat"],
+                                   timeout=30).decode("utf-8", "replace").strip()
+                raise InstallerRefused("%s is %s; its last log lines:\n%s" % (name, state, journal))
+
+    # identity of the primary (B6) ----------------------------------------------------------------------------------
+    def primary_identity(self, probes):
+        found = probes.containers(self.state["core_project"], PG_SERVICE)
+        _require(len(found) == 1, "expected one running %s container, found %d" % (PG_SERVICE, len(found)))
+        doc = probes.inspect(found[0])
+        networks = (doc.get("NetworkSettings") or {}).get("Networks") or {}
+        _require(len(networks) == 1, "the PostgreSQL container must sit on exactly one network")
+        network = next(iter(networks.values()))
+        identity = {"container_id": doc["Id"], "network_id": network["NetworkID"], "address": network["IPAddress"]}
+        check_primary_identity(identity)
+        return identity
+
+
+def check_primary_identity(identity):
+    _require(type(identity) is dict and set(identity) == {"container_id", "network_id", "address"}, "primary identity")
+    for key in ("container_id", "network_id"):
+        value = identity[key]
+        _require(type(value) is str and HEX64.fullmatch(value) and value != "0" * 64, "primary %s" % key)
+    try:
+        address = ipaddress.ip_address(identity["address"])
+    except (TypeError, ValueError):
+        raise InstallerRefused("primary address") from None
+    _require(address.version == 4 and not address.is_unspecified and not address.is_loopback, "primary address")
+    return identity
+
+
+# ---------------------------------------------------------------------------------------------------- state
+
+STEPS = ("initialized", "clock-accepted", "registered", "returned", "lifecycle-accepted", "ready")
+
+
+def load_state(estate):
+    state = estate.read_json(STATE_FILE)
+    _require(type(state) is dict and state.get("schema_version") == 1 and state.get("step") in STEPS, "install state")
+    return state
+
+
+def save_state(estate, state):
+    estate.write_json(STATE_FILE, state, 0o600)
+
+
+def require_step(state, *allowed):
+    _require(state["step"] in allowed, "this step needs the install to be at %s, it is at %s"
+             % (" or ".join(allowed), state["step"]))
+
+
+def new_token():
+    return base64.urlsafe_b64encode(_secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+
+
+def _subnet_address(subnet):
+    network = ipaddress.ip_network(subnet, strict=True)
+    _require(network.version == 4 and network.is_private and network.num_addresses >= 16, "--subnet must be a private "
+             "IPv4 network of at least 16 addresses")
+    return str(network.network_address + 10)
+
+
+# ---------------------------------------------------------------------------------------------------- step 1-3: init
+
+def install_helper(estate, *, helper, helper_sha256, profile, runner, source, files=None):
+    """The clock helper (D1 §3.7, DS §9.1 step 1). Its sha256 is mandatory and comes from the operator out of band; it
+    is never taken from the place the binary came from. host-units may build it from the shipped source instead."""
+    target_rel = "bin/clock_probe"
+    if helper is None and profile == "host-units":
+        estate.ensure_dir("build", 0o700)
+        estate.write("build/clock_probe.c", asset_bytes(source, "clock_probe.c"), 0o600)
+        runner(["cc", "-O2", "-Wall", "-Werror", "-static", "-o", str(estate.root / "build" / "clock_probe"),
+                str(estate.root / "build" / "clock_probe.c")], timeout=300)
+        data = estate.read("build/clock_probe", 4 << 20)
+    else:
+        _require(helper is not None or files is not None, "--clock-probe is required for this profile")
+        source = files["bin/clock_probe"] if helper is None else helper
+        _require(type(helper_sha256) is str and HEX64.fullmatch(helper_sha256) is not None,
+                 "--clock-probe-sha256 is required: the helper's digest from the release, given out of band (the "
+                 "signed release manifest of D1 §3.7 does not exist yet)")
+        data = read_regular(os.path.abspath(source), 4 << 20)
+        _require(hashlib.sha256(data).hexdigest() == helper_sha256, "the clock helper is not the pinned binary")
+    estate.ensure_dir("bin", 0o755)
+    estate.write(target_rel, data, 0o755)  # root-owned, not writable by the service uid (clock_collector checks)
+    return str(estate.root / target_rel), hashlib.sha256(data).hexdigest()
+
+
+def check_venv(venv):
+    """The venv the host units and clockd run from: root-owned and writable by no one else (a writable venv would let
+    its writer replace the clock evidence service)."""
+    root = real_root(venv, "--venv")
+    for rel in ("", "bin", "bin/relaybrain-clockd", "bin/relaybrain-pg-source", "bin/python"):
+        target = root / rel if rel else root
+        info = os.stat(target)
+        _require(info.st_uid == 0 and not info.st_mode & 0o022, "%s must be owned by root and not group/other-writable"
+                 % target)
+    return str(root)
+
+
+def write_estate(estate, state, facts):
+    """Directories, passwords, the channel bearer, TLS, PostgreSQL parameter files and the configurations, each with the
+    owner and mode its reader needs (B5: every file a container or unit reads belongs to PUID:PGID)."""
+    owner = (state["puid"], state["pgid"])
+    for rel, mode, own in (("secrets", 0o700, owner), ("config", 0o700, owner), ("public", 0o755, owner),
+                           ("postgres", 0o755, None), ("postgres/conf", 0o755, owner), ("postgres/tls", 0o700, owner),
+                           ("postgres/ca-public", 0o755, owner), ("pki", 0o700, None), ("pgdata", 0o700, owner),
+                           ("cas", 0o700, owner), ("staging", 0o700, owner), ("tls", 0o755, owner), ("gateway", 0o755, owner)):
+        estate.ensure_dir(rel, mode, own)
+    # The channel bearer gets a value here only so that its file exists for the API's single-file mount from step 4 on;
+    # `register` (step 5) always replaces it with the bearer the core is given.
+    for filename in (SUPERUSER_PASSWORD_FILE, CHANNEL_SECRET_FILE) + tuple(f for _r, f in LOGIN_PASSWORD_FILES):
+        rel = "secrets/" + filename
+        if not os.path.lexists(estate.path(rel)):
+            estate.write(rel, (new_token() + "\n").encode("ascii"), 0o600, owner)
+        else:
+            estate.own(rel, 0o600, owner)
+    names = [PG_SERVICE, state["pg_address"]]
+    tls = make_pg_tls(names)
+    estate.write("pki/pg-ca-key.pem", tls["ca_key"], 0o600)  # root only, never mounted
+    estate.write("postgres/tls/ca.pem", tls["ca"], 0o644, owner)
+    estate.write("postgres/tls/server.pem", tls["server"], 0o644, owner)
+    estate.write("postgres/tls/server-key.pem", tls["server_key"], 0o600, owner)
+    estate.write("postgres/ca-public/ca.pem", tls["ca"], 0o644, owner)
+    estate.write("postgres/conf/postgresql.conf", asset_bytes(state["source_dir"], "postgresql.conf"), 0o644, owner)
+    estate.write("postgres/conf/pg_hba.conf", asset_bytes(state["source_dir"], "pg_hba.conf"), 0o644, owner)
+    estate.write("postgres/passwd", ("postgres:x:%d:%d:postgres:/var/lib/postgresql:/usr/sbin/nologin\n"
+                                     % owner).encode("ascii"), 0o644, owner)
+    est = str(estate.root)
+    database = {"host": PG_SERVICE, "hostaddr": state["pg_address"], "port": 5432, "dbname": DATABASE,
+                "sslrootcert_file": est + "/postgres/ca-public/ca.pem", "connect_timeout": 3}
+    if state["profile"] == "solo-compose":
+        clock = {"clockd": {"socket": CLOCKD_SOCKET_DIR + "/" + clockd_protocol.SOCKET_NAME, "uid": state["puid"]},
+                 "bounds": {}}
+        server = {"host": "0.0.0.0", "port": API_PORT}
+    else:
+        clock = {"helper": state["helper"], "helper_sha256": state["helper_sha256"], "bounds": {},
+                 "primary": state["primary"]}
+        server = {"host": "127.0.0.1", "port": API_PORT}
+    # `bounds`, `admission` and `renewal_seconds` stay empty until the operator accepts measured values (D1 §3.7: no
+    # default numbers are ever written); the harness's accept step fills them.
+    cas_path = (DATA_MOUNT + "/cas") if state["profile"] == "solo-compose" else (est + "/cas")
+    staging_path = (DATA_MOUNT + "/staging") if state["profile"] == "solo-compose" else (est + "/staging")
+    docs_block = {"staging_dir": staging_path, "digester_socket": DIGEST_SOCKET_DIR + "/digest.sock"}
+    api = {"schema_version": 1,
+           "deployment": {"id": state["deployment_id"], "issuer": None, "audience": None, "chain": state["chain_id"]},
+           "database": database,
+           "logins": {"native": {"user": "relaybrain_native", "password_file": est + "/secrets/native.pw"},
+                      "channel": {"user": "relaybrain_channel", "password_file": est + "/secrets/channel.pw"}},
+           "channel_secret_file": est + "/secrets/" + CHANNEL_SECRET_FILE, "public_key_files": {}, "cas": cas_path,
+           "categories": ["relaybrain:note", "relaybrain:document", "relaybrain:document-text"],
+           "documents": docs_block, "resources": {"replicas": 1, "database_budget": 32},
+           "clock": clock, "server": server, "startup_timeout": 5, "ready_wait": 3}
+    ingest_cfg = {"schema_version": 1, "deployment": {"id": state["deployment_id"], "issuer": None, "audience": None},
+                  "database": database,
+                  "login": {"user": "relaybrain_ingest", "password_file": est + "/secrets/ingest.pw"},
+                  "cas": cas_path, "digester": {"socket": DIGEST_SOCKET_DIR + "/digest.sock", "uid": DIGEST_UID},
+                  "documents": docs_block}
+    lifecycle = {"schema_version": 1,
+                 "deployment": {"id": state["deployment_id"], "issuer": None, "audience": None},
+                 "database": {k: database[k] for k in ("host", "hostaddr", "dbname", "sslrootcert_file")},
+                 "login": {"user": "relaybrain_lifecycle", "password_file": est + "/secrets/lifecycle.pw"},
+                 "public_key_files": {}, "config_version": None, "admission": {}, "renewal_seconds": None,
+                 "snapshot_file": state["snapshot_file"]}
+    estate.write_json("config/api.json", api, 0o600, owner)
+    estate.write_json("config/ingest.json", ingest_cfg, 0o600, owner)
+    estate.write_json("config/lifecycle.json", lifecycle, 0o600, owner)
+
+
+def content_preflight(estate, runner, owner, source):
+    """Owner ruling E584: pipeline, catch-up and erasure resolve to one content directory (all three are the estate's
+    cas directory here). Runs the shipped preflight as PUID:PGID, the uid the processes run as."""
+    estate.ensure_dir("assets", 0o755)
+    estate.write("assets/preflight_content_dir.py", asset_bytes(source, "preflight_content_dir.py"), 0o644)
+    cas = str(estate.root / "cas")
+    runner([sys.executable, "-I", str(estate.root / "assets" / "preflight_content_dir.py"),
+            "--pipeline", cas, "--catch-up", cas, "--erasure", cas], user=owner, timeout=60)
+
+
+SERVICE_ACCOUNT = "relaybrain-core"
+
+
+def ensure_service_account(probes, runner, owner):
+    """systemd starts relaybrain-clockd as the core's PUID:PGID only when both resolve on the host (a uid with no
+    passwd entry fails the unit with status 217/USER, found by the clean-machine drill). The core's uid usually lives
+    only inside its container, so the installer gives it a system account with no login shell, no home and a locked
+    password: exactly what clockd's account rule (D1 §3.1) admits. An existing entry is never changed; it was
+    already checked by that rule. Returns what was created, so `uninstall --purge` removes exactly that."""
+    created = {"group": False, "user": False}
+    if not probes.gid_known(owner[1]):
+        runner(["groupadd", "--system", "--gid", str(owner[1]), SERVICE_ACCOUNT], timeout=60)
+        created["group"] = True
+    if not probes.uid_known(owner[0]):
+        runner(["useradd", "--system", "--uid", str(owner[0]), "--gid", str(owner[1]), "--no-create-home",
+                "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", SERVICE_ACCOUNT], timeout=60)
+        created["user"] = True
+    return created
+
+
+# ---------------------------------------------------------------------------------------------------- consent (DS §9.1 step 2)
+
+DOCKER_GROUP_LINE = re.compile(rb"^SupplementaryGroups=.*\bdocker\b", re.M)
+
+
+def grants_docker_group(unit_text):
+    """True when a unit (its text as installed) puts its process in the docker group."""
+    return DOCKER_GROUP_LINE.search(unit_text) is not None
+
+
+def docker_group_units(source, profile):
+    """The unit templates this profile installs that join the docker group, read from the templates themselves."""
+    names = (CLOCKD_UNIT,) if profile == "solo-compose" else HOST_UNITS
+    return [name for name in names if grants_docker_group(asset_bytes(source, name))]
+
+
+def docker_group_consent(*, units, owner, account, accept, input_fn, output):
+    """DS §9.1 step 2 / D1 §3.1: before any unit in the docker group is installed, the operator is shown that the
+    grant is root-equivalent (and, in the same disclosure, the system account the installer would create), and must
+    accept it explicitly: `--accept-docker-group`, or `y` at the prompt on a terminal. Anything else refuses, and
+    nothing has been changed yet."""
+    if not units:
+        return False
+    lines = ["Privilege grant (DS §9.1 step 2): %s will run as uid %d, gid %d WITH the docker group."
+             % (", ".join(units), owner[0], owner[1]),
+             "Membership of the docker group is ROOT-EQUIVALENT on this host: any process of that uid and group can "
+             "drive the Docker daemon and through it read or change every file on this host."]
+    if account["user"] or account["group"]:
+        made = [kind for kind in ("group", "user") if account[kind]]
+        lines.append("The installer will also create the system %s %s (uid %d, gid %d): no login shell "
+                     "(/usr/sbin/nologin), no home directory, locked password; uninstall --purge removes it."
+                     % (" and ".join(made), SERVICE_ACCOUNT, owner[0], owner[1]))
+    output.write("\n".join(lines) + "\n")
+    if accept:
+        output.write("Accepted with --accept-docker-group.\n")
+        return True
+    _require(input_fn is not None, "the docker group grant needs explicit acceptance: pass --accept-docker-group or "
+             "run on a terminal and answer y; nothing was installed")
+    answer = input_fn("Accept this root-equivalent grant? [y/N] ")
+    _require(type(answer) is str and answer.strip().lower() in ("y", "yes"),
+             "the operator did not accept the docker group grant; nothing was installed")
+    return True
+
+
+START_OVER = ("init never starts a second deployment over an existing one (owner ruling E823 Q6 d: one audit chain "
+              "per store): use a new --estate directory, or run `relaybrain install uninstall --purge` and then "
+              "remove %s")
+
+
+def refuse_existing_install(estate):
+    """Owner ruling E823 Q6 d: the genesis custody record stands only because the installer refuses when a chain may
+    already exist. An estate with an install state, or with a PostgreSQL data directory that holds anything, is an
+    existing install: init refuses before it changes anything. An EMPTY data directory is what a failed earlier init
+    leaves (write_estate creates it before PostgreSQL first starts, and the state is saved only after that), and that
+    init may run again."""
+    state = estate.path(STATE_FILE)
+    _require(not os.path.lexists(state), "an install already exists here (%s). " % state + START_OVER % STATE_FILE)
+    pgdata = estate.path("pgdata")
+    if os.path.lexists(pgdata):
+        _require(os.path.isdir(pgdata) and not os.listdir(pgdata),
+                 "the PostgreSQL data directory %s is not empty: it may hold a deployment and its chain. " % pgdata
+                 + START_OVER % STATE_FILE)
+
+
+def run_init(args, *, estate, probes, runner, output, systemd_dir="/etc/systemd/system", input_fn=None):
+    refuse_existing_install(estate)
+    facts = check_host(probes, args.profile, core_project=args.core_project, backend_service=args.backend_service,
+                       service_user=args.service_user)
+    owner = (facts["puid"], facts["pgid"])
+    _require(not args.air_gapped or args.bundle_dir, "--air-gapped needs --bundle-dir")
+    _require(args.source_dir is not None, "--source-dir is required: the RelayBrain source tree of this release "
+             "(the deployment files and, for solo-compose, the images' Dockerfile)")
+    source = source_tree(args.source_dir)
+    account = ({"group": not probes.gid_known(owner[1]), "user": not probes.uid_known(owner[0])}
+               if args.profile == "solo-compose" else {"group": False, "user": False})
+    accepted = docker_group_consent(units=docker_group_units(source, args.profile), owner=owner, account=account,
+                                    accept=args.accept_docker_group, input_fn=input_fn, output=output)
+    files = verify_airgap_bundle(args.bundle_dir) if args.air_gapped else None
+    state = {"schema_version": 1, "step": "initialized", "profile": args.profile, "puid": owner[0], "pgid": owner[1],
+             "daemon": facts["daemon"],
+             "core_project": args.core_project if args.profile == "solo-compose" else "relaybrain", "air_gapped": bool(args.air_gapped),
+             "deployment_id": str(uuid.uuid4()), "chain_id": str(uuid.uuid4()), "subnet": args.subnet,
+             "pg_address": _subnet_address(args.subnet), "image_tag": args.image_tag, "venv": check_venv(args.venv),
+             "endpoint_host": args.endpoint_host, "source_dir": source, "docker_group_accepted": accepted,
+             "service_account_created": {"group": False, "user": False}}
+    if args.profile == "solo-compose":
+        networks = facts["core_networks"]
+        _require(args.core_network in networks if args.core_network else len(networks) == 1,
+                 "the core backend is on %s: name the one the core dials from with --core-network" % networks)
+        state["core_network"] = args.core_network or networks[0]
+        state["snapshot_file"] = LIFECYCLE_MOUNT + "/" + SNAPSHOT_NAME
+    else:
+        _require(args.snapshot_dir is not None, "host-units needs --snapshot-dir (where the core's exporter writes)")
+        state["snapshot_file"] = os.path.join(real_root(args.snapshot_dir, "--snapshot-dir"), SNAPSHOT_NAME)
+        state["core_network"] = None
+    helper, digest = install_helper(estate, helper=args.clock_probe, helper_sha256=args.clock_probe_sha256,
+                                    profile=args.profile, runner=runner, source=state["source_dir"], files=files)
+    state.update(helper=helper, helper_sha256=digest)
+    ops = Operations(estate, state, runner, systemd_dir=systemd_dir, output=output)
+    # One collection through the installed helper: the helper runs and the kernel reports a synchronized clock.
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        cc.HostCollector(helper, digest, boot).collect()
+    except cc.ClockUnavailable:
+        raise InstallerRefused("the installed clock helper does not yield a synchronized observation") from None
+    if args.profile == "solo-compose":
+        estate.ensure_dir("clockd", 0o755)
+        estate.write_json("clockd/clockd.json", {
+            "schema_version": 1, "socket_dir": CLOCKD_SOCKET_DIR, "helper": helper, "helper_sha256": digest,
+            "compose": {"project": args.core_project, "service": PG_SERVICE, "network": INTERNAL_NETWORK,
+                        "projects": [args.core_project]}}, 0o644)
+        clockd.load_config(str(estate.root / "clockd" / "clockd.json"))
+        state["primary"] = None
+    else:
+        state["primary"] = None  # taken from the running container below, or from --primary-* (checked equal)
+    write_estate(estate, state, facts)
+    estate.write("gateway/nginx.conf", render_gateway_conf(API_SERVICE if args.profile == "solo-compose"
+                                                            else "127.0.0.1"), 0o644, owner)
+    content_preflight(estate, runner, owner, state["source_dir"])
+    if args.profile == "solo-compose":
+        if args.air_gapped:
+            state["images"] = ops.load_images(files)
+        else:
+            state["images"] = {"pg": ops.pull_pinned(PG_IMAGE), "gateway": ops.pull_pinned(GATEWAY_IMAGE)}
+            ops.build_images(state["source_dir"])
+        estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+        state["service_account_created"] = ensure_service_account(probes, runner, owner)
+        save_state(estate, state)  # recorded before the unit starts, so --purge finds the account after any failure
+        ops.install_unit(CLOCKD_UNIT, render_unit(state["source_dir"], "relaybrain-clockd.service", {
+            "RELAYBRAIN_PUID": str(owner[0]), "RELAYBRAIN_PGID": str(owner[1]),
+            "RELAYBRAIN_CLOCKD_EXEC": state["venv"] + "/bin/relaybrain-clockd",
+            "RELAYBRAIN_CLOCKD_CONFIG": str(estate.root / "clockd" / "clockd.json")}))
+    else:
+        if args.air_gapped:
+            state["images"] = ops.load_images(files)
+        else:
+            state["images"] = {"pg": ops.pull_pinned(PG_IMAGE), "gateway": ops.pull_pinned(GATEWAY_IMAGE)}
+        estate.write(OVERLAY_FILE, render_host_units_compose(estate.root, state), 0o644)
+    save_state(estate, state)
+    if args.profile == "solo-compose":
+        ops.prepare_volumes()
+    ops.start_pg()
+    ops.require_fresh_store()  # E823 Q6 d, at the store itself: nothing is provisioned into an existing one
+    if args.profile == "host-units":
+        observed = ops.primary_identity(probes)
+        given = {k: v for k, v in (("container_id", args.primary_container_id), ("network_id", args.primary_network_id),
+                                   ("address", args.primary_address)) if v is not None}
+        for key, value in given.items():
+            _require(value == observed[key], "--primary-%s does not match the running container"
+                     % key.replace("_", "-"))
+        state["primary"] = check_primary_identity(observed)
+        api = estate.read_json("config/api.json")
+        api["clock"]["primary"] = state["primary"]
+        estate.write_json("config/api.json", api, 0o600, owner)
+    verified = ops.provision()
+    state["schema_version_applied"] = verified.get("version", verified.get("applied"))
+    save_state(estate, state)
+    output.write("Initialized: PostgreSQL started, roles provisioned, migrations verified. Next: relaybrain install "
+                 "soak-clock --estate %s\n" % estate.root)
+    return state
+
+
+def render_host_units_compose(estate, state):
+    """host-units: the PostgreSQL container on a private bridge the host units reach (docs/dev-pg-candidate.md), and the
+    TLS gateway on the host network in front of the API's loopback listener (DS §9.4, Solo as built)."""
+    doc = parse_json(render_overlay(estate, dict(state, core_network="unused", lifecycle_volume=None)), "overlay")
+    gateway = doc["services"][GATEWAY_SERVICE]
+    del gateway["networks"]
+    gateway["network_mode"] = "host"
+    services = {PG_SERVICE: doc["services"][PG_SERVICE], GATEWAY_SERVICE: gateway}
+    return (json.dumps({"services": services, "secrets": doc["secrets"],
+                        "networks": {INTERNAL_NETWORK: {"ipam": {"config": [{"subnet": state["subnet"]}]}}}},
+                       indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+# ---------------------------------------------------------------------------------------------------- step 4: clock soak
+
+def harness(estate, state, runner, service, args, *, secrets=(), interactive=True):
+    """relaybrain-timing-harness as PUID:PGID with the operator's terminal (the accept prompt).
+
+    On solo-compose both parts run inside the compose project, never as a host process of the PUID: relaybrain-clockd
+    refuses every resolve while a process of its uid runs on the host outside the compose containers (D1 §3.1), and its
+    socket is mounted into relaybrain-api only. The clock part therefore runs in a one-off relaybrain-api container
+    (its clockd socket, CA and native login are that service's mounts); the lifecycle part runs in the lifecycle image,
+    which holds the snapshot mount at the path its configuration names. The configuration directory is mounted
+    writable for the accept step and the measurement; `secrets` adds single secret files for this run only. On
+    host-units the harness runs on the host from the venv (no clockd there: the units read the helper directly)."""
+    config_dir = str(estate.root / "config")
+    if state["profile"] == "solo-compose":
+        ops = Operations(estate, state, runner)
+        return ops.compose("run", "--rm", "--no-deps", *(["--no-TTY"] if not interactive else []),
+                           "--volume", config_dir + ":" + config_dir, *ops.secret_volume(*secrets),
+                           "--entrypoint", "relaybrain-timing-harness", service, *args,
+                           interactive=interactive, timeout=6 * 3600)
+    return runner([state["venv"] + "/bin/relaybrain-timing-harness", *args], user=(state["puid"], state["pgid"]),
+                  interactive=interactive, timeout=6 * 3600)
+
+
+def systemctl_daemons(runner):
+    """`systemctl show` of the discipline daemons on the host, through the installer's runner (root, the host)."""
+    return runner(["systemctl", "show", *cc.DAEMONS, "--property=Id,ActiveState,InvocationID"], timeout=30)
+
+
+def host_daemon_facts(state, runner, *, timesyncd_configs=None, chrony_configs=None):
+    """D1 §3.7 part 1 reads the active discipline daemon and its maximum poll interval from the daemon's own
+    configuration. Inside the API image there is neither systemctl nor that configuration, so the root installer
+    reads both here, on the host, through timing_harness.detect_daemon_max_poll (the harness's own parser), and passes
+    the result in. The daemon must still be the one init checked."""
+    from . import timing_harness as th  # noqa: PLC0415 - the harness needs the signing stack
+    try:
+        unit, max_poll, required = th.detect_daemon_max_poll(
+            systemctl_show=lambda: systemctl_daemons(runner),
+            timesyncd_configs=th.TIMESYNCD_CONFIGS if timesyncd_configs is None else timesyncd_configs,
+            chrony_configs=cc.CHRONY_CONFIGS if chrony_configs is None else chrony_configs)
+    except th.HarnessRefused as error:
+        raise InstallerRefused("the host's discipline daemon: " + str(error)) from None
+    _require(unit == state["daemon"], "the active discipline daemon is %s, init checked %s: run init again"
+             % (unit, state["daemon"]))
+    return unit, max_poll, required
+
+
+def run_soak_clock(args, *, estate, runner, output):
+    state = load_state(estate)
+    require_step(state, "initialized", "clock-accepted")
+    config = str(estate.root / "config")
+    argv = ["clock", "--api-config", config + "/api.json", "--out", config + "/clock-measurement.json", "--accept"]
+    if state["profile"] == "solo-compose":
+        unit, max_poll, required = host_daemon_facts(state, runner)
+        argv += ["--daemon-unit", unit, "--daemon-max-poll-seconds", str(max_poll)]
+        output.write("Clock soak: %s, maximum poll interval %d s (read on the host), soak window at least %d s; it "
+                     "runs in a one-off %s container, then asks you to accept the computed bounds.\n"
+                     % (unit, max_poll, required, API_SERVICE))
+        output.flush()
+    if args.duration is not None:
+        argv += ["--duration", str(args.duration)]
+    harness(estate, state, runner, API_SERVICE, argv)
+    accepted = estate.read_json("config/api.json").get("clock", {}).get("bounds")
+    _require(type(accepted) is dict and accepted, "the clock bounds were not accepted; config/api.json is unchanged")
+    state["step"] = "clock-accepted"
+    save_state(estate, state)
+    return state
+
+
+# ---------------------------------------------------------------------------------------------------- step 5: register
+
+def network_subnets(runner, network):
+    """The IPv4 subnets of a Docker network (its IPAM configuration), each a private network the core's dial policy
+    can admit: never loopback, link-local or unspecified."""
+    raw = runner(["docker", "network", "inspect", "--format", "{{json .IPAM.Config}}", network], timeout=30)
+    config = parse_json(raw.strip() or b"null", "docker network inspect " + network)
+    _require(type(config) is list and config, "the network %s has no IPAM subnet" % network)
+    subnets = []
+    for entry in config:
+        subnet = entry.get("Subnet") if type(entry) is dict else None
+        try:
+            parsed = ipaddress.ip_network(subnet, strict=True)
+        except (TypeError, ValueError):
+            raise InstallerRefused("the network %s has an unreadable subnet %r" % (network, subnet)) from None
+        if parsed.version != 4:
+            continue  # the gateway is dialled on its IPv4 address on this network
+        _require(parsed.is_private and not (parsed.is_loopback or parsed.is_link_local or parsed.is_unspecified),
+                 "the network %s subnet %s is not a private network the core can allow" % (network, parsed))
+        subnets.append(str(parsed))
+    _require(subnets, "the network %s has no IPv4 subnet" % network)
+    return subnets
+
+
+def run_register(args, *, estate, runner, output):
+    state = load_state(estate)
+    require_step(state, "clock-accepted", "registered")
+    owner = (state["puid"], state["pgid"])
+    host = args.endpoint_host or state["endpoint_host"]
+    # The core dials a private endpoint only inside its Service's allowedNetworks (KnowledgeDialClient: an empty list
+    # admits public addresses only). On solo-compose the gateway's address is on the core's compose network.
+    allowed = network_subnets(runner, state["core_network"]) if state["profile"] == "solo-compose" else None
+    estate.write("secrets/" + CHANNEL_SECRET_FILE, (new_token() + "\n").encode("ascii"), 0o600, owner)
+    cert = make_gateway_certificate([host])
+    estate.write("tls/gateway-key.pem", cert["key"], 0o600, owner)
+    estate.write("tls/gateway.pem", cert["pem"], 0o644, owner)
+    base = "https://%s:%d" % (host, GATEWAY_PORT)
+    bundle = build_registration_bundle(name=args.name, slug=args.slug, endpoint=base + "/knowledge/search",
+                                       get_endpoint=base + "/knowledge/get", certificate_pem=cert["pem"].decode("ascii"))
+    estate.write_json("registration-bundle.json", bundle, 0o644)
+    state.update(step="registered", endpoint_host=host, certificate_sha256=cert["sha256"],
+                 certificate_not_after=cert["not_after"], slug=args.slug, allowed_networks=allowed)
+    save_state(estate, state)
+    ops = Operations(estate, state, runner, output=output)
+    ops.compose("up", "--detach", "--no-deps", GATEWAY_SERVICE, timeout=600)
+    output.write("Registration bundle: %s/registration-bundle.json\n" % estate.root)
+    output.write("Endpoint: %s/knowledge/search\nCertificate sha256: %s\nConfirm on the Services page: %s\n"
+                 % (base, cert["sha256"], display_fingerprint(cert["sha256"])))
+    if allowed is not None:
+        output.write("allowedNetworks: %s\nEnter exactly these as the Service's allowed networks when you register "
+                     "the bundle: the gateway is a private endpoint on the core's network %s, and the core refuses "
+                     "to dial a private address outside them.\n" % (json.dumps(allowed), state["core_network"]))
+    else:
+        output.write("allowedNetworks: the network of the address %s resolves to from the core (host-units: the "
+                     "gateway listens on this host's network); the core refuses a private address outside them.\n"
+                     % host)
+    output.write("Channel bearer: %s/secrets/%s (mode 0600, never printed). Place it in the core's "
+                 "RELAYHALL_KNOWLEDGE_SOURCE_CREDENTIALS under the reference the Service row records.\n"
+                 % (estate.root, CHANNEL_SECRET_FILE))
+    output.write("Then on the core: sudo ./setup.sh --with-knowledge-exporter --service <Service id>, restart the core "
+                 "once, download the return bundle and run: relaybrain install apply-return --estate %s --bundle "
+                 "<return bundle file>\n" % estate.root)
+    return bundle
+
+
+# ---------------------------------------------------------------------------------------------------- step 6: return
+
+def genesis_manifest(state, service_id):
+    """The custody manifest whose digest starts this deployment's audit chain (final_access genesis)."""
+    return (json.dumps({"schema": "relaybrain-install-genesis/1", "deployment": state["deployment_id"],
+                        "chain": state["chain_id"], "service": service_id, "profile": state["profile"]},
+                       sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def lifecycle_snapshot_path(state, runner, volume):
+    if state["profile"] == "solo-compose":
+        mount = runner(["docker", "volume", "inspect", "--format", "{{.Mountpoint}}", volume], timeout=30)
+        return os.path.join(mount.decode().strip(), SNAPSHOT_NAME)
+    return state["snapshot_file"]
+
+
+def run_apply_return(args, *, estate, runner, output):
+    state = load_state(estate)
+    require_step(state, "registered")
+    owner = (state["puid"], state["pgid"])
+    bundle = parse_json(read_regular(os.path.abspath(args.bundle), MAX_JSON_BYTES), "return bundle")
+    parsed = validate_return_bundle(bundle, state["certificate_sha256"])
+    snapshot = read_regular(lifecycle_snapshot_path(state, runner, args.lifecycle_volume), MAX_SNAPSHOT_BYTES)
+    observed = read_lifecycle_snapshot(snapshot, parsed["lifecycle_kid"], parsed["lifecycle_pem"], parsed["issuer"],
+                                       parsed["service_id"])
+    # E823 Q6 d: every check runs before anything is saved. The store check is read-only and covers what the owner
+    # bootstrap and bind-logins.sql would refuse (another deployment, chain or genesis manifest, a login bound
+    # elsewhere); only then are the genesis and the bindings written, and only after both succeeded are the keys,
+    # the configurations, the genesis manifest file and the state written.
+    manifest = genesis_manifest(state, parsed["service_id"])
+    manifest_sha256 = hashlib.sha256(manifest).hexdigest()
+    ops = Operations(estate, state, runner, output=output)
+    ops.require_store_admits(state["deployment_id"], state["chain_id"], manifest_sha256, observed["config_version"],
+                             observed["lifetime"])
+    ops.owner_bootstrap(state["deployment_id"], state["chain_id"], parsed["issuer"], parsed["service_id"],
+                        manifest_sha256)
+    ops.bind_logins(state["deployment_id"], state["chain_id"], observed["config_version"], observed["lifetime"])
+    assertion_files = {}
+    for kid, pem in sorted(parsed["assertion"].items()):
+        estate.write("public/assertion-%s.pem" % kid, pem, 0o644, owner)
+        assertion_files[kid] = "%s/public/assertion-%s.pem" % (estate.root, kid)
+    estate.write("public/lifecycle-%s.pem" % parsed["lifecycle_kid"], parsed["lifecycle_pem"], 0o644, owner)
+    api = estate.read_json("config/api.json")
+    lifecycle = estate.read_json("config/lifecycle.json")
+    ingest_cfg = estate.read_json("config/ingest.json")
+    for doc in (api, lifecycle, ingest_cfg):
+        doc["deployment"]["issuer"] = parsed["issuer"]
+        doc["deployment"]["audience"] = parsed["service_id"]
+    estate.write_json("config/ingest.json", ingest_cfg, 0o600, owner)
+    api["public_key_files"] = assertion_files
+    lifecycle["public_key_files"] = {parsed["lifecycle_kid"]: "%s/public/lifecycle-%s.pem"
+                                     % (estate.root, parsed["lifecycle_kid"])}
+    lifecycle["config_version"] = observed["config_version"]
+    estate.write_json("config/api.json", api, 0o600, owner)
+    estate.write_json("config/lifecycle.json", lifecycle, 0o600, owner)
+    estate.write("genesis-manifest.json", manifest, 0o644)
+    state.update(step="returned", service_id=parsed["service_id"], issuer=parsed["issuer"],
+                 config_version=observed["config_version"], bound_minimum_lifetime=observed["lifetime"],
+                 credential_reference=parsed["credential_reference"])
+    if state["profile"] == "solo-compose":
+        state["lifecycle_volume"] = args.lifecycle_volume
+        estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+    save_state(estate, state)
+    output.write("Return bundle applied for Service %s; the deployment is bootstrapped and its logins are bound "
+                 "(config version %s, minimum lifetime %d s). Next: relaybrain install soak-lifecycle --estate %s\n"
+                 % (parsed["service_id"], observed["config_version"], observed["lifetime"], estate.root))
+    return state
+
+
+def prepare_volumes(owner, *, data_root=DATA_MOUNT, socket_root=DIGEST_SOCKET_DIR, chown=os.fchown):
+    """A fresh named volume is a root-owned 0755 directory, which the PUID cannot write and the digest supervisor
+    refuses as its socket directory. Run by init as root in a one-off relaybrain-api container that mounts both volumes
+    and holds CAP_CHOWN only (no CAP_DAC_OVERRIDE): relaybrain-data gets cas/ and staging/, each PUID:PGID 0700, and its
+    root PUID:PGID 0700 (document door section 11); relaybrain-digest-sock becomes the supervisor's DIGEST_UID 0711
+    (design 7.3: the socket directory is owned by the supervisor's uid, mode 0711). Mode and owner are set through descriptors opened without following a link (the Estate pattern), the
+    children first and the root last: root without CAP_DAC_OVERRIDE cannot enter the 0700 directory of another uid.
+    Already prepared volumes are left as they are. Returns True when it changed anything."""
+    socket_owner = (DIGEST_UID, DIGEST_GID)
+    data, sock = real_root(data_root, "relaybrain-data volume"), real_root(socket_root, "digest socket volume")
+    def done(path, mode, who):
+        info = os.lstat(path)
+        return (info.st_uid, info.st_gid) == tuple(who) and stat.S_IMODE(info.st_mode) == mode
+    if done(data, 0o700, owner) and done(sock, 0o711, socket_owner):
+        return False
+    volume = Estate(str(data), chown=chown)
+    for rel in ("cas", "staging"):
+        volume.ensure_dir(rel, 0o700, owner)
+    for root, mode, who in ((data, 0o700, owner), (sock, 0o711, socket_owner)):
+        fd = open_nofollow(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            _require(stat.S_ISDIR(os.fstat(fd).st_mode), "not a directory: " + str(root))
+            os.fchmod(fd, mode)
+            chown(fd, *who)
+        finally:
+            os.close(fd)
+    return True
+
+
+def prepare_volumes_main(argv):
+    """`python -I -m relaybrain.installer prepare-volumes --owner UID:GID` (Operations.prepare_volumes). Exit 3 on a
+    refusal."""
+    parser = argparse.ArgumentParser(prog="relaybrain-install prepare-volumes")
+    parser.add_argument("--owner", required=True)
+    args = parser.parse_args(argv)
+    match = re.fullmatch(r"([1-9][0-9]{0,9}):([1-9][0-9]{0,9})", args.owner)
+    try:
+        _require(match is not None, "--owner must be the service user's UID:GID (not root)")
+        prepare_volumes((int(match.group(1)), int(match.group(2))))
+    except InstallerRefused as error:
+        sys.stderr.write("relaybrain install prepare-volumes: refused: %s\n" % error)
+        return 3
+    return 0
+
+
+def owner_bootstrap_main(argv):
+    """Inside the API image (or the host venv) as PUID: the explicit owner bootstrap of docs/pg-deployment.md step 1
+    (lifecycle.bootstrap and the chain genesis), as the migration owner.
+
+    Owner ruling E823 Q6 d: the genesis is written only into a store that holds no deployment and no chain. A store
+    holding ANY other deployment or chain head refuses, and so does this deployment and chain with another issuer,
+    audience or genesis manifest: a re-run is refused, never skipped. Only a resumed run with exactly these values
+    (an apply-return that stopped after this step) finds its own rows and writes nothing again. Exit 3 on a refusal,
+    with nothing written."""
+    import psycopg  # noqa: PLC0415
+    from .foundation.postgres import final_access, lifecycle  # noqa: PLC0415
+    from .foundation.postgres.deployment_config import read_password_file  # noqa: PLC0415
+    parser = argparse.ArgumentParser(prog="relaybrain-install owner-bootstrap")
+    for name in ("--conninfo", "--password-file", "--deployment", "--chain", "--issuer", "--audience",
+                 "--manifest-sha256"):
+        parser.add_argument(name, required=True)
+    args = parser.parse_args(argv)
+    password = read_password_file(args.password_file, "password file")
+    try:
+        _require(HEX64.fullmatch(args.manifest_sha256) is not None, "--manifest-sha256")
+        with psycopg.connect(args.conninfo, password=password, autocommit=False) as connection:
+            # Both helpers need an idle, non-autocommit connection: each read ends its own transaction first.
+            deployments = connection.execute("SELECT id::text, issuer, audience FROM rb_authority.deployments"
+                                             ).fetchall()
+            heads = connection.execute("SELECT deployment_id::text, chain_id::text, "
+                                       "encode(segment_manifest_sha256, 'hex') FROM rb_access.chain_heads").fetchall()
+            connection.rollback()
+            ours = (args.deployment, args.issuer, args.audience)
+            _require(all(tuple(row) == ours for row in deployments),
+                     "the store already holds a deployment (%s) that is not this one with this issuer and audience; "
+                     "the genesis is written only into a store with no deployment" % ", ".join(r[0] for r in deployments))
+            _require(all(tuple(row) == (args.deployment, args.chain, args.manifest_sha256) for row in heads),
+                     "the store already holds a chain head (%s) that is not this chain with this genesis manifest; "
+                     "a second genesis is never written" % ", ".join("%s/%s" % (r[0], r[1]) for r in heads))
+            if not deployments:
+                lifecycle.bootstrap(connection, args.deployment, args.issuer, args.audience)
+            if not heads:
+                final_access.register_synthetic_segment(connection, args.deployment, args.chain, args.manifest_sha256)
+    except InstallerRefused as error:
+        sys.stderr.write("relaybrain install owner-bootstrap: refused: %s; nothing was written\n" % error)
+        return 3
+    print(json.dumps({"ok": True, "deployment": args.deployment, "resumed": bool(deployments and heads)}))
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------------- step 6a
+
+def run_soak_lifecycle(args, *, estate, runner, output, probes=None, sleep=time.sleep):
+    state = load_state(estate)
+    require_step(state, "returned", "lifecycle-accepted")
+    config = str(estate.root / "config")
+    argv = ["lifecycle", "--api-config", config + "/api.json", "--lifecycle-config", config + "/lifecycle.json",
+            "--out", config + "/lifecycle-measurement.json", "--accept"]
+    if args.duration is not None:
+        argv += ["--duration", str(args.duration)]
+    # The lifecycle login has CONNECTION LIMIT 1, held by the soak's consumer; the load runs as the API's native
+    # login (timing_harness.live_lifecycle_soak), whose password file is mounted for this run only.
+    harness(estate, state, runner, LIFECYCLE_SERVICE, argv, secrets=("native.pw",))
+    lifecycle_doc = estate.read_json("config/lifecycle.json")
+    accepted = (lifecycle_doc.get("admission") or {}).get("minimum_lifetime")
+    _require(accepted == state["bound_minimum_lifetime"],
+             "the accepted minimum lifetime %r is not the one the lifecycle login is bound to (%d): rotate the "
+             "login (docs/lifecycle-capabilities.md) before accepting another value"
+             % (accepted, state["bound_minimum_lifetime"]))
+    ops = Operations(estate, state, runner, output=output)
+    if state["profile"] == "solo-compose":
+        ops.compose("up", "--detach", "--no-deps", *solo_document_services(state), LIFECYCLE_SERVICE, timeout=600)
+        ops.wait_checkpoint(state["deployment_id"], sleep=sleep)
+        ops.compose("up", "--detach", "--no-deps", API_SERVICE, timeout=600)
+    else:
+        replacements = {"RELAYBRAIN_DEV_PG_SERVICE_USER": str(state["puid"]),
+                        "RELAYBRAIN_DEV_PG_SERVICE_GROUP": str(state["pgid"]),
+                        "RELAYBRAIN_DEV_PG_VENV": state["venv"], "RELAYBRAIN_DEV_PG_ESTATE": str(estate.root)}
+        lifecycle_unit = render_unit(state["source_dir"], "relaybrain-pg-lifecycle.service", dict(
+            replacements, RELAYBRAIN_DEV_LIFECYCLE_OUTPUT=os.path.dirname(state["snapshot_file"])))
+        api_unit = render_unit(state["source_dir"], "relaybrain-pg-source.service", replacements)
+        if state["daemon"] != cc.TIMESYNCD:
+            api_unit = api_unit.replace(cc.TIMESYNCD.encode(), state["daemon"].encode())
+        ops.install_unit(HOST_UNITS[1], lifecycle_unit)
+        ops.wait_checkpoint(state["deployment_id"], sleep=sleep)
+        ops.install_unit(HOST_UNITS[0], api_unit)
+    state["step"] = "lifecycle-accepted"
+    save_state(estate, state)
+    output.write("Lifecycle checkpoint initialized; the lifecycle singleton and the API are started. Next: relaybrain "
+                 "install verify --estate %s\n" % estate.root)
+    return state
+
+
+# ---------------------------------------------------------------------------------------------------- step 7: verify (B4)
+
+def gateway_address(state, probes):
+    found = probes.containers(state["core_project"], GATEWAY_SERVICE)
+    _require(len(found) == 1, "expected one running %s container" % GATEWAY_SERVICE)
+    networks = probes.inspect(found[0]).get("NetworkSettings", {}).get("Networks", {})
+    _require(state["core_network"] in networks, "the gateway is not on the core's network")
+    return networks[state["core_network"]]["IPAddress"]
+
+
+def pinned_get(address, port, server_name, certificate_pem, path, bearer, *, timeout=5):
+    """GET over TLS trusting exactly the registered certificate (no default store), with hostname verification."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_verify_locations(cadata=certificate_pem)
+    with socket.create_connection((address, port), timeout=timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=server_name) as tls:
+            request = ("GET %s HTTP/1.1\r\nHost: %s:%d\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n"
+                       % (path, server_name, port, bearer)).encode("ascii")
+            tls.sendall(request)
+            chunks = []
+            while sum(map(len, chunks)) < 65536:
+                chunk = tls.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+    head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+    status = int(head.split(b" ", 2)[1])
+    try:
+        return status, json.loads(body.decode("utf-8")) if body.strip() else {}
+    except ValueError:
+        return status, {"unparsed": True}
+
+
+SMOKE_NOT_RUN = ("Smoke search: NOT RUN by the installer. /knowledge/search needs a caller assertion signed by the "
+                 "core's assertion key, which the installer does not hold. Run one search from RelayHall on this "
+                 "Service to complete DS §9.1 step 6.")
+
+
+def solo_document_services(state):
+    """Solo-Compose document pipeline services (DD-8): relaybrain-digest when digester is configured, plus
+    relaybrain-ingest whenever profile == 'solo-compose'."""
+    if state.get("profile") != "solo-compose":
+        return []
+    services = []
+    if state.get("digester"):
+        services.append(DIGEST_SERVICE)
+    services.append(INGEST_SERVICE)
+    return services
+
+
+DOC_HEALTH_WAIT_CHECKS = 30
+
+
+def verify_document_services(state, probes, *, sleep=time.sleep):
+    """Inspect running and health state of Solo-Compose document services (DD-8). When a container defines a Docker
+    healthcheck and is still 'starting', wait briefly for 'healthy'; never treat 'starting' or 'unhealthy' as ok."""
+    report = {}
+    for svc in solo_document_services(state):
+        found = probes.containers(state["core_project"], svc)
+        if len(found) != 1:
+            report[svc] = {"ok": False, "running": False, "health": None, "containers": len(found)}
+            continue
+        cid = found[0]
+        running = False
+        health = None
+        for attempt in range(DOC_HEALTH_WAIT_CHECKS):
+            doc = probes.inspect(cid)
+            st = (doc.get("State") or {}) if isinstance(doc, dict) else {}
+            running = st.get("Running") is True
+            health = (st.get("Health") or {}).get("Status") if isinstance(st.get("Health"), dict) else None
+            if not running or health != "starting" or attempt + 1 == DOC_HEALTH_WAIT_CHECKS:
+                break
+            sleep(1)
+        ok = bool(running and (health is None or health == "healthy"))
+        report[svc] = {"ok": ok, "running": bool(running), "health": health}
+    return report
+
+
+def run_verify(args, *, estate, probes, output, get=pinned_get, sleep=time.sleep):
+    state = load_state(estate)
+    require_step(state, "lifecycle-accepted", "ready")
+    bearer = estate.read("secrets/" + CHANNEL_SECRET_FILE).decode("ascii").strip()
+    certificate = estate.read("tls/gateway.pem").decode("ascii")
+    address = gateway_address(state, probes) if state["profile"] == "solo-compose" else "127.0.0.1"
+    status, body = get(address, GATEWAY_PORT, state["endpoint_host"], certificate, "/healthz", bearer)
+    gateway_ready = status == 200 and type(body) is dict and body.get("ready") is True
+    doc_services = verify_document_services(state, probes, sleep=sleep)
+    docs_ok = all(item["ok"] is True for item in doc_services.values())
+    ready = gateway_ready and docs_ok
+    output.write("Readiness (/healthz through the gateway, pinned certificate): HTTP %d %s\n"
+                 % (status, json.dumps(body, sort_keys=True)))
+    if doc_services:
+        output.write("Document services: %s\n" % json.dumps(doc_services, sort_keys=True))
+    output.write(SMOKE_NOT_RUN + "\n")
+    if ready:
+        state["step"] = "ready"
+        save_state(estate, state)
+    return {"ready": ready, "status": status, "body": body, "document_services": doc_services,
+            "smoke_search": "not-run"}
+
+
+# ---------------------------------------------------------------------------------------------------- embedder (DS §9.1 step 5)
+
+def run_embedder(args, *, estate, output, input_fn=input, fetch=None):
+    state = load_state(estate)
+    owner = (state["puid"], state["pgid"])
+    if args.keyword_only:
+        state["embedder"] = {"mode": "keyword-only"}
+        save_state(estate, state)
+        output.write("Embedder: none (keyword search only).\n")
+        return state["embedder"]
+    _require(args.pin is not None, "--pin is required unless --keyword-only")
+    pin = embedding_models.parse_pin(parse_json(read_regular(os.path.abspath(args.pin), 65536), "pin"))
+    estate.ensure_dir("models", 0o750, owner)
+    rel = "models/%s.%s" % (pin.weights_sha256, pin.weights_format)
+    target = estate.path(rel)
+    part = estate.entry(rel + ".part")
+    clear_entry(part)
+    if args.weights is not None:
+        source = os.path.abspath(args.weights)
+        embedding_models.verify_weights(source, pin)
+        copy_exclusive(source, part)
+        acceptance = "imported from a local path"
+    else:
+        _require(args.download, "--weights or --download is required")
+        terms = list(pin.licence_terms)
+        output.write("Download %s (%d bytes, sha256 %s)\nfrom %s\nLicence terms: %s\n" % (
+            pin.model_id, pin.weights_size_bytes, pin.weights_sha256, pin.weights_source,
+            "; ".join("%s <%s>" % (t, LICENCE_LINKS.get(t, "see the model card")) for t in terms)))
+        answer = input_fn("Accept these terms and download? Type 'yes': ")
+        _require(type(answer) is str and answer.strip().lower() == "yes", "the operator did not accept the terms")
+        (fetch or _download)(pin.weights_source, str(part), pin.weights_size_bytes)
+        acceptance = "accepted %s at %s" % (", ".join(terms), datetime.now(timezone.utc).isoformat())
+    try:
+        embedding_models.verify_weights(str(part), pin)
+    except embedding_models.WeightsMismatch:
+        os.unlink(part)
+        raise InstallerRefused("the weights are not the pinned file") from None
+    fd = open_nofollow(part, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        _require(stat.S_ISREG(os.fstat(fd).st_mode), "not a regular file: " + str(part))
+        os.fchmod(fd, 0o640)
+        estate.chown(fd, *owner)
+    finally:
+        os.close(fd)
+    os.replace(part, target)
+    estate.write("models/pin.json", read_regular(os.path.abspath(args.pin), 65536), 0o640, owner)
+    state["embedder"] = {"mode": "pinned", "profile": pin.profile, "weights_sha256": pin.weights_sha256,
+                         "weights": str(target), "acceptance": acceptance}
+    save_state(estate, state)
+    output.write("Embedder weights pinned: %s (sha256 %s). Serving them and registering the provider are separate "
+                 "operator acts.\n" % (target, pin.weights_sha256))
+    return state["embedder"]
+
+
+def clear_entry(path):
+    """Remove a leftover non-directory entry (a stale .part or a planted link: unlink never follows one)."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    _require(not stat.S_ISDIR(info.st_mode), "a directory is in the way: " + str(path))
+    os.unlink(path)
+
+
+def copy_exclusive(source, target):
+    """Copy a regular file into a NEW file: the target is created with O_EXCL|O_NOFOLLOW (an entry that appeared in
+    the meantime, a link included, refuses). The source is the operator's own path; the copy is verified after."""
+    src = os.open(str(source), os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+    try:
+        _require(stat.S_ISREG(os.fstat(src).st_mode), "not a regular file: " + str(source))
+        try:
+            dst = open_nofollow(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            raise InstallerRefused("refused: %s appeared while copying" % target) from None
+        try:
+            while True:
+                block = os.read(src, 1 << 20)
+                if not block:
+                    break
+                view = memoryview(block)
+                while view:
+                    view = view[os.write(dst, view):]
+            os.fsync(dst)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(src)
+
+
+def _parse_digester_pin(doc):
+    _require(type(doc) is dict and doc.get("pin_schema") == 1, "digester pin_schema must be 1")
+    model_id = doc.get("model_id")
+    _require(type(model_id) is str and 1 <= len(model_id) <= 128, "digester pin model_id")
+    w = doc.get("weights")
+    _require(type(w) is dict, "digester pin weights")
+    sha = w.get("sha256")
+    size = w.get("size_bytes")
+    fmt = w.get("format")
+    src = w.get("source")
+    _require(type(sha) is str and HEX64.fullmatch(sha) is not None, "digester pin weights.sha256")
+    _require(type(size) is int and type(size) is not bool and 1 <= size <= (8 << 30), "digester pin weights.size_bytes")
+    _require(type(fmt) is str and re.fullmatch(r"[a-z0-9]{1,16}", fmt) is not None, "digester pin weights.format")
+    _require(type(src) is str and src.startswith("https://"), "digester pin weights.source must be https")
+    lic = doc.get("licence")
+    _require(type(lic) is dict and type(lic.get("terms")) is list and len(lic["terms"]) >= 1, "digester pin licence.terms")
+    _require(all(type(t) is str and 1 <= len(t) <= 128 for t in lic["terms"]), "digester pin licence.terms")
+    return {"model_id": model_id, "sha256": sha, "size_bytes": size, "format": fmt, "source": src, "terms": tuple(lic["terms"])}
+
+
+def _verify_digester_weights_file(path, expected_sha256, expected_size):
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        raise InstallerRefused("the digester weights are not readable (a symbolic link is refused)") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size != expected_size:
+            raise InstallerRefused("the digester weights are not the pinned size")
+        h = hashlib.sha256()
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            while True:
+                chunk = handle.read(1 << 20)
+                if not chunk:
+                    break
+                h.update(chunk)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if h.hexdigest() != expected_sha256:
+        raise InstallerRefused("the digester weights are not the pinned file")
+
+
+def run_digester(args, *, estate, output, input_fn=input, fetch=None, runner=None):
+    """Document door sections 7.1 and 16 (DD-8, R-e): choose --weight-free (default pypdfium2/python-docx/tesseract OCR)
+    or pin Docling layout weights via an operator pin file (--weights local import or --download after licence prompt)."""
+    state = load_state(estate)
+    owner = (state["puid"], state["pgid"])
+    if args.weight_free:
+        state["digester"] = {"mode": "weight-free", "ocr": True}
+        if state["profile"] == "solo-compose":
+            estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+        save_state(estate, state)
+        if (runner is not None and state["profile"] == "solo-compose"
+                and state["step"] in ("lifecycle-accepted", "ready")
+                and not state.get("restore_denied") and not is_restore_denied(estate.root)):
+            Operations(estate, state, runner, output=output).compose("up", "--detach", "--no-deps", DIGEST_SERVICE, timeout=600)
+        output.write("Digester: weight-free mode (pypdfium2 + python-docx + Tesseract OCR).\n")
+        return state["digester"]
+    _require(args.pin is not None, "--pin is required unless --weight-free")
+    pin_bytes = read_regular(os.path.abspath(args.pin), 65536)
+    pin = _parse_digester_pin(parse_json(pin_bytes, "digester pin"))
+    estate.ensure_dir("digester-models", 0o750, owner)
+    rel = "digester-models/%s.%s" % (pin["sha256"], pin["format"])
+    target = estate.path(rel)
+    part = estate.path(rel + ".part")
+    if args.weights is not None:
+        source = os.path.abspath(args.weights)
+        _verify_digester_weights_file(source, pin["sha256"], pin["size_bytes"])
+        shutil.copyfile(source, part, follow_symlinks=False)
+        acceptance = "imported from a local path"
+    else:
+        _require(args.download, "--weights or --download is required")
+        terms = list(pin["terms"])
+        output.write("Download digester weights %s (%d bytes, sha256 %s)\nfrom %s\nLicence terms: %s\n" % (
+            pin["model_id"], pin["size_bytes"], pin["sha256"], pin["source"],
+            "; ".join("%s <%s>" % (t, LICENCE_LINKS.get(t, "see the model card")) for t in terms)))
+        answer = input_fn("Accept these terms and download? Type 'yes': ")
+        _require(type(answer) is str and answer.strip().lower() == "yes", "the operator did not accept the terms")
+        (fetch or _download)(pin["source"], str(part), pin["size_bytes"])
+        acceptance = "accepted %s at %s" % (", ".join(terms), datetime.now(timezone.utc).isoformat())
+    try:
+        _verify_digester_weights_file(str(part), pin["sha256"], pin["size_bytes"])
+    except InstallerRefused:
+        if os.path.lexists(part):
+            os.unlink(part)
+        raise
+    fd = open_nofollow(part, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        _require(stat.S_ISREG(os.fstat(fd).st_mode), "not a regular file: " + str(part))
+        os.fchmod(fd, 0o640)
+        estate.chown(fd, *owner)
+    finally:
+        os.close(fd)
+    os.replace(part, target)
+    estate.write("digester-models/pin.json", pin_bytes, 0o640, owner)
+    state["digester"] = {"mode": "pinned", "model_id": pin["model_id"], "weights_sha256": pin["sha256"],
+                         "weights": str(target), "ocr": True, "acceptance": acceptance}
+    if state["profile"] == "solo-compose":
+        estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+    save_state(estate, state)
+    if (runner is not None and state["profile"] == "solo-compose"
+            and state["step"] in ("lifecycle-accepted", "ready")
+            and not state.get("restore_denied") and not is_restore_denied(estate.root)):
+        Operations(estate, state, runner, output=output).compose("up", "--detach", "--no-deps", DIGEST_SERVICE, timeout=600)
+    output.write("Digester weights pinned: %s (sha256 %s).\n" % (target, pin["sha256"]))
+    return state["digester"]
+
+
+def _download(url, path, size):
+    _require(urllib.parse.urlsplit(url).scheme == "https", "weights source must be https")
+    context = ssl.create_default_context()
+    with urllib.request.urlopen(url, context=context, timeout=60) as response, open(path, "xb") as handle:
+        received = 0
+        while True:
+            block = response.read(1 << 20)
+            if not block:
+                break
+            received += len(block)
+            _require(received <= size, "the download is larger than the pinned size")
+            handle.write(block)
+
+
+# ---------------------------------------------------------------------------------------------------- doctor, uninstall
+
+def run_doctor(args, *, estate, probes, runner, output, now=None, get=pinned_get):
+    """D1 §3.4, §3.5, §3.6, §3.7: PUID drift, the certificate's 30-day window, readiness, budget drift. Reports; never
+    rewrites a configuration."""
+    state = load_state(estate)
+    report = {"profile": state["profile"]}
+    if state["profile"] == "solo-compose":
+        backend = backend_identity(probes, state["core_project"], args.backend_service)
+        report["puid_drift"] = (backend["puid"], backend["pgid"]) != (state["puid"], state["pgid"])
+    content_preflight(estate, runner, (state["puid"], state["pgid"]), state["source_dir"])
+    report["content_directory"] = "pass"
+    if os.path.lexists(estate.path("tls/gateway.pem")):
+        info = parse_certificate(estate.read("tls/gateway.pem").decode("ascii"), now=now)
+        days = (info["not_after"] - (now or datetime.now(timezone.utc))).total_seconds() / 86400
+        report["certificate"] = {"sha256": info["sha256"], "days_left": round(days, 1),
+                                 "replace_now": days <= CERT_RENEW_DAYS}
+    if state["step"] in ("lifecycle-accepted", "ready"):
+        report["readiness"] = run_verify(args, estate=estate, probes=probes, output=output, get=get)["body"]
+    measurements = [args.clock_measurement, args.lifecycle_measurement]
+    argv = ["doctor", "--json", "--api-config", str(estate.root / "config" / "api.json"), "--lifecycle-config",
+            str(estate.root / "config" / "lifecycle.json")]
+    if measurements[0]:
+        argv += ["--clock-measurement", measurements[0]]
+    if measurements[1]:
+        argv += ["--lifecycle-measurement", measurements[1]]
+    if args.budgets:
+        if state["profile"] == "solo-compose" and not measurements[0]:
+            unit, max_poll, _required = host_daemon_facts(state, runner)
+            argv += ["--daemon-unit", unit, "--daemon-max-poll-seconds", str(max_poll)]
+        # On solo-compose the re-measurement runs where the soaks ran (a one-off relaybrain-api container), with the
+        # lifecycle login mounted for that run only.
+        out = harness(estate, state, runner, API_SERVICE, argv, secrets=LIFECYCLE_SECRET_FILES, interactive=False)
+        report["budgets"] = parse_json(out, "doctor")
+    output.write(json.dumps(report, indent=2, sort_keys=True, default=str) + "\n")
+    return report
+
+
+PURGE = ("pgdata", "cas", "staging", "secrets", "config", "models", "digester-models")
+
+
+def _group_exists(name):
+    import grp  # noqa: PLC0415
+    try:
+        grp.getgrnam(name)
+        return True
+    except KeyError:
+        return False
+
+
+def run_uninstall(args, *, estate, runner, output, input_fn=input, group_exists=None):
+    state = load_state(estate)
+    ops = Operations(estate, state, runner, output=output)
+    if state["profile"] == "solo-compose":
+        ops.compose("rm", "--stop", "--force", API_SERVICE, INGEST_SERVICE, DIGEST_SERVICE,
+                    LIFECYCLE_SERVICE, GATEWAY_SERVICE, PG_SERVICE, timeout=600)
+        runner(["systemctl", "disable", "--now", CLOCKD_UNIT], timeout=120)
+    else:
+        for unit in HOST_UNITS + (DIGEST_UNIT,):
+            runner(["systemctl", "disable", "--now", unit], timeout=120)
+        ops.compose("rm", "--stop", "--force", GATEWAY_SERVICE, PG_SERVICE, timeout=600)
+    deleted = []
+    if args.purge:
+        created = state.get("service_account_created") or {}
+        accounts = [kind for kind in ("user", "group") if created.get(kind) is True]
+        vol_names = ([data_volume_name(state), state["core_project"] + "_" + DIGEST_SOCK_VOLUME]
+                     if state["profile"] == "solo-compose" else [])
+        output.write("--purge permanently deletes, with no way back:\n" + "".join(
+            "  volume %s\n" % v for v in vol_names) + "".join(
+            "  %s/%s\n" % (estate.root, rel) for rel in PURGE) + "".join(
+            "  the system %s %s the installer created\n" % (kind, SERVICE_ACCOUNT) for kind in accounts))
+        answer = input_fn("Type 'purge' to delete them: ")
+        _require(type(answer) is str and answer.strip() == "purge", "not confirmed: nothing was deleted")
+        for vol in vol_names:
+            runner(["docker", "volume", "rm", "--force", vol], timeout=120)
+            deleted.append("volume:" + vol)
+        for rel in PURGE:
+            target = estate.path(rel)
+            if os.path.lexists(target):
+                _require(not os.path.islink(target), "refused symbolic link at " + str(target))
+                shutil.rmtree(target)
+                deleted.append(str(target))
+        # Only what init created (recorded in the state), user before group; an account that was already there stays.
+        if "user" in accounts:
+            runner(["userdel", SERVICE_ACCOUNT], timeout=60)
+            deleted.append("user " + SERVICE_ACCOUNT)
+        if "group" in accounts and (group_exists or _group_exists)(SERVICE_ACCOUNT):  # userdel may have taken it
+            runner(["groupdel", SERVICE_ACCOUNT], timeout=60)
+            deleted.append("group " + SERVICE_ACCOUNT)
+    output.write("Stopped. %s\n" % ("Deleted: " + ", ".join(deleted) if deleted else "Data kept."))
+    return deleted
+
+
+# ---------------------------------------------------------------------------------------------------- CLI
+
+
+
+# ---------------------------------------------------------------------------------------------------- N9 backup & restore
+
+BACKUP_MANIFEST_SCHEMA = "rb.install.backup-manifest/1"
+CAS_MANIFEST_SCHEMA = "rb.install.cas-manifest/1"
+RESTORE_RECEIPT_SCHEMA = "rb.install.restore-receipt/1"
+DEFAULT_BACKUP_RETENTION_DAYS = 30
+RESTORE_DENY_LOCK = "restore-deny.lock"
+WAL_LSN_RE = re.compile(r"^[0-9A-Fa-f]+/[0-9A-Fa-f]+$")
+
+
+class BackupSetMismatchError(InstallerRefused):
+    """Backup or restore set refused: missing/corrupt CAS digest, tampered manifest, or invalid dump (exit 3)."""
+
+
+def _canonical_manifest_sha256(doc):
+    payload = {k: v for k, v in doc.items() if k != "manifest_sha256"}
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def is_restore_denied(estate_dir):
+    root = Path(os.path.realpath(estate_dir))
+    return (root / RESTORE_DENY_LOCK).is_file()
+
+
+def _parse_object_lines(text):
+    items = []
+    seen = set()
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split("|")
+        _require(len(parts) == 2 and HEX64.fullmatch(parts[0]) is not None, "invalid rb_content.objects row: " + repr(line))
+        try:
+            blen = int(parts[1])
+        except ValueError:
+            raise BackupSetMismatchError("invalid rb_content.objects byte_length: " + repr(line)) from None
+        _require(0 <= blen <= (16 << 20), "rb_content.objects byte_length out of range: %d" % blen)
+        _require(parts[0] not in seen, "duplicate digest in rb_content.objects: " + parts[0])
+        seen.add(parts[0])
+        items.append({"digest": parts[0], "byte_length": blen})
+    items.sort(key=lambda r: r["digest"])
+    return items
+
+
+def data_volume_name(state):
+    """The compose project's name for the relaybrain-data volume (compose prefixes the project name)."""
+    return state["core_project"] + "_" + DATA_VOLUME
+
+
+def _cas_root_for_estate(estate, state, runner):
+    """Where the live CAS really is, the directory the services read (their configuration's `cas`): on host-units
+    <estate>/cas; on solo-compose DATA_MOUNT/cas inside the relaybrain-data volume, which is the volume's mountpoint/cas
+    on the host (read as lifecycle_snapshot_path reads the lifecycle volume; the installer runs as root on the host)."""
+    if state["profile"] == "solo-compose":
+        mount = runner(["docker", "volume", "inspect", "--format", "{{.Mountpoint}}", data_volume_name(state)],
+                       timeout=30).decode().strip()
+        rel = _clean_relative(os.path.relpath(estate.read_json("config/api.json")["cas"], DATA_MOUNT))
+        return real_root(mount, "the %s volume's mountpoint" % DATA_VOLUME).joinpath(*rel)
+    return estate.root / "cas"
+
+
+def _owned_cas_dir(live_cas, rel, owner, chown):
+    """A directory under the live CAS root's parent with the service's owner and mode 0700, made and owned through a
+    descriptor opened without following a link (Estate.ensure_dir); `rel` names one new level at a time, so no
+    directory is ever created without its owner. Restore runs as root: a root-owned 0700 directory would leave every
+    restored object unreadable for the service."""
+    return Estate(str(live_cas.parent), chown=chown).ensure_dir("/".join((live_cas.name,) + tuple(rel)), 0o700, owner)
+
+
+def run_backup(args, *, estate, runner, output):
+    """DS §13 N9 & DD §11: matched backup set (pg_dump custom archive + WAL LSN + CAS manifest of every committed
+    rb_content.objects digest + sharded CAS files; staging/ is never included)."""
+    from .foundation.postgres import cas_files  # noqa: PLC0415
+
+    started = time.monotonic()
+    state = load_state(estate)
+    ops = Operations(estate, state, runner, output=output)
+    bdir_str = os.path.abspath(args.backup_dir)
+    _require(not os.path.islink(bdir_str), "refused symbolic link at --backup-dir")
+    os.makedirs(bdir_str, mode=0o700, exist_ok=True)
+    bdir = real_root(bdir_str, "--backup-dir")
+    _require(not any(bdir.iterdir()), "--backup-dir must be empty")
+
+    conninfo = getattr(args, "pg_conninfo", None)
+    if conninfo:
+        lsn_out = runner(["psql", "--dbname", conninfo, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
+                          "-c", "SELECT pg_current_wal_lsn()::text;"], timeout=60).decode("utf-8").strip()
+        obj_out = runner(["psql", "--dbname", conninfo, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
+                          "-c", "SELECT digest || '|' || byte_length FROM rb_content.objects ORDER BY digest;"],
+                         timeout=120).decode("utf-8")
+        dump_bytes = runner(["pg_dump", "--dbname", conninfo, "--format=custom"], timeout=1800)
+    else:
+        lsn_out = ops.superuser_query(b"SELECT pg_current_wal_lsn()::text;\n")
+        obj_out = ops.superuser_query(b"SELECT digest || '|' || byte_length FROM rb_content.objects ORDER BY digest;\n")
+        dump_bytes = ops.superuser_dump()
+
+    if WAL_LSN_RE.fullmatch(lsn_out) is None:
+        raise BackupSetMismatchError("invalid PostgreSQL WAL LSN: " + repr(lsn_out))
+    if not isinstance(dump_bytes, (bytes, bytearray)) or len(dump_bytes) < 5 or bytes(dump_bytes[:5]) != b"PGDMP":
+        raise BackupSetMismatchError("pg_dump did not produce a valid PostgreSQL custom-format archive (PGDMP)")
+
+    objects = _parse_object_lines(obj_out)
+    live_cas = (Path(os.path.abspath(args.cas_dir)) if getattr(args, "cas_dir", None)
+                else _cas_root_for_estate(estate, state, runner))
+    backup_cas = bdir / "cas"
+    backup_cas.mkdir(mode=0o700, exist_ok=True)
+
+    manifest_entries = []
+    for item in objects:
+        digest = item["digest"]
+        expected_len = item["byte_length"]
+        try:
+            with cas_files.open_cas_file(live_cas, digest) as handle:
+                raw = handle.read((16 << 20) + 1)
+        except Exception:
+            raise BackupSetMismatchError("referenced CAS object missing on disk: " + digest) from None
+        actual_sha = hashlib.sha256(raw).hexdigest()
+        if actual_sha != digest or len(raw) != expected_len:
+            raise BackupSetMismatchError("CAS object integrity mismatch during backup: " + digest)
+        dst = cas_files.cas_path(backup_cas, digest)
+        for d in (dst.parent.parent.parent, dst.parent.parent, dst.parent):
+            d.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(str(dst), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o400)
+        with os.fdopen(fd, "wb") as out_f:
+            out_f.write(raw)
+            out_f.flush()
+            os.fsync(out_f.fileno())
+        rel_path = "cas/sha256/%s/%s/%s" % (digest[:2], digest[2:4], digest)
+        manifest_entries.append({"digest": digest, "byte_length": expected_len, "rel_path": rel_path})
+
+    dump_path = bdir / "db.dump"
+    fd = os.open(str(dump_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "wb") as df:
+        df.write(dump_bytes)
+        df.flush()
+        os.fsync(df.fileno())
+    dump_sha = hashlib.sha256(dump_bytes).hexdigest()
+
+    cas_manifest = {
+        "schema": CAS_MANIFEST_SCHEMA,
+        "deployment_id": state["deployment_id"],
+        "object_count": len(manifest_entries),
+        "objects": manifest_entries,
+    }
+    cas_manifest["manifest_sha256"] = _canonical_manifest_sha256(cas_manifest)
+    cas_manifest_bytes = (json.dumps(cas_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    (bdir / "cas-manifest.json").write_bytes(cas_manifest_bytes)
+    os.chmod(bdir / "cas-manifest.json", 0o600)
+    cas_manifest_file_sha = hashlib.sha256(cas_manifest_bytes).hexdigest()
+
+    retention_days = int(state.get("backup_retention_days", DEFAULT_BACKUP_RETENTION_DAYS))
+    duration = round(time.monotonic() - started, 4)
+    backup_manifest = {
+        "schema": BACKUP_MANIFEST_SCHEMA,
+        "deployment_id": state["deployment_id"],
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "wal_lsn": lsn_out,
+        "db_dump_file": "db.dump",
+        "db_dump_sha256": dump_sha,
+        "db_dump_byte_length": len(dump_bytes),
+        "cas_manifest_file": "cas-manifest.json",
+        "cas_manifest_sha256": cas_manifest_file_sha,
+        "object_count": len(manifest_entries),
+        "staging_included": False,
+        "backup_retention_days": retention_days,
+        "backup_duration_seconds": duration,
+    }
+    backup_manifest["manifest_sha256"] = _canonical_manifest_sha256(backup_manifest)
+    (bdir / "backup-manifest.json").write_bytes((json.dumps(backup_manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    os.chmod(bdir / "backup-manifest.json", 0o600)
+    output.write("Backup written to %s (%d objects, WAL %s, %.3fs).\n" % (bdir, len(manifest_entries), lsn_out, duration))
+    return backup_manifest
+
+
+def _verify_backup_set(bdir: Path):
+    if (bdir / "staging").exists() or os.path.islink(bdir / "staging"):
+        raise BackupSetMismatchError("backup set must never contain staging/")
+    bm_path = bdir / "backup-manifest.json"
+    cm_path = bdir / "cas-manifest.json"
+    dump_path = bdir / "db.dump"
+    for req in (bm_path, cm_path, dump_path):
+        if not req.is_file() or req.is_symlink():
+            raise BackupSetMismatchError("backup set missing regular file: " + req.name)
+
+    bm = parse_json(read_regular(str(bm_path), MAX_JSON_BYTES), "backup-manifest.json")
+    if not isinstance(bm, dict) or bm.get("schema") != BACKUP_MANIFEST_SCHEMA:
+        raise BackupSetMismatchError("invalid backup-manifest schema")
+    if bm.get("manifest_sha256") != _canonical_manifest_sha256(bm):
+        raise BackupSetMismatchError("backup-manifest.json sha256 mismatch")
+    if WAL_LSN_RE.fullmatch(str(bm.get("wal_lsn", ""))) is None:
+        raise BackupSetMismatchError("invalid wal_lsn in backup-manifest.json")
+    if bm.get("staging_included") is not False:
+        raise BackupSetMismatchError("backup-manifest marks staging_included")
+
+    cm_bytes = read_regular(str(cm_path), 16 << 20)
+    if hashlib.sha256(cm_bytes).hexdigest() != bm.get("cas_manifest_sha256"):
+        raise BackupSetMismatchError("cas-manifest.json file sha256 mismatch")
+    cm = parse_json(cm_bytes, "cas-manifest.json")
+    if not isinstance(cm, dict) or cm.get("schema") != CAS_MANIFEST_SCHEMA:
+        raise BackupSetMismatchError("invalid cas-manifest schema")
+    if cm.get("manifest_sha256") != _canonical_manifest_sha256(cm):
+        raise BackupSetMismatchError("cas-manifest.json canonical sha256 mismatch")
+
+    dump_bytes = read_regular(str(dump_path), 1 << 30)
+    if len(dump_bytes) < 5 or dump_bytes[:5] != b"PGDMP":
+        raise BackupSetMismatchError("db.dump is not a valid PostgreSQL custom archive (PGDMP)")
+    if hashlib.sha256(dump_bytes).hexdigest() != bm.get("db_dump_sha256") or len(dump_bytes) != bm.get("db_dump_byte_length"):
+        raise BackupSetMismatchError("db.dump sha256 or byte_length mismatch")
+
+    objects = cm.get("objects")
+    if not isinstance(objects, list) or len(objects) != bm.get("object_count") or len(objects) != cm.get("object_count"):
+        raise BackupSetMismatchError("cas-manifest object_count mismatch")
+
+    verified_files = []
+    seen = set()
+    for entry in objects:
+        if not isinstance(entry, dict):
+            raise BackupSetMismatchError("invalid cas-manifest object entry")
+        digest = entry.get("digest")
+        blen = entry.get("byte_length")
+        rel = entry.get("rel_path")
+        if not (isinstance(digest, str) and HEX64.fullmatch(digest) and type(blen) is int and blen >= 0 and isinstance(rel, str)):
+            raise BackupSetMismatchError("malformed cas-manifest entry")
+        if digest in seen:
+            raise BackupSetMismatchError("duplicate digest in cas-manifest: " + digest)
+        seen.add(digest)
+        parts = _clean_relative(rel)
+        fpath = _walk(bdir, parts)
+        raw = read_regular(str(fpath), (16 << 20) + 1)
+        if len(raw) != blen or hashlib.sha256(raw).hexdigest() != digest:
+            raise BackupSetMismatchError("backup CAS file digest/length mismatch: " + digest)
+        verified_files.append((digest, blen, raw))
+
+    return bm, cm, dump_path, dump_bytes, verified_files
+
+
+def run_restore(args, *, estate, runner, output):
+    """DS §13 N9 & DD §11: verify matched backup set BEFORE touching live state, fence restore in DENIED posture
+    (stop services + restore-deny.lock + DB denied=true), run pg_restore + sharded CAS copy, and run post-restore
+    CAS reconcile & integrity scrub."""
+    from .foundation import blobstore  # noqa: PLC0415
+    from .foundation.postgres import cas_files  # noqa: PLC0415
+
+    started = time.monotonic()
+    state = load_state(estate)
+    owner = (state["puid"], state["pgid"])
+    ops = Operations(estate, state, runner, output=output)
+    bdir = real_root(args.backup_dir, "--backup-dir")
+
+    # 1. Pre-flight verification of the entire backup set BEFORE touching live DB or CAS
+    bm, _cm, dump_path, dump_bytes, verified_files = _verify_backup_set(bdir)
+
+    # 2. Restore starts DENIED: invalidate any prior restore-receipt.json before touching services/DB/CAS,
+    #    write restore-deny.lock with a fresh per-restore token, and stop serving containers/units first
+    clear_entry(estate.entry("restore-receipt.json"))
+    restore_id = str(uuid.uuid4())
+    locked_at_utc = datetime.now(timezone.utc).isoformat()
+    deny_doc = {
+        "restore_denied": True,
+        "admission": "denied",
+        "restore_id": restore_id,
+        "locked_at_utc": locked_at_utc,
+        "backup_manifest_sha256": bm["manifest_sha256"],
+    }
+    estate.write_json(RESTORE_DENY_LOCK, deny_doc, 0o600, owner)
+    state["restore_denied"] = True
+    state["restore_id"] = restore_id
+    save_state(estate, state)
+
+    if state["profile"] == "solo-compose":
+        ops.compose("stop", API_SERVICE, INGEST_SERVICE, DIGEST_SERVICE, LIFECYCLE_SERVICE, GATEWAY_SERVICE, timeout=300)
+    else:
+        for unit in HOST_UNITS + (DIGEST_UNIT,):
+            runner(["systemctl", "stop", unit], timeout=120)
+
+    # 3. Ensure volumes/PostgreSQL are ready, recreate/sync cluster roles, restore PostgreSQL archive preserving
+    #    owners & grants, re-apply STORE_PROVISIONING, and enforce denied=true (bumping acl_epoch without resetting
+    #    lifecycle_checkpoints.initialized, matching rb_authority.lifecycle_deny()) on the restored DB
+    conninfo = getattr(args, "pg_conninfo", None)
+    deny_sql = "UPDATE rb_authority.deployments SET denied = true, acl_epoch = acl_epoch + CASE WHEN denied THEN 0 ELSE 1 END;\n"
+    if conninfo:
+        runner(["psql", "--dbname", conninfo, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"],
+               input_bytes=ops.prepare_restore_store_sql(), timeout=300)
+        runner(["pg_restore", "--clean", "--if-exists", "--dbname", conninfo],
+               input_bytes=dump_bytes, timeout=1800)
+        ops.reapply_store_provisioning(
+            apply_sql=lambda sql: runner(["psql", "--dbname", conninfo, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"],
+                                         input_bytes=sql, timeout=300),
+            sync_passwords=False,
+        )
+        runner(["psql", "--dbname", conninfo, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", deny_sql], timeout=60)
+        db_obj_out = runner(["psql", "--dbname", conninfo, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
+                             "-c", "SELECT digest || '|' || byte_length FROM rb_content.objects ORDER BY digest;"],
+                            timeout=120).decode("utf-8")
+    else:
+        estate.ensure_dir("pgdata", 0o700, owner)
+        if state["profile"] == "solo-compose":
+            if getattr(args, "cas_dir", None) is None:
+                ops.prepare_volumes()
+            ops.compose("up", "--detach", "--wait", "--wait-timeout", "180", PG_SERVICE, timeout=600)
+        ops.superuser_sql(ops.prepare_restore_store_sql())
+        ops.superuser_restore(dump_bytes)
+        ops.reapply_store_provisioning(apply_sql=ops.superuser_sql, sync_passwords=True)
+        ops.superuser_sql(deny_sql.encode("ascii"))
+        db_obj_out = ops.superuser_query(b"SELECT digest || '|' || byte_length FROM rb_content.objects ORDER BY digest;\n")
+
+    # 4. Restore sharded CAS files (and empty staging/)
+    live_cas = (Path(os.path.abspath(args.cas_dir)) if getattr(args, "cas_dir", None)
+                else _cas_root_for_estate(estate, state, runner))
+    live_staging = live_cas.parent / "staging"
+    if live_staging.is_dir() and not live_staging.is_symlink():
+        for child in list(live_staging.iterdir()):
+            if child.is_file() or child.is_symlink():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child)
+    # Every directory the restore creates or finds gets the service's owner and 0700 through a descriptor: the CAS
+    # root, sha256/ and both shard levels, and an empty staging/ beside the CAS root (a full loss took it too).
+    Estate(str(live_cas.parent), chown=estate.chown).ensure_dir("staging", 0o700, owner)
+    _owned_cas_dir(live_cas, (), owner, estate.chown)
+    for digest, _blen, raw in verified_files:
+        dst = cas_files.cas_path(live_cas, digest)
+        for depth in (1, 2, 3):
+            _owned_cas_dir(live_cas, dst.relative_to(live_cas).parts[:depth], owner, estate.chown)
+        if dst.exists() or dst.is_symlink():
+            os.chmod(dst, 0o600)
+            dst.unlink()
+        fd = os.open(str(dst), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o400)
+        with os.fdopen(fd, "wb") as out_f:
+            out_f.write(raw)
+            out_f.flush()
+            os.fsync(out_f.fileno())
+            estate.chown(out_f.fileno(), *owner)
+
+    # 5. Post-restore CAS reconcile & integrity scrub (DD §11, §6.2)
+    restored_db_objects = _parse_object_lines(db_obj_out)
+    manifest_map = {d: b for d, b, _ in verified_files}
+    missing_after_restore = [r["digest"] for r in restored_db_objects if manifest_map.get(r["digest"]) != r["byte_length"]]
+    if missing_after_restore:
+        raise BackupSetMismatchError("restored database references CAS digests absent from backup set: "
+                                     + ", ".join(missing_after_restore))
+    scrub_report = blobstore.scrub_cas_integrity(None, live_cas)
+    if scrub_report["cas_corrupt_files_total"] != 0:
+        raise BackupSetMismatchError("post-restore CAS integrity scrub found corrupt files")
+    if conninfo:
+        import psycopg  # noqa: PLC0415
+        with psycopg.connect(conninfo, autocommit=True) as rconn:
+            reconcile_report = blobstore.reconcile_cas(rconn, live_cas, min_age_seconds=0.0)
+    else:
+        reconcile_report = blobstore.reconcile_cas(_SuperuserReconcileConn(ops), live_cas, min_age_seconds=0.0)
+    if reconcile_report["cas_missing_files_total"] != 0:
+        raise BackupSetMismatchError("post-restore reconcile_cas reported missing objects")
+    reconcile_clean = (
+        reconcile_report["cas_missing_files_total"] == 0
+        and reconcile_report["cas_orphan_files_total"] == 0
+        and len(reconcile_report["skipped_in_flight"]) == 0
+    )
+
+    rto = round(time.monotonic() - started, 4)
+    receipt = {
+        "schema": RESTORE_RECEIPT_SCHEMA,
+        "deployment_id": state["deployment_id"],
+        "restore_id": restore_id,
+        "locked_at_utc": locked_at_utc,
+        "restored_at_utc": datetime.now(timezone.utc).isoformat(),
+        "wal_lsn": bm["wal_lsn"],
+        "restored_objects": len(restored_db_objects),
+        "admission": "denied",
+        "restore_denied": True,
+        "reconcile_clean": reconcile_clean,
+        "cas_missing_files_total": reconcile_report["cas_missing_files_total"],
+        "cas_orphan_files_total": reconcile_report["cas_orphan_files_total"],
+        "scrub_checked": scrub_report["verified_count"],
+        "rto_seconds": rto,
+    }
+    estate.write_json("restore-receipt.json", receipt, 0o600, owner)
+    output.write("Restore complete in DENIED posture (%d objects verified, reconcile_clean=%s, RTO %.3fs). Deliver a fresh lifecycle snapshot before starting services.\n"
+                 % (len(restored_db_objects), "true" if reconcile_clean else "false", rto))
+    if getattr(args, "resume", False):
+        run_resume(args, estate=estate, runner=runner, output=output)
+        receipt = estate.read_json("restore-receipt.json")
+    return receipt
+
+
+class _DigestRow:
+    def __init__(self, digest: str):
+        self.digest = digest
+
+    def __getitem__(self, key):
+        if key in (0, "digest"):
+            return self.digest
+        raise KeyError(key)
+
+
+class _SuperuserReconcileConn:
+    """Minimal read-only connection adapter so `blobstore.reconcile_cas` queries `relaybrain-pg` over the container's
+    authenticated local superuser socket when `--pg-conninfo` is omitted."""
+
+    class _Info:
+        transaction_status = 0
+
+    info = _Info()
+
+    def __init__(self, ops: Operations):
+        self._ops = ops
+
+    def execute(self, sql: str):
+        raw = self._ops.superuser_query(sql.rstrip().rstrip(";").encode("utf-8") + b";\n")
+        rows = [_DigestRow(line.strip()) for line in raw.splitlines() if line.strip()]
+
+        class _Cursor:
+            def fetchall(self_inner):
+                return rows
+
+        return _Cursor()
+
+    def rollback(self):
+        return None
+
+
+def run_resume(args, *, estate, runner, output, sleep=time.sleep):
+    """Bring services back up after a verified N9 restore once a fresh lifecycle snapshot is available."""
+    state = load_state(estate)
+    lock_present = is_restore_denied(estate.root)
+    _require(lock_present or state.get("restore_denied") is True,
+             "deployment is not in post-restore denied posture")
+    _require(lock_present, "restore-deny.lock missing; run `relaybrain install restore` first")
+    deny_doc = estate.read_json(RESTORE_DENY_LOCK)
+    receipt_path = estate.path("restore-receipt.json")
+    _require(os.path.isfile(receipt_path), "restore-receipt.json missing; run `relaybrain install restore` first")
+    receipt = estate.read_json("restore-receipt.json")
+    _require(
+        type(deny_doc) is dict
+        and type(deny_doc.get("restore_id")) is str and bool(deny_doc["restore_id"])
+        and type(deny_doc.get("locked_at_utc")) is str and bool(deny_doc["locked_at_utc"])
+        and receipt.get("restore_id") == deny_doc["restore_id"]
+        and receipt.get("locked_at_utc") == deny_doc["locked_at_utc"]
+        and receipt.get("admission") == "denied"
+        and receipt.get("restore_denied") is True,
+        "restore-receipt.json does not match the active restore-deny.lock; re-run `relaybrain install restore`",
+    )
+    _require(receipt.get("reconcile_clean") is True,
+             "post-restore CAS reconciliation is not clean; resolve orphan/missing CAS anomalies before starting services")
+    ops = Operations(estate, state, runner, output=output)
+    if state["profile"] == "solo-compose":
+        ops.compose("up", "--detach", "--no-deps", *solo_document_services(state), LIFECYCLE_SERVICE, GATEWAY_SERVICE,
+                    timeout=600)
+        ops.wait_checkpoint(state["deployment_id"], sleep=sleep)
+        ops.compose("up", "--no-deps", "--detach", API_SERVICE, timeout=600)
+    else:
+        units = list(HOST_UNITS)
+        if state.get("digester"):
+            runner(["systemctl", "start", DIGEST_UNIT], timeout=120)
+        runner(["systemctl", "start", units[1]], timeout=120)
+        ops.wait_checkpoint(state["deployment_id"], sleep=sleep)
+        runner(["systemctl", "start", units[0]], timeout=120)
+    clear_entry(estate.entry(RESTORE_DENY_LOCK))
+    state["restore_denied"] = False
+    state.pop("restore_id", None)
+    receipt["admission"] = "resumed"
+    receipt["restore_denied"] = False
+    estate.write_json("restore-receipt.json", receipt, 0o600, (state["puid"], state["pgid"]))
+    save_state(estate, state)
+    output.write("Post-restore lifecycle checkpoint initialized; services resumed.\n")
+    return state
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="relaybrain install", description="Install RelayBrain beside a RelayHall stack.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def estate(p):
+        p.add_argument("--estate", required=True, help="the installer's directory (absolute, root-owned)")
+        return p
+
+    p = estate(sub.add_parser("check", help="step 1: check the host, change nothing"))
+    p.add_argument("--profile", choices=PROFILES, default=DEFAULT_PROFILE)
+    p.add_argument("--core-project", default="relayhall")
+    p.add_argument("--backend-service", default="relayhall-backend")
+    p.add_argument("--service-user", default=None)
+
+    p = estate(sub.add_parser("init", help="steps 1-3: check, helper, clockd, files, images, PostgreSQL, roles, migrations"))
+    p.add_argument("--profile", choices=PROFILES, default=DEFAULT_PROFILE)
+    p.add_argument("--core-project", default="relayhall")
+    p.add_argument("--backend-service", default="relayhall-backend")
+    p.add_argument("--core-network", default=None)
+    p.add_argument("--service-user", default=None, help="host-units: the service account (no login shell)")
+    p.add_argument("--venv", default=sys.prefix, help="the root-owned venv RelayBrain is installed in")
+    p.add_argument("--source-dir", default=None, help="the RelayBrain source tree of this release (required)")
+    p.add_argument("--image-tag", default="local")
+    p.add_argument("--clock-probe", default=None, help="the clock helper binary")
+    p.add_argument("--clock-probe-sha256", default=None, help="its sha256, from the release, given out of band")
+    p.add_argument("--subnet", default="172.28.0.0/24")
+    p.add_argument("--endpoint-host", default=GATEWAY_SERVICE)
+    p.add_argument("--snapshot-dir", default=None, help="host-units: the directory the core's exporter writes")
+    p.add_argument("--primary-container-id", default=None)
+    p.add_argument("--primary-network-id", default=None)
+    p.add_argument("--primary-address", default=None)
+    p.add_argument("--air-gapped", action="store_true")
+    p.add_argument("--bundle-dir", default=None)
+    p.add_argument("--accept-docker-group", action="store_true",
+                   help="accept the root-equivalent docker group grant of the clockd unit (solo-compose) or "
+                        "relaybrain-pg-source (host-units) without the y/N prompt")
+    p.add_argument("--backup-retention-days", type=int, default=DEFAULT_BACKUP_RETENTION_DAYS)
+
+    p = estate(sub.add_parser("soak-clock", help="step 4: clock soak under load; the operator accepts the bounds"))
+    p.add_argument("--duration", type=float, default=None)
+
+    p = estate(sub.add_parser("register", help="step 5: channel bearer, gateway certificate, gateway, bundle /2"))
+    p.add_argument("--name", default="RelayBrain")
+    p.add_argument("--slug", default="relaybrain")
+    p.add_argument("--endpoint-host", default=None)
+
+    p = estate(sub.add_parser("apply-return", help="step 6: import the core's return bundle, bootstrap, bind logins"))
+    p.add_argument("--bundle", required=True)
+    p.add_argument("--lifecycle-volume", default="relayhall-lifecycle")
+
+    p = estate(sub.add_parser("soak-lifecycle", help="step 6a: lifecycle soak, accept, start lifecycle then API"))
+    p.add_argument("--duration", type=float, default=None)
+
+    estate(sub.add_parser("verify", help="step 7: readiness through the gateway; reports the smoke search honestly"))
+
+    p = estate(sub.add_parser("embedder", help="DS §9.1 step 5: import or download the pinned weights"))
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--keyword-only", action="store_true")
+    mode.add_argument("--weights", default=None)
+    mode.add_argument("--download", action="store_true")
+    p.add_argument("--pin", default=None)
+
+    p = estate(sub.add_parser("digester", help="DD-8 (R-e): select weight-free OCR/parsing or import/download pinned Docling weights"))
+    dmode = p.add_mutually_exclusive_group(required=True)
+    dmode.add_argument("--weight-free", action="store_true")
+    dmode.add_argument("--weights", default=None)
+    dmode.add_argument("--download", action="store_true")
+    p.add_argument("--pin", default=None)
+
+    p = estate(sub.add_parser("doctor", help="report PUID drift, certificate window, readiness and budget drift"))
+    p.add_argument("--backend-service", default="relayhall-backend")
+    p.add_argument("--budgets", action="store_true", help="also re-measure and report budget drift")
+    p.add_argument("--clock-measurement", default=None)
+    p.add_argument("--lifecycle-measurement", default=None)
+
+    p = estate(sub.add_parser("backup", help="N9: write matched PostgreSQL custom dump, WAL LSN, CAS manifest, and CAS files"))
+    p.add_argument("--backup-dir", required=True)
+    p.add_argument("--pg-conninfo", default=None)
+    p.add_argument("--cas-dir", default=None)
+
+    p = estate(sub.add_parser("restore", help="N9: verify matched backup set, fence in denied posture, restore DB + CAS, and reconcile"))
+    p.add_argument("--backup-dir", required=True)
+    p.add_argument("--pg-conninfo", default=None)
+    p.add_argument("--cas-dir", default=None)
+    p.add_argument("--resume", action="store_true", help="after clean restore, start lifecycle + document + API services once a fresh snapshot arrives")
+
+    estate(sub.add_parser("resume", help="N9: lift post-restore denied posture and start services once a fresh lifecycle snapshot arrives"))
+
+    p = estate(sub.add_parser("uninstall", help="stop everything; keep data unless --purge is confirmed"))
+    p.add_argument("--purge", action="store_true")
+
+    sub.add_parser("owner-bootstrap", help=argparse.SUPPRESS, add_help=False)
+    return parser
+
+
+def main(argv=None, *, runner=None, probes=None, output=sys.stdout, chown=os.fchown):
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if args_list[:1] == ["install"]:
+        args_list = args_list[1:]
+    if args_list[:1] == ["owner-bootstrap"]:
+        return owner_bootstrap_main(args_list[1:])
+    if args_list[:1] == ["prepare-volumes"]:
+        return prepare_volumes_main(args_list[1:])
+    args = build_parser().parse_args(args_list)
+    runner = runner or Runner(log=sys.stderr)
+    probes = probes or HostProbes(runner)
+    try:
+        if args.command == "check":
+            facts = check_host(probes, args.profile, core_project=args.core_project,
+                               backend_service=args.backend_service, service_user=args.service_user)
+            output.write(json.dumps(facts, indent=2, sort_keys=True) + "\n")
+            return 0
+        if args.command == "init":
+            root = real_root(os.path.dirname(os.path.normpath(args.estate)), "estate parent")
+            if not os.path.lexists(args.estate):
+                os.mkdir(args.estate, 0o755)
+            estate = Estate(str(root / os.path.basename(os.path.normpath(args.estate))), chown=chown)
+            run_init(args, estate=estate, probes=probes, runner=runner, output=output,
+                     input_fn=input if sys.stdin is not None and sys.stdin.isatty() else None)
+            return 0
+        estate = Estate(args.estate, chown=chown)
+        if args.command == "soak-clock":
+            run_soak_clock(args, estate=estate, runner=runner, output=output)
+        elif args.command == "register":
+            run_register(args, estate=estate, runner=runner, output=output)
+        elif args.command == "apply-return":
+            run_apply_return(args, estate=estate, runner=runner, output=output)
+        elif args.command == "soak-lifecycle":
+            run_soak_lifecycle(args, estate=estate, runner=runner, output=output, probes=probes)
+        elif args.command == "verify":
+            return 0 if run_verify(args, estate=estate, probes=probes, output=output)["ready"] else 1
+        elif args.command == "embedder":
+            run_embedder(args, estate=estate, output=output)
+        elif args.command == "digester":
+            run_digester(args, estate=estate, output=output, runner=runner)
+        elif args.command == "doctor":
+            run_doctor(args, estate=estate, probes=probes, runner=runner, output=output)
+        elif args.command == "backup":
+            run_backup(args, estate=estate, runner=runner, output=output)
+        elif args.command == "restore":
+            run_restore(args, estate=estate, runner=runner, output=output)
+        elif args.command == "resume":
+            run_resume(args, estate=estate, runner=runner, output=output)
+        elif args.command == "uninstall":
+            run_uninstall(args, estate=estate, runner=runner, output=output)
+        return 0
+    except InstallerRefused as error:
+        sys.stderr.write("relaybrain install: refused: %s\n" % error)
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,14 @@
+# RB-11 Governor v0 (D-11): the compose lines the source service gains. Apply to the deployment's compose
+# file (or pass as a second -f overlay). <DEPLOY_ROOT> is the deployment directory; nothing here is a value.
+# The relay credential is bound ALONE, read-only, and create_host_path: false keeps `up` failing closed
+# until the credential file is installed (DEV: the disposable broker's governor credential; PROD: owner
+# hand H-G1). The source image is pinned by ID (`image: sha256:<id>`, pull_policy: never) as today.
+services:
+  source:
+    volumes:
+      - type: bind
+        source: <DEPLOY_ROOT>/kf-governor/credential
+        target: /run/relaybrain-kf-governor/credential
+        read_only: true
+        bind:
+          create_host_path: false

@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relaybrain-pg-ingest
+  labels:
+    app: relaybrain-pg-ingest
+spec:
+  # Scales horizontally via PostgreSQL FOR UPDATE SKIP LOCKED + S3 CAS backend
+  replicas: {{ .Values.relaybrain.ingest.replicas }}
+  selector:
+    matchLabels:
+      app: relaybrain-pg-ingest
+  template:
+    metadata:
+      labels:
+        app: relaybrain-pg-ingest
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1002
+        runAsGroup: 1002
+        fsGroup: 1002
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-secrets
+          image: {{ .Values.relaybrain.ingest.image }}
+          command:
+            - python3
+            - -c
+            - |
+              import os, pathlib
+              src = pathlib.Path("/run/rb/secrets-src")
+              dst = pathlib.Path("/run/rb/secrets")
+              for p in sorted(src.iterdir()):
+                  if not p.name.startswith(".") and p.is_file():
+                      t = dst / p.name
+                      t.unlink(missing_ok=True)
+                      fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+                      with os.fdopen(fd, "wb") as handle:
+                          handle.write(p.read_bytes())
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: secrets-src
+              mountPath: /run/rb/secrets-src
+              readOnly: true
+            - name: secrets
+              mountPath: /run/rb/secrets
+      containers:
+        - name: ingest
+          image: {{ .Values.relaybrain.ingest.image }}
+          args: ["relaybrain-pg-ingest", "--config", "/etc/relaybrain/ingest.json"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/relaybrain
+              readOnly: true
+            - name: secrets
+              mountPath: /run/rb/secrets
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: relaybrain-ingest-config
+        - name: secrets-src
+          secret:
+            secretName: relaybrain-ingest-secrets
+            defaultMode: 0440
+        - name: secrets
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,70 @@
+{
+  "schema": "relaybrain-n8-source-offer/1",
+  "design": "DS \u00a710, D1 \u00a75, DD \u00a77.2 (N8)",
+  "notice_file": "NOTICE",
+  "lgpl_3_0_only": {
+    "psycopg": {
+      "version": "3.3.6",
+      "license": "LGPL-3.0-only",
+      "sdist_filename": "psycopg-3.3.6.tar.gz",
+      "sdist_sha256": "c081f2250df751a943036e42db6df4571c66cd0aabe8291a7a506512b12007d2",
+      "upstream_url": "https://pypi.org/project/psycopg/3.3.6/",
+      "licence_file_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+    },
+    "psycopg-pool": {
+      "version": "3.3.3",
+      "license": "LGPL-3.0-only",
+      "sdist_filename": "psycopg_pool-3.3.3.tar.gz",
+      "sdist_sha256": "df87b5d9d0ad7db37f6cdad4fa8ce113d250f5997f6db38e9a99192fb67f9e1d",
+      "upstream_url": "https://pypi.org/project/psycopg-pool/3.3.3/",
+      "licence_file_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+    },
+    "psycopg-binary": {
+      "version": "3.3.6",
+      "license": "LGPL-3.0-only",
+      "sdist_filename": "psycopg_c-3.3.6.tar.gz",
+      "sdist_sha256": "29c568426ad61c1b702c7d73505c43ca2c9fc5d97a8431d8d9049e731e319ff8",
+      "upstream_url": "https://pypi.org/project/psycopg-binary/3.3.6/",
+      "licence_file_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "bundled_libpq_file": "psycopg_binary.libs/libpq-e9b5c9ac.so.5.18",
+      "bundled_libpq_sha256": "adee4abe45a36e8f147b15e08aceca893c255dfd4133a047884807931ca8046d",
+      "bundled_libpq_license": "PostgreSQL"
+    }
+  },
+  "mpl_2_0": {
+    "certifi": {
+      "version": "2026.10.18",
+      "license": "MPL-2.0",
+      "wheel_sha256": "73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62",
+      "upstream_url": "https://pypi.org/project/certifi/2026.10.18/",
+      "licence_file_sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7"
+    },
+    "tqdm": {
+      "version": "4.70.1",
+      "license": "MPL-2.0 AND MIT",
+      "wheel_sha256": "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73",
+      "upstream_url": "https://pypi.org/project/tqdm/4.70.1/",
+      "licence_file_sha256": "fcff87c3a47ce8028a8512aa182d4fcf0ad1c90544ee75cf9b343684cac194de"
+    }
+  },
+  "lgpl_2_1_bundled_native_libraries": {
+    "libxcrypt": {
+      "bundled_file": "psycopg_binary.libs/libcrypt-bc2db45e.so.1",
+      "sha256": "e2a6f6ff300e287a60dfc0c6fdb76ee01e333068df7c60b4e87453d942ccda65",
+      "license": "LGPL-2.1-or-later",
+      "upstream_url": "https://github.com/besser82/libxcrypt"
+    },
+    "keyutils": {
+      "bundled_file": "psycopg_binary.libs/libkeyutils-dfe70bd6.so.1.5",
+      "sha256": "c29e41b03cf4b2dffbfb4960946e2b42f82c0ca5d53d231d3f0fc597ba274488",
+      "license": "LGPL-2.1-or-later",
+      "upstream_url": "https://git.kernel.org/pub/scm/linux/kernel/git/dhowells/keyutils.git"
+    },
+    "libiconv": {
+      "bundled_file": "lxml/etree.cpython-312-x86_64-linux-gnu.so",
+      "sha256": "857d4774abd3ac4382f2de2e0e8e38d4e5bdbd18afb88781b6405cefee6fa02a",
+      "license": "LGPL-2.1-only",
+      "upstream_url": "https://www.gnu.org/software/libiconv/"
+    }
+  }
+}

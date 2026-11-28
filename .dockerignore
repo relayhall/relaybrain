@@ -1,0 +1,6 @@
+.git
+.venv
+graphify-out
+dist
+*.egg-info
+__pycache__

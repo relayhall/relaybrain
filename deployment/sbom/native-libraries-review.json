@@ -1,0 +1,299 @@
+{
+  "schema": "relaybrain-native-library-review/1",
+  "design": "DS \u00a710, D1 \u00a75, DD \u00a77.2 (N8)",
+  "refused_copyleft_families": [
+    "GPL",
+    "AGPL",
+    "SSPL"
+  ],
+  "libraries": {
+    "psycopg_binary.libs/libcom_err-2abe824b.so.2.1": {
+      "name": "libcom_err",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "5426dcb54dd01c9eedda05e2179f0e47114e8b48a534ffe9e94916e79471b257",
+      "upstream": "MIT Kerberos 5 / e2fsprogs com_err",
+      "license": "MIT",
+      "review": "N8 reviewed: permissive MIT com_err runtime bundled in psycopg-binary manylinux wheel"
+    },
+    "psycopg_binary.libs/libcrypt-bc2db45e.so.1": {
+      "name": "libcrypt",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "e2a6f6ff300e287a60dfc0c6fdb76ee01e333068df7c60b4e87453d942ccda65",
+      "upstream": "libxcrypt",
+      "license": "LGPL-2.1-or-later",
+      "review": "N8 reviewed: unmodified dynamic shared library bundled by manylinux auditwheel in psycopg-binary; source pointer in NOTICE and source-offer.json"
+    },
+    "psycopg_binary.libs/libcrypto-2d1629ee.so.3": {
+      "name": "libcrypto",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "ac767da23afff24a34a1a86e6464f65ff45c8e3374850c117c1cffbfcd879da0",
+      "upstream": "OpenSSL 3",
+      "license": "Apache-2.0",
+      "review": "N8 reviewed: OpenSSL 3 libcrypto under Apache-2.0 bundled in psycopg-binary"
+    },
+    "psycopg_binary.libs/libgssapi_krb5-497db0c6.so.2.2": {
+      "name": "libgssapi_krb5",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "ef73998b86c24e54667a843be6d589442dd082e1b9fc605aa15bcc2293858806",
+      "upstream": "MIT Kerberos 5",
+      "license": "MIT",
+      "review": "N8 reviewed: MIT Kerberos 5 GSSAPI library under MIT licence bundled in psycopg-binary"
+    },
+    "psycopg_binary.libs/libk5crypto-b1f99d5c.so.3.1": {
+      "name": "libk5crypto",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "bf04d7ebe3937aba3855c15acbd991482286a484aeea38bb9ced85e772ea2fb0",
+      "upstream": "MIT Kerberos 5",
+      "license": "MIT",
+      "review": "N8 reviewed: MIT Kerberos 5 k5crypto library under MIT licence bundled in psycopg-binary"
+    },
+    "psycopg_binary.libs/libkeyutils-dfe70bd6.so.1.5": {
+      "name": "libkeyutils",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "c29e41b03cf4b2dffbfb4960946e2b42f82c0ca5d53d231d3f0fc597ba274488",
+      "upstream": "Linux keyutils",
+      "license": "LGPL-2.1-or-later",
+      "review": "N8 reviewed: unmodified dynamic shared library libkeyutils under LGPL-2.1-or-later bundled in psycopg-binary; source pointer in NOTICE and source-offer.json"
+    },
+    "psycopg_binary.libs/libkrb5-fcafa220.so.3.3": {
+      "name": "libkrb5",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "94dc6413050486a6c8de4b6f3bfdd288390892b72bc68580c6c53929721fa07b",
+      "upstream": "MIT Kerberos 5",
+      "license": "MIT",
+      "review": "N8 reviewed: MIT Kerberos 5 core library under MIT licence bundled in psycopg-binary"
+    },
+    "psycopg_binary.libs/libkrb5support-d0bcff84.so.0.1": {
+      "name": "libkrb5support",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "0eb5322b05ac46e4db7ddb779ee0269006dd01801aaa67b84f8e7f753bfdddf2",
+      "upstream": "MIT Kerberos 5",
+      "license": "MIT",
+      "review": "N8 reviewed: MIT Kerberos 5 support library under MIT licence bundled in psycopg-binary"
+    },
+    "psycopg_binary.libs/liblber-a44a5afb.so.2.0.200": {
+      "name": "liblber",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "862a4715f500831283bebf04347491b17a3adb93e56a335d00a6e1b278258929",
+      "upstream": "OpenLDAP",
+      "license": "OLDAP-2.8",
+      "review": "N8 reviewed: OpenLDAP ASN.1 BER library under permissive OpenLDAP Public License 2.8"
+    },
+    "psycopg_binary.libs/libldap-7c3a4b12.so.2.0.200": {
+      "name": "libldap",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "1408b751ee5e666470af890e13a508b38a57870b6a261697e27f9c6493b645fc",
+      "upstream": "OpenLDAP",
+      "license": "OLDAP-2.8",
+      "review": "N8 reviewed: OpenLDAP client library under permissive OpenLDAP Public License 2.8"
+    },
+    "psycopg_binary.libs/libpcre-9513aab5.so.1.2.0": {
+      "name": "libpcre",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "02eda850e04931656d8af81f5171bff74d8bec1553d3d85c3d32d7fc5efe8864",
+      "upstream": "PCRE",
+      "license": "BSD-3-Clause",
+      "review": "N8 reviewed: PCRE library under BSD-3-Clause bundled in psycopg-binary"
+    },
+    "psycopg_binary.libs/libpq-e9b5c9ac.so.5.18": {
+      "name": "libpq",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "adee4abe45a36e8f147b15e08aceca893c255dfd4133a047884807931ca8046d",
+      "upstream": "PostgreSQL 18 libpq",
+      "license": "PostgreSQL",
+      "review": "N8 reviewed: PostgreSQL client library libpq 18 under permissive PostgreSQL License"
+    },
+    "psycopg_binary.libs/libsasl2-84219a89.so.3.0.0": {
+      "name": "libsasl2",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "e84be55110f16f7ca930af373e9f41fa7f4ec60733c013d933d1443ae5056a98",
+      "upstream": "Cyrus SASL",
+      "license": "BSD-4-Clause-UC",
+      "review": "N8 reviewed: Cyrus SASL library under permissive CMU BSD/HPND licence"
+    },
+    "psycopg_binary.libs/libselinux-0922c95c.so.1": {
+      "name": "libselinux",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "99e60178aed625f6d2e2af58bccf605b13619b1544058e9f985a2772affb4a88",
+      "upstream": "SELinux userspace libselinux",
+      "license": "LicenseRef-Public-Domain",
+      "review": "N8 reviewed: SELinux userspace library dedicated to the public domain"
+    },
+    "psycopg_binary.libs/libssl-8bd944e8.so.3": {
+      "name": "libssl",
+      "wheel": "psycopg-binary==3.3.6",
+      "sha256": "ef566b112dc7532a689c07de999c16efda3b4872df0c9d011bdcf00b94dd8a2e",
+      "upstream": "OpenSSL 3",
+      "license": "Apache-2.0",
+      "review": "N8 reviewed: OpenSSL 3 libssl under Apache-2.0 bundled in psycopg-binary"
+    },
+    "cryptography/hazmat/bindings/_rust.abi3.so": {
+      "name": "cryptography-rust-openssl",
+      "wheel": "cryptography==50.0.1",
+      "sha256": "3d6423664bffe926fd91d1913d1c5ddda5c31ee7ff1cae06fc8b71c47c9501a1",
+      "upstream": "PyCA cryptography + OpenSSL 3",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "review": "N8 reviewed: PyCA cryptography ABI3 Rust/OpenSSL 3 extension under Apache-2.0 OR BSD-3-Clause"
+    },
+    "pillow.libs/libXau-154567c4.so.6.0.0": {
+      "name": "libXau",
+      "wheel": "pillow==12.3.0",
+      "sha256": "05484d24bf78cb8ed03169f1cb067204d829cb7af21de8820400d29d115e4320",
+      "upstream": "X.Org libXau",
+      "license": "MIT",
+      "review": "N8 reviewed: X.Org libXau under MIT licence bundled in pillow"
+    },
+    "pillow.libs/libavif-8a7f9d56.so.16.4.2": {
+      "name": "libavif",
+      "wheel": "pillow==12.3.0",
+      "sha256": "3a8819e60f0fd7c716ef14776085a81c941db354002a9f9a679da38447e5507f",
+      "upstream": "AOMedia libavif",
+      "license": "BSD-2-Clause",
+      "review": "N8 reviewed: AOMedia libavif under BSD-2-Clause bundled in pillow"
+    },
+    "pillow.libs/libbrotlicommon-53534446.so.1.2.0": {
+      "name": "libbrotlicommon",
+      "wheel": "pillow==12.3.0",
+      "sha256": "d0034d3c0dc0dc698266f9ce61ef1701402960eb0f18c0defadc61b91f793d88",
+      "upstream": "Google Brotli",
+      "license": "MIT",
+      "review": "N8 reviewed: Brotli common dictionary library under MIT licence bundled in pillow"
+    },
+    "pillow.libs/libbrotlidec-7e5462ba.so.1.2.0": {
+      "name": "libbrotlidec",
+      "wheel": "pillow==12.3.0",
+      "sha256": "301d8f1b7365c0204485f7bdc89165936fa8212b36c4f78563fe4229df53863c",
+      "upstream": "Google Brotli",
+      "license": "MIT",
+      "review": "N8 reviewed: Brotli decoder library under MIT licence bundled in pillow"
+    },
+    "pillow.libs/libfreetype-9fc94c80.so.6.20.6": {
+      "name": "libfreetype",
+      "wheel": "pillow==12.3.0",
+      "sha256": "994d650f4fe686013580524dd868d7001325fa3bbf408800eaa4778138a7e690",
+      "upstream": "FreeType 2",
+      "license": "FTL",
+      "review": "N8 reviewed: FreeType 2 font engine elected under permissive FreeType License (FTL)"
+    },
+    "pillow.libs/libharfbuzz-172d1f63.so.0.61421.0": {
+      "name": "libharfbuzz",
+      "wheel": "pillow==12.3.0",
+      "sha256": "7ff87422406706600619c8467a2daa42a8122207dcb95337273ae18419f7a220",
+      "upstream": "HarfBuzz",
+      "license": "MIT",
+      "review": "N8 reviewed: HarfBuzz text shaping library under Old-MIT/MIT licence bundled in pillow"
+    },
+    "pillow.libs/libjpeg-31e2ca52.so.62.4.0": {
+      "name": "libjpeg",
+      "wheel": "pillow==12.3.0",
+      "sha256": "6d7c754529b30aff22efaaf88ba02061714591702c03f297f00ccb32ee6d9d9a",
+      "upstream": "libjpeg-turbo",
+      "license": "IJG AND BSD-3-Clause AND Zlib",
+      "review": "N8 reviewed: libjpeg-turbo under permissive IJG, BSD-3-Clause, and Zlib licences bundled in pillow"
+    },
+    "pillow.libs/liblcms2-dade1fbf.so.2.0.19": {
+      "name": "liblcms2",
+      "wheel": "pillow==12.3.0",
+      "sha256": "2549d6886e7de9960792e10ac87acfb9895e2afae85b7aac02108080cc7d3a71",
+      "upstream": "Little CMS 2",
+      "license": "MIT",
+      "review": "N8 reviewed: Little CMS 2 color engine under MIT licence bundled in pillow"
+    },
+    "pillow.libs/liblzma-2be87c3e.so.5.8.3": {
+      "name": "liblzma",
+      "wheel": "pillow==12.3.0",
+      "sha256": "535737fa00b49f62d14d6d9bce76482440df700b33d2666d636894f751dd25f1",
+      "upstream": "XZ Utils liblzma",
+      "license": "0BSD",
+      "review": "N8 reviewed: XZ Utils liblzma compression library under 0BSD bundled in pillow"
+    },
+    "pillow.libs/libopenjp2-b07f72ad.so.2.5.4": {
+      "name": "libopenjp2",
+      "wheel": "pillow==12.3.0",
+      "sha256": "185cb358047fd8b351c1d05b84a7e906c59d68d7f41222805f7042895ae266d8",
+      "upstream": "OpenJPEG",
+      "license": "BSD-2-Clause",
+      "review": "N8 reviewed: OpenJPEG 2000 codec under BSD-2-Clause bundled in pillow"
+    },
+    "pillow.libs/libpng16-abb096d5.so.16.58.0": {
+      "name": "libpng16",
+      "wheel": "pillow==12.3.0",
+      "sha256": "44f1d1d821c9b57cda2b32d4a278eeaa03bc9930ae9da0ec0f384c3daf165e12",
+      "upstream": "libpng",
+      "license": "Libpng",
+      "review": "N8 reviewed: libpng 1.6 reference library under permissive Libpng licence bundled in pillow"
+    },
+    "pillow.libs/libsharpyuv-0066295b.so.0.1.2": {
+      "name": "libsharpyuv",
+      "wheel": "pillow==12.3.0",
+      "sha256": "c2c5e89368b3bf9276a3cfea7e52ceb624db1c0c986c127169616219d5325807",
+      "upstream": "WebP libsharpyuv",
+      "license": "BSD-3-Clause",
+      "review": "N8 reviewed: WebP libsharpyuv colour conversion library under BSD-3-Clause bundled in pillow"
+    },
+    "pillow.libs/libtiff-fc87e79d.so.6.2.0": {
+      "name": "libtiff",
+      "wheel": "pillow==12.3.0",
+      "sha256": "522bafb6812978fc53db6c32e5c57786186b551fc5fd6a7c61b857ca01261d16",
+      "upstream": "LibTIFF",
+      "license": "libtiff",
+      "review": "N8 reviewed: LibTIFF library under permissive libtiff BSD-style licence bundled in pillow"
+    },
+    "pillow.libs/libwebp-51b0b3f7.so.7.2.0": {
+      "name": "libwebp",
+      "wheel": "pillow==12.3.0",
+      "sha256": "7df9ad3680dd09d756511334791c8c896207863816eb2910840e5fc4ae10028a",
+      "upstream": "WebP libwebp",
+      "license": "BSD-3-Clause",
+      "review": "N8 reviewed: WebP codec library under BSD-3-Clause bundled in pillow"
+    },
+    "pillow.libs/libwebpdemux-9fe2abcc.so.2.0.17": {
+      "name": "libwebpdemux",
+      "wheel": "pillow==12.3.0",
+      "sha256": "a7ccaaf4388d8ec212ca85be17907e8e021b7da113f7f48c47722c1ebe602f8e",
+      "upstream": "WebP libwebpdemux",
+      "license": "BSD-3-Clause",
+      "review": "N8 reviewed: WebP demuxer library under BSD-3-Clause bundled in pillow"
+    },
+    "pillow.libs/libwebpmux-8fb1c9f6.so.3.1.2": {
+      "name": "libwebpmux",
+      "wheel": "pillow==12.3.0",
+      "sha256": "48ebf91c4d208901a48f851fb4c851d380fededd2a272104e3ca24c17499deba",
+      "upstream": "WebP libwebpmux",
+      "license": "BSD-3-Clause",
+      "review": "N8 reviewed: WebP muxer library under BSD-3-Clause bundled in pillow"
+    },
+    "pillow.libs/libxcb-ad31f5a3.so.1.1.0": {
+      "name": "libxcb",
+      "wheel": "pillow==12.3.0",
+      "sha256": "633fe8df9f1bfc0ef60de6a3495a599ec56e56216491b90b79604cfecfb88000",
+      "upstream": "X.Org libxcb",
+      "license": "MIT",
+      "review": "N8 reviewed: X.Org C Binding library under MIT licence bundled in pillow"
+    },
+    "pillow.libs/libzstd-44be1190.so.1.5.7": {
+      "name": "libzstd",
+      "wheel": "pillow==12.3.0",
+      "sha256": "9501ab40e92a57491cadd2d02df46b596f24e74e6c0476b8500793f822fa0072",
+      "upstream": "Zstandard libzstd",
+      "license": "BSD-3-Clause",
+      "review": "N8 reviewed: Zstandard compression library elected under BSD-3-Clause bundled in pillow"
+    },
+    "pypdfium2_raw/libpdfium.so": {
+      "name": "libpdfium",
+      "wheel": "pypdfium2==5.14.0",
+      "sha256": "fd4de9f91f183476d04b1bc3fd17dacd95aba349c55d2c376512d95e082b441e",
+      "upstream": "Chromium PDFium (pdfium-binaries)",
+      "license": "Apache-2.0 AND BSD-3-Clause AND FTL AND ICU AND MIT AND IJG AND BSD-2-Clause AND Libpng AND Zlib",
+      "review": "N8 reviewed: PDFium shared library under Apache-2.0 and permissive bundled BUILD_LICENSES (sha256 961eacd9...)"
+    },
+    "lxml/etree.cpython-312-x86_64-linux-gnu.so": {
+      "name": "lxml-etree-extlibs",
+      "wheel": "lxml==6.1.3",
+      "sha256": "857d4774abd3ac4382f2de2e0e8e38d4e5bdbd18afb88781b6405cefee6fa02a",
+      "upstream": "lxml + libxml2 + libxslt + libexslt + zlib + GNU libiconv",
+      "license": "BSD-3-Clause AND MIT AND Zlib AND LGPL-2.1-only",
+      "review": "N8 reviewed: lxml Cython extension bundling libxml2/libxslt/libexslt (MIT), zlib (Zlib), and libiconv (LGPL-2.1-only) per lxml-6.1.3.dist-info/licenses/LICENSES.txt (sha256 388fa99f...)"
+    }
+  }
+}

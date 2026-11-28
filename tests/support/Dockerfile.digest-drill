@@ -1,0 +1,8 @@
+# Escape-drill image: the shipped relaybrain-digest image plus the TEST BUILD of the worker (design 7.3). Built by
+# scripts/digest_drill_image.py from a context it assembles: overlay/ (files copied over the installed relaybrain
+# package: always the hostile digest_worker.py, plus a mutated module for a mutant) and drill/ (the caller script and
+# the tests for the in-image parser suite). Never shipped.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY overlay/ /usr/local/lib/python3.12/site-packages/relaybrain/
+COPY drill/ /opt/drill/

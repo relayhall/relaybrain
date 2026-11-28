@@ -1,0 +1,69 @@
+# RelayBrain DEV PostgreSQL candidate -- HOST-PROCESS unit TEMPLATE for the native
+# API replica. PREPARED, NOT INSTALLED, NOT ENABLED. Decision D1 in
+# docs/dev-pg-candidate.md: the clock-evidence contract requires host systemd
+# (clock_collector.py:96) and the local Docker socket (clock_collector.py:159)
+# plus host PID visibility (clock_collector.py:218-224), so this process runs on
+# the host, never in a hardened container. Placeholders are upper-case tokens.
+[Unit]
+Description=RelayBrain PostgreSQL native API replica (DEV candidate)
+After=network-online.target docker.service systemd-timesyncd.service
+Requires=systemd-timesyncd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=RELAYBRAIN_DEV_PG_SERVICE_USER
+Group=RELAYBRAIN_DEV_PG_SERVICE_GROUP
+# Docker socket read access is required by local_primary (inspect only). The
+# service user must be in the docker group or the socket must be group-readable
+# for it; this is a privilege grant the coordinator rules on (gate G1b).
+SupplementaryGroups=docker
+# NO capability is granted, here or on the lifecycle unit (owner direction,
+# 2026-09-13; D9/G1c). local_primary needs exactly one thing from the primary's
+# process: the time-namespace link /proc/<postgres pid>/ns/time
+# (clock_collector.py:219, with /proc/<pid>/stat at :223). The PostgreSQL
+# container runs as THIS service uid (compose `user:`, S2), so that read is a
+# same-uid read: ptrace_may_access grants PTRACE_MODE_READ on a uid match
+# without CAP_SYS_PTRACE, and yama's ptrace_scope restricts PTRACE_MODE_ATTACH,
+# not PTRACE_MODE_READ. The live one-line proof belongs to the first boot
+# (S8 step 2b) and was observed there.
+# The bounding set is declared EMPTY, not left absent (round 12): absent means
+# systemd keeps the full default set -- cap_sys_ptrace included -- so the
+# withdrawal would hold only through the conjunction "non-root AND
+# NoNewPrivileges". Empty makes a future capability INERT instead (a User=root
+# edit, a dropped NoNewPrivileges, a file capability, an ambient grant) and it
+# bounds every child this unit execs. No ambient set is declared, ever; the
+# validator requires exactly this shape on both units (D9).
+CapabilityBoundingSet=
+ExecStart=RELAYBRAIN_DEV_PG_VENV/bin/relaybrain-pg-source --config RELAYBRAIN_DEV_PG_ESTATE/config/api.json
+# libpq probes ~/.postgresql/postgresql.crt whenever sslcert is unset; under
+# ProtectHome=yes that stat() returns EACCES (not ENOENT; libpq prints Permission denied) and libpq aborts the TLS
+# connect. Point the client-certificate probe at a path that does not exist so
+# it yields ENOENT (= no client certificate). ProtectHome=yes stays (D8).
+Environment=PGSSLCERT=/nonexistent/postgresql.crt
+Environment=PGSSLKEY=/nonexistent/postgresql.key
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+# Exit codes (docs/pg-deployment.md): 3 = refused configuration/prerequisite; 2 = producer outlived its join.
+RestartPreventExitStatus=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# The clock helper lives in the estate (bin/clock-probe, P1); no fixed system path.
+# The listen port is api.json server.port (D6); nothing here names it.
+ReadOnlyPaths=RELAYBRAIN_DEV_PG_ESTATE
+# /proc must stay fully visible: boot_id, ns/time and the primary container's pid are read.
+ProtectProc=default
+ProcSubset=all
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+MemoryMax=512M
+CPUQuota=400%
+
+[Install]
+WantedBy=multi-user.target

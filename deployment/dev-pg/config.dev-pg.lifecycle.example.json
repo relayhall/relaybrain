@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "deployment": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "issuer": "REPLACE-with-the-issuer-string-of-the-existing-DEV-source-config",
+    "audience": "REPLACE-with-the-audience-string-of-the-existing-DEV-source-config"
+  },
+  "database": {
+    "host": "relaybrain-dev-pg-primary.invalid",
+    "hostaddr": "0.0.0.0",
+    "dbname": "relaybrain",
+    "sslrootcert_file": "/opt/relaybrain-dev-pg-estate/postgres/ca-public/ca.pem"
+  },
+  "login": {
+    "user": "relaybrain_lifecycle",
+    "password_file": "/opt/relaybrain-dev-pg-estate/secrets/lifecycle.pw"
+  },
+  "public_key_files": {
+    "lifecycle-kid-placeholder": "/opt/relaybrain-dev-pg-estate/public/lifecycle.pem"
+  },
+  "config_version": "REPLACE-with-lifecycle.config_version-of-the-existing-DEV-source-config",
+  "admission": {
+    "minimum_lifetime": 45,
+    "measured_renewal_seconds": 15,
+    "measured_apply_seconds": 1,
+    "skew_bound_seconds": 2,
+    "safety_margin_seconds": 1,
+    "sample_duration_seconds": 150
+  },
+  "snapshot_file": "/opt/relaybrain-dev-lifecycle-output/snapshot.jwt",
+  "renewal_seconds": 10
+}

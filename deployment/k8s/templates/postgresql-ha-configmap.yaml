@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: relaybrain-postgres-ha-tuning
+data:
+  postgresql.conf: |
+    # Required by Rule R-d erasure horizon convergence: read standbys must never pin primary vacuum xmin.
+    hot_standby_feedback = off
+    max_slot_wal_keep_size = 2048MB
+    wal_level = logical
+    max_prepared_transactions = 4
+    ssl = on
