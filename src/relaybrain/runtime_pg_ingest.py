@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 import signal
 import sys
 import threading
@@ -48,6 +50,50 @@ def build_worker(cfg, connection, *, digester_client=None, context=None, cas_bac
         digest_timeout_seconds=float(cfg.documents.digest_timeout_seconds),
         min_free_bytes=int(cfg.documents.min_free_bytes),
     )
+    local_asr_endpoint = getattr(cfg.documents, "asr_endpoint", None) or os.environ.get("RB_LOCAL_ASR_ENDPOINT") or None
+    local_asr_model = getattr(cfg.documents, "asr_model", None) or os.environ.get("RB_LOCAL_ASR_MODEL") or None
+    asr_ca_file = getattr(cfg.documents, "asr_ca_file", None) or os.environ.get("RB_ASR_CA_FILE") or None
+    tx_state_path = getattr(cfg.documents, "transcription_state_file", None)
+    if tx_state_path is None and cfg.cas is not None:
+        tx_state_path = Path(cfg.cas).parent / "transcription-quota.json"
+    quota_state = ingest.StateFile(tx_state_path) if tx_state_path is not None else None
+    def _resolve_doc_secret(ref: str) -> str:
+        if getattr(cfg.documents, "secret_files", None) and ref in cfg.documents.secret_files:
+            return cfg.documents.resolve_secret(ref)
+        if cfg.embedding is not None:
+            return cfg.embedding.resolve_secret(ref)
+        raise ConfigRefused("no secret_files entry for secret reference")
+
+    has_secrets = bool(getattr(cfg.documents, "secret_files", None)) or cfg.embedding is not None
+    resolve_asr_secret = _resolve_doc_secret if has_secrets else None
+    ocr_cfg = None
+    if cfg.documents.ocr and cfg.documents.ocr_provider in ("local", "external"):
+        from . import ocr_vision_client as ov_mod
+        ocr_cfg = ov_mod.OcrVisionConfig(
+            provider=cfg.documents.ocr_provider,
+            endpoint=cfg.documents.ocr_endpoint,
+            model=cfg.documents.ocr_model,
+            mode=cfg.documents.ocr_mode,
+            egress_rule=cfg.documents.ocr_egress_rule,
+            secret_ref=cfg.documents.ocr_secret_ref,
+            ca_file=cfg.documents.ocr_ca_file,
+            timeout_seconds=min(float(cfg.documents.digest_timeout_seconds), ov_mod.OCR_VISION_DEFAULT_TIMEOUT_SECONDS),
+        )
+    vision_cfg = None
+    if cfg.documents.vision_enabled and cfg.documents.vision_provider in ("local", "external"):
+        from . import ocr_vision_client as ov_mod
+        vision_cfg = ov_mod.OcrVisionConfig(
+            provider=cfg.documents.vision_provider,
+            endpoint=cfg.documents.vision_endpoint,
+            model=cfg.documents.vision_model,
+            mode="openai-vision",
+            egress_rule=cfg.documents.vision_egress_rule,
+            secret_ref=cfg.documents.vision_secret_ref,
+            ca_file=cfg.documents.vision_ca_file,
+            timeout_seconds=min(float(cfg.documents.digest_timeout_seconds), ov_mod.OCR_VISION_DEFAULT_TIMEOUT_SECONDS),
+            max_tokens=int(cfg.documents.vision_max_tokens),
+            prompt=cfg.documents.vision_prompt,
+        )
     worker = ingest.DocumentDigestWorker(
         connection,
         cfg.deployment.id,
@@ -56,9 +102,42 @@ def build_worker(cfg, connection, *, digester_client=None, context=None, cas_bac
         digester_client=digester_client,
         pipeline=pipeline,
         config=settings,
+        local_asr_endpoint=local_asr_endpoint,
+        local_asr_model=local_asr_model,
+        asr_ca_file=asr_ca_file,
+        resolve_asr_secret=resolve_asr_secret,
+        transcription_quota_state=quota_state,
+        external_daily_spend_cap_microusd=cfg.documents.external_daily_spend_cap_microusd,
+        ocr_config=ocr_cfg,
+        vision_config=vision_cfg,
+        resolve_ocr_vision_secret=resolve_asr_secret,
+        ocr_max_pages=int(cfg.documents.ocr_max_pages),
+        ocr_microusd_per_page=int(cfg.documents.ocr_microusd_per_page),
+        vision_microusd_per_image=int(cfg.documents.vision_microusd_per_image),
     )
     worker.cas_writer = writer
+    # E1126 / Item 13: the governor's 'notes/index' outbox is consumed here, on the same connection and login
+    # (relaybrain_ingest), so a committed native note reaches rb_lexical.lexical_chunks and (when embedding is active)
+    # rb_model.projections within one poll.
+    worker.notes_indexer = ingest.NoteIndexWorker(
+        connection, cfg.deployment.id, cas_root=cfg.cas, cas_backend=cas_backend, pipeline=pipeline,
+    )
     return worker
+
+
+def run_notes_index(worker, log=None) -> dict | None:
+    """One note-indexing pass (E1126). A refusal other than a lost connection is logged and never stops document
+    digestion; a lost connection propagates so the daemon exits EXIT_CONNECTION_LOST and is restarted."""
+    indexer = getattr(worker, "notes_indexer", None)
+    if indexer is None:
+        return None
+    try:
+        return indexer.cycle()
+    except Exception as error:
+        if reason_of(error) in ("connection", "closed"):
+            raise
+        (log or sys.stderr.write)(f"relaybrain-pg-ingest: note indexing refused this pass ({type(error).__name__})\n")
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         worker = build_worker(cfg, conn)
         while True:
+            run_notes_index(worker)
             worker.cycle()
             if args.once or stop.wait(cfg.poll_seconds):
                 return 0

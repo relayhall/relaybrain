@@ -1,0 +1,213 @@
+{
+  "format": "relaybrain-clean-install-plan/1",
+  "design": "RelayBrain stand-alone design v0.2 section 9 (slice S6)",
+  "doc": "docs/installer.md",
+  "vars": {
+    "ESTATE": "the estate directory, the same for every step",
+    "SOURCE_DIR": "the RelayBrain source tree of the release under test (its git HEAD is recorded)",
+    "CLOCK_PROBE": "the CI-built clock probe binary",
+    "CLOCK_PROBE_SHA256": "its sha256 from the CI SHA256SUMS",
+    "RETURN_BUNDLE": "where the core's return bundle was saved",
+    "BACKUP_DIR": "a new, empty backup directory"
+  },
+  "steps": [
+    {
+      "id": "core-up",
+      "title": "Core: setup and start (core install doc)",
+      "kind": "manual",
+      "source": "core-doc",
+      "instructions": "In the RelayHall checkout, exactly as the core's install doc says: ./setup.sh && docker compose up -d --build --wait. Then sign in as the first administrator."
+    },
+    {
+      "id": "check",
+      "title": "Host check (installer step 1)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install check --estate /var/lib/relaybrain",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "init",
+      "title": "Init: clockd, files, images, PostgreSQL, roles, migrations (steps 2-3)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install init --estate /var/lib/relaybrain --source-dir /opt/src/relaybrain \\\n  --clock-probe /opt/release/clock_probe-linux-amd64 --clock-probe-sha256 <sha256-from-SHA256SUMS> \\\n  --accept-docker-group",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE",
+        "/opt/src/relaybrain": "SOURCE_DIR",
+        "/opt/release/clock_probe-linux-amd64": "CLOCK_PROBE",
+        "<sha256-from-SHA256SUMS>": "CLOCK_PROBE_SHA256"
+      }
+    },
+    {
+      "id": "soak-clock",
+      "title": "Clock soak (step 4)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install soak-clock --estate /var/lib/relaybrain",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "register",
+      "title": "Register: channel bearer, gateway certificate, registration bundle (step 5)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install register --estate /var/lib/relaybrain",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "core-service",
+      "title": "Core: Service upload, fingerprint, exporter, return bundle",
+      "kind": "manual",
+      "source": "core-doc",
+      "instructions": "On the core: Settings > Services, upload registration-bundle.json, confirm the printed fingerprint, enter allowedNetworks; place the bearer under the Service's credential reference; sudo ./setup.sh --with-knowledge-exporter --service <Service id>; restart the core once; download the return bundle to the path given as RETURN_BUNDLE. Screenshot the fingerprint confirmation."
+    },
+    {
+      "id": "apply-return",
+      "title": "Apply the return bundle (step 6)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install apply-return --estate /var/lib/relaybrain --bundle /root/return-bundle.json",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE",
+        "/root/return-bundle.json": "RETURN_BUNDLE"
+      }
+    },
+    {
+      "id": "soak-lifecycle",
+      "title": "Lifecycle soak and start (step 6a)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install soak-lifecycle --estate /var/lib/relaybrain",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "verify",
+      "title": "Verify through the gateway (step 7)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install verify --estate /var/lib/relaybrain",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "embedder",
+      "title": "Embedder with the default pin, downloaded; the operator types yes (not --keyword-only)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install embedder --estate /var/lib/relaybrain --download",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "digester",
+      "title": "Digester, weight-free",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install digester --estate /var/lib/relaybrain --weight-free",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "doctor",
+      "title": "Doctor",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install doctor --estate /var/lib/relaybrain",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "doctor-budgets",
+      "title": "Doctor with budgets",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install doctor --estate /var/lib/relaybrain --budgets",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "core-proof",
+      "title": "Through the core: note, search by meaning, documents, links, statistics",
+      "kind": "manual",
+      "source": "core-doc",
+      "instructions": "Through the core's dashboard and MCP: write a note; search by meaning with a query that shares NO word with the note and see it returned (the E1150 proof); upload a text document and a PDF and read both back; open the note's links and the knowledge statistics. Screenshot each. Write the note's title and the query in the step log by answering 'done' only when all of these held."
+    },
+    {
+      "id": "backup",
+      "title": "Backup (N9)",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install backup --estate /var/lib/relaybrain --backup-dir /var/backups/relaybrain-20261110",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE",
+        "/var/backups/relaybrain-20261110": "BACKUP_DIR"
+      }
+    },
+    {
+      "id": "extra-note",
+      "title": "Write one more note after the backup",
+      "kind": "manual",
+      "source": "core-doc",
+      "instructions": "Through the core, write one more note (it must be absent after the restore). Screenshot it."
+    },
+    {
+      "id": "restore",
+      "title": "Restore into the denied posture",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install restore --estate /var/lib/relaybrain --backup-dir /var/backups/relaybrain-20261110",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE",
+        "/var/backups/relaybrain-20261110": "BACKUP_DIR"
+      }
+    },
+    {
+      "id": "resume",
+      "title": "Resume",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install resume --estate /var/lib/relaybrain",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "restore-proof",
+      "title": "Restore point proven",
+      "kind": "manual",
+      "source": "core-doc",
+      "instructions": "Through the core: the extra note is absent; the first note and both documents are present; a search by meaning works again. Screenshot each."
+    },
+    {
+      "id": "uninstall",
+      "title": "Uninstall and purge",
+      "kind": "command",
+      "source": "relaybrain-doc",
+      "doc_command": "sudo relaybrain install uninstall --estate /var/lib/relaybrain --purge",
+      "substitute": {
+        "/var/lib/relaybrain": "ESTATE"
+      }
+    },
+    {
+      "id": "destroy-host",
+      "title": "Destroy the host",
+      "kind": "manual",
+      "source": "none",
+      "instructions": "The owner destroys the disposable host (her act). Answer 'done' once it is gone."
+    }
+  ]
+}

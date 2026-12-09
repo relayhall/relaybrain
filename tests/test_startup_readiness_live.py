@@ -122,7 +122,14 @@ class StartupReadinessLive(unittest.TestCase):
             self.assertTrue(evidence and not source.exited(),
                             label + ": the source has clock evidence under the hold: " + source.stderr()[-3000:])
             t_evidence = time.monotonic()
-            arl.until(lambda: source.exited(), HOLD_SECONDS, .02)  # the hold lasts HOLD_SECONDS from here
+            # Under high load, pool setup can take >2s before the first readiness check hits the held row; wait until
+            # the check actually observes lock_timeout (within ready_wait margin) before releasing RowHold.
+            met = arl.until(lambda: "relaybrain-pg-source: startup readiness not yet (lock_timeout)" in source.stderr()
+                            or source.exited(), READY_BOUND, .02)
+            self.assertTrue(met, label + ": startup check did not meet held row: " + source.stderr()[-3000:])
+            remaining = HOLD_SECONDS - (time.monotonic() - hold.held_from)
+            if remaining > 0 and not source.exited():
+                arl.until(lambda: source.exited(), remaining, .02)
         finally:
             hold.release()
         released = time.monotonic()

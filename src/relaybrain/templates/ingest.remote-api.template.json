@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "deployment": {
+    "id": "00000000-0000-4000-8000-000000000001"
+  },
+  "database": {
+    "hostaddr": "127.0.0.1",
+    "port": 5432,
+    "dbname": "relaybrain",
+    "sslmode": "verify-full",
+    "sslrootcert": "/srv/relaybrain/tls/pg-ca.pem"
+  },
+  "login": {
+    "user": "relaybrain_ingest",
+    "password_file": "/srv/relaybrain/secrets/ingest.pw"
+  },
+  "cas": "/srv/relaybrain/docstore/cas",
+  "digester": {
+    "socket": "/run/relaybrain-digest/digest.sock",
+    "uid": 0
+  },
+  "documents": {
+    "ocr": true,
+    "ocr_provider": "external",
+    "ocr_mode": "openai-vision",
+    "ocr_endpoint": "https://api.example.invalid/v1",
+    "ocr_model": "gpt-4o-mini",
+    "ocr_egress_rule": "org-litellm-ocr",
+    "ocr_secret_ref": "secret-ref:remote-ocr-key",
+    "ocr_max_pages": 8,
+    "ocr_microusd_per_page": 500,
+    "asr_endpoint": "https://api.example.invalid/v1",
+    "asr_model": "whisper-1",
+    "vision_enabled": true,
+    "vision_provider": "external",
+    "vision_endpoint": "https://api.example.invalid/v1",
+    "vision_model": "gpt-4o-mini",
+    "vision_egress_rule": "org-litellm-vision",
+    "vision_secret_ref": "secret-ref:remote-vision-key",
+    "vision_max_tokens": 512,
+    "vision_microusd_per_image": 1000,
+    "external_daily_spend_cap_microusd": 5000000,
+    "secret_files": {
+      "secret-ref:remote-ocr-key": "/srv/relaybrain/secrets/remote_ocr.pw",
+      "secret-ref:remote-vision-key": "/srv/relaybrain/secrets/remote_vision.pw"
+    }
+  },
+  "embedding": {
+    "model": "bge-m3",
+    "secret_files": {
+      "secret-ref:remote-embed-key": "/srv/relaybrain/secrets/remote_embed.pw"
+    }
+  }
+}

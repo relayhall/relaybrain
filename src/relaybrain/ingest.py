@@ -196,9 +196,12 @@ DOC_MIN_FREE_BYTES_DEFAULT = 2 * 1024 * 1024 * 1024  # 2 GiB default (§13)
 DOC_DIGEST_TIMEOUT_SECONDS = 1800.0
 DOC_DIGEST_MAX_ATTEMPTS = 3
 DOC_MAX_DERIVED_BYTES = 16 * 1024 * 1024             # 16 MiB head ceiling (§2.2)
-TEXT_ORIGINAL_MEDIA_TYPES = frozenset(('text/markdown', 'text/plain'))
+from . import parsers as _parsers_consts
+
+TEXT_ORIGINAL_MEDIA_TYPES = _parsers_consts.TEXT_MEDIA_TYPES
 DOC_ABSENT_REASONS = frozenset((
     'unsupported',
+    'stored-only',
     'parse-error',
     'empty-result',
     'needs-ocr',
@@ -358,6 +361,14 @@ class EmbeddingNotConfigured(RuntimeError):
     text would be keyword-indexed and never embedded, so the job fails instead (fail closed; configure `embedding`)."""
 
 
+def _is_emulated_sql_unsupported(exc: BaseException) -> bool:
+    code = getattr(exc, 'sqlstate', None) or getattr(getattr(exc, '__cause__', None), 'sqlstate', None)
+    if code in ('42P01', '42883'):
+        return True
+    msg = str(exc)
+    return 'unsupported SQL' in msg or 'Unhandled SQL' in msg
+
+
 class DocumentDigestWorker:
     """Post-commit document digestion worker running as relaybrain_ingest (§6.3, §7.5, §9.1).
 
@@ -384,7 +395,28 @@ class DocumentDigestWorker:
         free_bytes_fn=None,
         rng=None,
         defer_seconds: float = DOC_DEFER_SECONDS,
+        asr_client_factory=None,
+        local_asr_endpoint: str | None = None,
+        local_asr_model: str | None = None,
+        asr_ca_file: str | None = None,
+        resolve_asr_secret=None,
+        transcription_quota_state: StateFile | None = None,
+        spend_quota_state: StateFile | None = None,
+        external_daily_spend_cap_microusd: int | None = None,
+        asr_microusd_per_minute: int | None = None,
+        embedding_microusd_per_1k_bytes: int | None = None,
+        digestion_settings_override: dict | None = None,
+        ocr_config=None,
+        vision_config=None,
+        resolve_ocr_vision_secret=None,
+        ocr_vision_client_factory=None,
+        ocr_max_pages: int = 8,
+        ocr_microusd_per_page: int = 500,
+        vision_microusd_per_image: int = 1000,
     ) -> None:
+        from . import asr_client as asr_mod
+        from .foundation.postgres import quotas as quotas_mod
+
         self.connection = connection
         self.deployment_id = str(uuid.UUID(str(deployment_id)))
         self.cas_root = Path(cas_root) if cas_root is not None else None
@@ -399,6 +431,32 @@ class DocumentDigestWorker:
         self.free_bytes_fn = free_bytes_fn or _default_free_bytes
         self.rng = rng or random.Random()
         self.defer_seconds = float(defer_seconds)
+        self.asr_client_factory = asr_client_factory
+        self.local_asr_endpoint = local_asr_endpoint
+        self.local_asr_model = local_asr_model
+        self.asr_ca_file = asr_ca_file
+        self.resolve_asr_secret = resolve_asr_secret
+        self._transcription_quota = asr_mod.TranscriptionQuotaTracker(transcription_quota_state)
+        self._spend_quota = quotas_mod.SpendQuotaTracker(spend_quota_state)
+        self.external_daily_spend_cap_microusd = external_daily_spend_cap_microusd
+        self.asr_microusd_per_minute = (
+            int(asr_microusd_per_minute)
+            if asr_microusd_per_minute is not None
+            else quotas_mod.ASR_DEFAULT_MICROUSD_PER_MINUTE
+        )
+        self.embedding_microusd_per_1k_bytes = (
+            int(embedding_microusd_per_1k_bytes)
+            if embedding_microusd_per_1k_bytes is not None
+            else quotas_mod.EMBEDDING_DEFAULT_MICROUSD_PER_1K_BYTES
+        )
+        self.digestion_settings_override = digestion_settings_override
+        self.ocr_config = ocr_config
+        self.vision_config = vision_config
+        self.resolve_ocr_vision_secret = resolve_ocr_vision_secret
+        self.ocr_vision_client_factory = ocr_vision_client_factory
+        self.ocr_max_pages = int(ocr_max_pages)
+        self.ocr_microusd_per_page = int(ocr_microusd_per_page)
+        self.vision_microusd_per_image = int(vision_microusd_per_image)
 
     def _writer(self):
         if self.cas_writer is None:
@@ -491,6 +549,107 @@ class DocumentDigestWorker:
             return bool(row['recorded'] if isinstance(row, dict) else row[0])
 
         return self._tx(body)
+
+    def _record_digestion_metadata(
+        self,
+        *,
+        ref: str,
+        digest_class: str | None = None,
+        stored_only_reason: str | None = None,
+        transcript_ref: str | None = None,
+        transcript_sha256: str | None = None,
+        embedding_profile: str | None = None,
+    ) -> None:
+        def body(tx):
+            tx.execute(
+                'SELECT rb_documents.record_digestion_metadata(%s,%s,%s,%s,%s,%s,%s)',
+                (
+                    self.deployment_id,
+                    ref,
+                    digest_class,
+                    stored_only_reason,
+                    transcript_ref,
+                    transcript_sha256,
+                    embedding_profile,
+                ),
+            )
+        try:
+            self._tx(body)
+        except Exception as exc:
+            code = getattr(exc, 'sqlstate', None) or getattr(getattr(exc, '__cause__', None), 'sqlstate', None)
+            if _is_emulated_sql_unsupported(exc) or code == '22023' or 'unknown document' in str(exc):
+                return
+            raise
+
+    def _current_spend_cap_microusd(self) -> int | None:
+        if self.external_daily_spend_cap_microusd is not None:
+            return int(self.external_daily_spend_cap_microusd)
+        from .foundation.postgres import quotas as quotas_mod
+        try:
+            return self._tx(lambda tx: quotas_mod.get_policy(tx, self.deployment_id)["externalDailySpendCapMicrousd"])
+        except Exception as exc:
+            if _is_emulated_sql_unsupported(exc):
+                return None
+            raise
+
+    def _remaining_account_transcription_seconds(self, doc_ref: str, *, max_minutes_per_day: int) -> float:
+        from .foundation.postgres import quotas as quotas_mod
+        local_rem = self._transcription_quota.remaining_seconds(max_minutes_per_day=max_minutes_per_day)
+        try:
+            def tx_fn(tx):
+                return quotas_mod.check_and_record_transcription_seconds(
+                    tx, self.deployment_id, doc_ref, 0, max_minutes_per_day=max_minutes_per_day
+                )
+            _ok, used_s, limit_s, _acct = self._tx(tx_fn)
+            return min(local_rem, max(0.0, float(limit_s - used_s)))
+        except Exception as exc:
+            code = getattr(exc, 'sqlstate', None) or getattr(getattr(exc, '__cause__', None), 'sqlstate', None)
+            if _is_emulated_sql_unsupported(exc) or code == '22023':
+                return local_rem
+            raise
+
+    def _record_account_transcription_seconds(self, doc_ref: str, seconds: float, *, max_minutes_per_day: int) -> bool:
+        from .foundation.postgres import quotas as quotas_mod
+        import math
+        sec_int = max(1, int(math.ceil(seconds))) if seconds > 0 else 0
+        try:
+            def tx_fn(tx):
+                return quotas_mod.check_and_record_transcription_seconds(
+                    tx, self.deployment_id, doc_ref, sec_int, max_minutes_per_day=max_minutes_per_day
+                )
+            allowed, _u, _l, _a = self._tx(tx_fn)
+            if not allowed:
+                return False
+        except Exception as exc:
+            code = getattr(exc, 'sqlstate', None) or getattr(getattr(exc, '__cause__', None), 'sqlstate', None)
+            if not (_is_emulated_sql_unsupported(exc) or code == '22023'):
+                raise
+        self._transcription_quota.record_seconds(seconds)
+        return True
+
+    def _check_and_charge_external_spend(self, doc_ref: str, microusd: int) -> bool:
+        from .foundation.postgres import quotas as quotas_mod
+        cap = self._current_spend_cap_microusd()
+        try:
+            def tx_fn(tx):
+                acct = doc_ref
+                try:
+                    trow = quotas_mod.check_and_record_transcription_seconds(tx, self.deployment_id, doc_ref, 0)
+                    if trow and trow[3]:
+                        acct = trow[3]
+                except Exception:
+                    pass
+                return quotas_mod.check_and_record_external_spend(
+                    tx, self.deployment_id, acct, microusd, cap_microusd=cap
+                )
+            allowed, _used, _cap = self._tx(tx_fn)
+            return allowed
+        except Exception as exc:
+            code = getattr(exc, 'sqlstate', None) or getattr(getattr(exc, '__cause__', None), 'sqlstate', None)
+            if _is_emulated_sql_unsupported(exc) or code == '42501':
+                ok, _u = self._spend_quota.check_and_record(microusd, cap_microusd=cap)
+                return ok
+            raise
 
     def _fail_lease(self, lease, ref: str) -> str:
         """Fail the job (fenced, bounded backoff); at max_attempts the job's OWN document becomes absent:dead."""
@@ -627,8 +786,8 @@ class DocumentDigestWorker:
             if hashlib.sha256(raw_bytes).hexdigest() != orig_sha:
                 raise RuntimeError('CAS digest mismatch on text original')
             try:
-                text = raw_bytes.decode('utf-8')
-            except UnicodeDecodeError:
+                text, enc = parsers_mod.decode_text_bytes(raw_bytes)
+            except ValueError:
                 self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parse-error')
                 return 'absent:parse-error'
             if '\x00' in text or not text.strip():
@@ -637,11 +796,15 @@ class DocumentDigestWorker:
                 return f'absent:{reason}'
 
             # §7.5: a released re-run publishes only the text the owner released; anything else is quarantined again
-            # with its new commitment. Not released: the full-text secret pre-scan decides.
+            # with its new commitment. Not released: the full-text secret pre-scan decides on full text BEFORE CSV row cap.
             if released_sha256 is not None:
                 requarantine = orig_sha != released_sha256
             else:
                 requarantine = digest_prescan.secret_rule(text) is not None
+            row_capped = False
+            if media_type in parsers_mod.CSV_MEDIA_TYPES:
+                delim = '\t' if media_type == 'text/tab-separated-values' else ','
+                text, row_capped = parsers_mod.cap_csv_rows(text, delimiter=delim)
             if requarantine:
                 self._record_outcome_and_finish(
                     fence,
@@ -653,85 +816,97 @@ class DocumentDigestWorker:
                 )
                 return 'quarantined'
 
-            doc_item = publication.Document(
-                ref=doc_ref,
-                compartment=str(candidate['compartment_id']),
-                title=str(candidate['title']),
-                category='relaybrain:document',
-                media_type=media_type,
-                data=raw_bytes,
-            )
-            _, pieces = publication.cut(doc_item)
-            vectors = self.pipeline.plan(doc_item) if (pieces and self.pipeline is not None) else {}
+            # foundation.parser accepts only strict UTF-8 text/plain or text/markdown directly on the original revision;
+            # UTF-16, CSV/TSV, JSON/code originals publish normalized UTF-8 derived text onto doc_ref + '.text'.
+            if media_type in ('text/plain', 'text/markdown') and enc == 'utf-8' and not row_capped:
+                doc_item = publication.Document(
+                    ref=doc_ref,
+                    compartment=str(candidate['compartment_id']),
+                    title=str(candidate['title']),
+                    category='relaybrain:document',
+                    media_type=media_type,
+                    data=raw_bytes,
+                )
+                _, pieces = publication.cut(doc_item)
+                vectors = self.pipeline.plan(doc_item) if (pieces and self.pipeline is not None) else {}
 
-            def index_text_tx(tx):
-                jobs.commit_stage(tx, *fence)
-                targets = self._write_targets(tx)
-                rec = tx.execute(
-                    'SELECT rb_documents.record_digestion(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) AS recorded',
-                    (
-                        self.deployment_id,
-                        doc_ref,
-                        'done',
-                        False,
-                        candidate.get('quarantine_sha256'),
-                        len(raw_bytes) if candidate.get('quarantine_sha256') else None,
-                        None,
-                        None,
-                        'native-text@1',
-                        None,
-                    ),
-                ).fetchone()
-                if not bool(rec['recorded'] if isinstance(rec, dict) else rec[0]):
-                    return 'retired'
-                rev_row = tx.execute(
-                    'SELECT id, content_sha256 FROM rb_content.revisions WHERE deployment_id=%s AND ref=%s AND publication_version=1',
-                    (self.deployment_id, doc_ref),
-                ).fetchone()
-                rev_id = str(rev_row['id'] if isinstance(rev_row, dict) else rev_row[0])
-                for piece in pieces:
-                    tx.execute(
-                        publication.LEXICAL_SQL,
+                def index_text_tx(tx):
+                    jobs.commit_stage(tx, *fence)
+                    targets = self._write_targets(tx)
+                    rec = tx.execute(
+                        'SELECT rb_documents.record_digestion(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) AS recorded',
                         (
                             self.deployment_id,
-                            rev_id,
-                            piece.ordinal,
-                            chunker.CHUNKER_SPEC,
-                            piece.content_hash,
-                            json.dumps({'end': piece.end, 'start': piece.start}, sort_keys=True),
-                            piece.text,
+                            doc_ref,
+                            'done',
+                            False,
+                            candidate.get('quarantine_sha256'),
+                            len(raw_bytes) if candidate.get('quarantine_sha256') else None,
+                            None,
+                            None,
+                            'native-text@1',
+                            None,
                         ),
-                    )
-                if pieces and self.pipeline is not None:
-                    rows = [piece.row() for piece in pieces]
-                    for generation in targets:
-                        staged = chunk_rows.stage(tx, self.deployment_id, rev_id, generation.id, rows, allow_active=True)
-                        text_by_ord = {piece.ordinal: piece.text for piece in pieces}
-                        items = [reembedding.WorkItem(r_it, text_by_ord[r_it.ordinal]) for r_it in staged]
-                        reembedding.project(
-                            tx,
-                            generation,
-                            items,
-                            vectors.get(generation.embedding_fingerprint, {}),
-                            self.pipeline.blobs,
-                            targets=targets,
+                    ).fetchone()
+                    if not bool(rec['recorded'] if isinstance(rec, dict) else rec[0]):
+                        return 'retired'
+                    rev_row = tx.execute(
+                        'SELECT id, content_sha256 FROM rb_content.revisions WHERE deployment_id=%s AND ref=%s AND publication_version=1',
+                        (self.deployment_id, doc_ref),
+                    ).fetchone()
+                    rev_id = str(rev_row['id'] if isinstance(rev_row, dict) else rev_row[0])
+                    for piece in pieces:
+                        tx.execute(
+                            publication.LEXICAL_SQL,
+                            (
+                                self.deployment_id,
+                                rev_id,
+                                piece.ordinal,
+                                chunker.CHUNKER_SPEC,
+                                piece.content_hash,
+                                json.dumps({'end': piece.end, 'start': piece.start}, sort_keys=True),
+                                piece.text,
+                            ),
                         )
-                return 'done'
+                    if pieces and self.pipeline is not None:
+                        rows = [piece.row() for piece in pieces]
+                        for generation in targets:
+                            staged = chunk_rows.stage(tx, self.deployment_id, rev_id, generation.id, rows, allow_active=True)
+                            text_by_ord = {piece.ordinal: piece.text for piece in pieces}
+                            items = [reembedding.WorkItem(r_it, text_by_ord[r_it.ordinal]) for r_it in staged]
+                            reembedding.project(
+                                tx,
+                                generation,
+                                items,
+                                vectors.get(generation.embedding_fingerprint, {}),
+                                self.pipeline.blobs,
+                                targets=targets,
+                            )
+                    return 'done'
 
-            return self._tx(index_text_tx)
+                return self._tx(index_text_tx)
+
+            enriched_base = f'native-text@1;enc={enc}' + (';rows-capped=true' if row_capped else '')
+            return self._publish_derived_text(
+                fence,
+                candidate,
+                raw_text=text,
+                enriched_base=enriched_base,
+                truncated_flag=False,
+                page_count=None,
+                skip_prescan=True,
+            )
 
         # Binary original: open CAS file O_RDONLY (or fetch verified bytes from CasBackend into unlinked temp fd)
-        import tempfile
-        if self.cas_backend is not None:
-            raw_bin = self.cas_backend.get(orig_sha)
-            with tempfile.TemporaryFile() as tmp_orig:
-                tmp_orig.write(raw_bin)
-                tmp_orig.flush()
-                tmp_orig.seek(0)
-                fd = os.dup(tmp_orig.fileno())
-        else:
-            with cas_files.open_cas_file(self.cas_root, orig_sha) as handle:
-                fd = os.dup(handle.fileno())
+        mt_lower = media_type.lower()
+        if mt_lower in parsers_mod.AUDIO_VIDEO_MEDIA_TYPES:
+            return self._process_audio_video(candidate, fence=fence)
+        if mt_lower in parsers_mod.IMAGE_MEDIA_TYPES and (self.ocr_config is not None or self.vision_config is not None):
+            return self._process_image_with_endpoints(candidate, fence=fence)
+        if mt_lower == 'application/pdf' and self.ocr_config is not None and self.config.ocr:
+            return self._process_pdf_with_remote_ocr(candidate, fence=fence)
+
+        fd = self._open_cas_rdonly_fd(orig_sha)
         try:
             try:
                 parsed_res = self.digester_client.digest_fd(
@@ -750,6 +925,11 @@ class DocumentDigestWorker:
                 pass
 
         if isinstance(parsed_res, parsers_mod.Absent):
+            if parsed_res.reason == 'stored-only':
+                so_detail = (parsed_res.detail or 'unsupported-format').strip().lower()
+                state = f'absent:stored-only-{so_detail}'[:70]
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state=state)
+                return f'stored-only:{so_detail}'
             reason = parsed_res.reason if parsed_res.reason in DOC_ABSENT_REASONS else 'parse-error'
             self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state=f'absent:{reason}')
             return f'absent:{reason}'
@@ -764,31 +944,583 @@ class DocumentDigestWorker:
             self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:empty-result')
             return 'absent:empty-result'
 
+        return self._publish_derived_text(
+            fence,
+            candidate,
+            raw_text=raw_text,
+            enriched_base=(parsed_res.enriched_by or 'digester@1.0').strip() or 'digester@1.0',
+            truncated_flag=bool(parsed_res.truncated),
+            page_count=parsed_res.pages,
+            skip_prescan=False,
+        )
+
+    def _open_cas_rdonly_fd(self, orig_sha: str) -> int:
+        import tempfile
+        from .foundation.postgres import cas_files
+
+        if self.cas_backend is not None:
+            raw_bin = self.cas_backend.get(orig_sha)
+            with tempfile.TemporaryFile() as tmp_orig:
+                tmp_orig.write(raw_bin)
+                tmp_orig.flush()
+                tmp_orig.seek(0)
+                return os.dup(tmp_orig.fileno())
+        with cas_files.open_cas_file(self.cas_root, orig_sha) as handle:
+            return os.dup(handle.fileno())
+
+    def _current_digestion_settings(self) -> dict:
+        from .foundation.postgres import digestion_settings
+
+        if self.digestion_settings_override is not None:
+            return dict(self.digestion_settings_override)
+
+        def read_tx(tx):
+            return digestion_settings.get_settings(tx, self.deployment_id)
+
+        try:
+            return self._tx(read_tx)
+        except Exception as exc:
+            # Emulated test connections without rb_provider.digestion_settings fall back to E1259 defaults.
+            code = getattr(exc, 'sqlstate', None) or getattr(getattr(exc, '__cause__', None), 'sqlstate', None)
+            if _is_emulated_sql_unsupported(exc) or code == '42501':
+                return digestion_settings.default_settings()
+            raise
+
+    def _build_ocr_vision_client(self, cfg):
+        from . import ocr_vision_client as ov_mod
+
+        if cfg is None:
+            return None
+        if self.ocr_vision_client_factory is not None:
+            return self.ocr_vision_client_factory(cfg)
+        return ov_mod.OpenAiVisionOcrClient(cfg, resolve_secret=self.resolve_ocr_vision_secret)
+
+    def _record_absent_from_result(self, fence, doc_ref: str, parsed_res) -> str:
+        from . import parsers as parsers_mod
+
+        if isinstance(parsed_res, parsers_mod.Absent):
+            if parsed_res.reason == 'stored-only':
+                so_detail = (parsed_res.detail or 'unsupported-format').strip().lower()
+                state = f'absent:stored-only-{so_detail}'[:70]
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state=state)
+                return f'stored-only:{so_detail}'
+            reason = parsed_res.reason if parsed_res.reason in DOC_ABSENT_REASONS else 'parse-error'
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state=f'absent:{reason}')
+            return f'absent:{reason}'
+        self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parse-error')
+        return 'absent:parse-error'
+
+    def _process_image_with_endpoints(self, candidate: dict[str, object], *, fence: tuple[str, str, int]) -> str:
+        from . import parsers as parsers_mod
+
+        doc_ref = str(candidate['ref'])
+        media_type = str(candidate['media_type'])
+        orig_sha = str(candidate['content_sha256'])
+        if not self.config.ocr and self.vision_config is None:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:needs-ocr')
+            return 'absent:needs-ocr'
+
+        fd = self._open_cas_rdonly_fd(orig_sha)
+        try:
+            try:
+                extracted = self.digester_client.extract_images_fd(
+                    fd,
+                    media_type,
+                    max_pages=1,
+                    timeout=self.config.digest_timeout_seconds,
+                )
+            except TimeoutError:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                return 'absent:timeout'
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+        if isinstance(extracted, parsers_mod.Absent):
+            return self._record_absent_from_result(fence, doc_ref, extracted)
+        png = extracted.pngs[0]
+
+        ocr_text = ''
+        tags: list[str] = []
+        if self.config.ocr:
+            if self.ocr_config is not None:
+                ocr_client = self._build_ocr_vision_client(self.ocr_config)
+                if self.ocr_config.provider == 'external' and not self._check_and_charge_external_spend(
+                    doc_ref, self.ocr_microusd_per_page
+                ):
+                    if self.vision_config is None:
+                        self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-ocr-daily-cap')
+                        return 'stored-only:ocr-daily-cap'
+                else:
+                    ocr_text = ocr_client.extract_text_from_png(png).strip()
+                    tags.append(f'ocr-{self.ocr_config.provider}@{self.ocr_config.model}')
+            else:
+                fd2 = self._open_cas_rdonly_fd(orig_sha)
+                try:
+                    local_res = self.digester_client.digest_fd(
+                        fd2, media_type, ocr=True, timeout=self.config.digest_timeout_seconds
+                    )
+                finally:
+                    try:
+                        os.close(fd2)
+                    except OSError:
+                        pass
+                if isinstance(local_res, parsers_mod.Derived):
+                    ocr_text = local_res.text.strip()
+                    tags.append(local_res.enriched_by or 'tesseract')
+
+        vision_text = ''
+        if self.vision_config is not None:
+            vision_client = self._build_ocr_vision_client(self.vision_config)
+            if self.vision_config.provider == 'external' and not self._check_and_charge_external_spend(
+                doc_ref, self.vision_microusd_per_image
+            ):
+                if not ocr_text:
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-vision-daily-cap')
+                    return 'stored-only:vision-daily-cap'
+            else:
+                vision_text = vision_client.analyze_image_png(png).strip()
+                tags.append(f'vision-{self.vision_config.provider}@{self.vision_config.model}')
+
+        parts: list[str] = []
+        if ocr_text:
+            parts.append(ocr_text)
+        if vision_text:
+            parts.append('[Image analytics]\n' + vision_text)
+        combined = '\n\n'.join(parts).strip()
+        if not combined:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:empty-result')
+            return 'absent:empty-result'
+        enriched = '+'.join(tags) if tags else 'ocr-vision@1'
+        return self._publish_derived_text(
+            fence,
+            candidate,
+            raw_text=combined,
+            enriched_base=enriched[:128],
+            truncated_flag=bool(extracted.truncated),
+            page_count=1,
+            skip_prescan=False,
+        )
+
+    def _process_pdf_with_remote_ocr(self, candidate: dict[str, object], *, fence: tuple[str, str, int]) -> str:
+        from . import parsers as parsers_mod
+
+        doc_ref = str(candidate['ref'])
+        media_type = str(candidate['media_type'])
+        orig_sha = str(candidate['content_sha256'])
+
+        # Stage 1: extract embedded PDF text layer in networkless sandbox without running tesseract.
+        fd = self._open_cas_rdonly_fd(orig_sha)
+        try:
+            try:
+                parsed_res = self.digester_client.digest_fd(
+                    fd, media_type, ocr=False, timeout=self.config.digest_timeout_seconds
+                )
+            except TimeoutError:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                return 'absent:timeout'
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+        if isinstance(parsed_res, parsers_mod.Derived) and parsed_res.text.strip():
+            return self._publish_derived_text(
+                fence,
+                candidate,
+                raw_text=parsed_res.text,
+                enriched_base=(parsed_res.enriched_by or 'digester@1.0').strip() or 'digester@1.0',
+                truncated_flag=bool(parsed_res.truncated),
+                page_count=parsed_res.pages,
+                skip_prescan=False,
+            )
+        if isinstance(parsed_res, parsers_mod.Absent) and parsed_res.reason not in ('needs-ocr', 'empty-result'):
+            return self._record_absent_from_result(fence, doc_ref, parsed_res)
+
+        # Stage 2: render scanned PDF pages to sanitized PNGs inside networkless sandbox.
+        fd2 = self._open_cas_rdonly_fd(orig_sha)
+        try:
+            try:
+                extracted = self.digester_client.extract_images_fd(
+                    fd2,
+                    media_type,
+                    max_pages=self.ocr_max_pages,
+                    only_blank_text=True,
+                    timeout=self.config.digest_timeout_seconds,
+                )
+            except TimeoutError:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                return 'absent:timeout'
+        finally:
+            try:
+                os.close(fd2)
+            except OSError:
+                pass
+
+        if isinstance(extracted, parsers_mod.Absent):
+            return self._record_absent_from_result(fence, doc_ref, extracted)
+
+        ocr_client = self._build_ocr_vision_client(self.ocr_config)
+        page_texts: list[str] = []
+        for idx, png in enumerate(extracted.pngs, start=1):
+            if self.ocr_config.provider == 'external' and not self._check_and_charge_external_spend(
+                doc_ref, self.ocr_microusd_per_page
+            ):
+                if not page_texts:
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-ocr-daily-cap')
+                    return 'stored-only:ocr-daily-cap'
+                break
+            txt = ocr_client.extract_text_from_png(png).strip()
+            if txt:
+                page_texts.append(txt if len(extracted.pngs) == 1 else f'--- Page {idx} ---\n{txt}')
+        joined = '\n\n'.join(page_texts).strip()
+        if not joined:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:empty-result')
+            return 'absent:empty-result'
+        return self._publish_derived_text(
+            fence,
+            candidate,
+            raw_text=joined,
+            enriched_base=f'ocr-{self.ocr_config.provider}@{self.ocr_config.model}'[:128],
+            truncated_flag=bool(extracted.truncated),
+            page_count=extracted.pages,
+            skip_prescan=False,
+        )
+
+    def _resolve_asr_client(self, tx_cfg: dict):
+        from . import asr_client as asr_mod
+
+        provider = str(tx_cfg.get('provider') or 'off')
+        if provider == 'external':
+            if not (tx_cfg.get('endpoint') and tx_cfg.get('egressRule') and tx_cfg.get('secretRef')):
+                return None
+            endpoint = str(tx_cfg['endpoint'])
+        elif provider == 'local':
+            endpoint = str(tx_cfg.get('endpoint') or self.local_asr_endpoint or '').strip()
+            if not endpoint:
+                return None
+        else:
+            return None
+
+        cfg = asr_mod.AsrConfig(
+            provider=provider,
+            endpoint=endpoint,
+            model=(tx_cfg.get('model') or self.local_asr_model or asr_mod.ASR_DEFAULT_LOCAL_MODEL),
+            provider_name=tx_cfg.get('providerName'),
+            egress_rule=tx_cfg.get('egressRule'),
+            secret_ref=tx_cfg.get('secretRef'),
+            ca_file=self.asr_ca_file,
+            timeout_seconds=min(float(self.config.digest_timeout_seconds), asr_mod.ASR_DEFAULT_TIMEOUT_SECONDS),
+        )
+        if self.asr_client_factory is not None:
+            return self.asr_client_factory(cfg)
+        return asr_mod.OpenAiAsrClient(cfg, resolve_secret=self.resolve_asr_secret)
+
+    def _large_media_manifest(self, doc_ref: str) -> dict | None:
+        try:
+            def _fetch(tx):
+                cur = tx.execute(
+                    "SELECT is_large_media, manifest_sha256, whole_sha256, chunk_index, chunk_sha256, chunk_byte_length"
+                    " FROM rb_documents.large_media_manifest(%s, %s)",
+                    (self.deployment_id, doc_ref),
+                )
+                out = []
+                while True:
+                    r = cur.fetchone()
+                    if r is None:
+                        break
+                    out.append(r)
+                return out
+
+            rows = self._tx(_fetch)
+        except Exception as err:
+            if getattr(err, "sqlstate", None) == "42883":
+                return None
+            raise
+        if not rows:
+            return None
+        first = rows[0]
+        manifest_sha = first["manifest_sha256"] if isinstance(first, dict) else first[1]
+        whole_sha = first["whole_sha256"] if isinstance(first, dict) else first[2]
+        chunks = []
+        for row in rows:
+            c_sha = row["chunk_sha256"] if isinstance(row, dict) else row[4]
+            c_len = row["chunk_byte_length"] if isinstance(row, dict) else row[5]
+            c_idx = row["chunk_index"] if isinstance(row, dict) else row[3]
+            if c_sha is not None and c_len is not None:
+                chunks.append({"index": int(c_idx), "sha256": str(c_sha), "length": int(c_len)})
+        return {"manifest_sha256": str(manifest_sha), "whole_sha256": str(whole_sha), "chunks": chunks}
+
+    def _open_large_media_rdonly_fd(self, doc_ref: str, expected_manifest_sha: str, lm_manifest: dict) -> int:
+        import tempfile
+        from .foundation.postgres import cas_files
+
+        if lm_manifest["manifest_sha256"] != expected_manifest_sha:
+            raise RuntimeError(f"large-media manifest mismatch for {doc_ref}")
+        man_fd = self._open_cas_rdonly_fd(expected_manifest_sha)
+        try:
+            with os.fdopen(man_fd, "rb") as mf:
+                manifest_obj = json.loads(mf.read().decode("utf-8"))
+        except Exception as err:
+            raise RuntimeError(f"invalid large-media manifest for {doc_ref}") from err
+        chunks = lm_manifest["chunks"]
+        if not chunks or len(manifest_obj.get("chunks") or []) != len(chunks):
+            raise RuntimeError(f"chunk count mismatch for {doc_ref}")
+        tmp = tempfile.NamedTemporaryFile(prefix="rb-ingest-lm-", delete=False)
+        tmp_path = tmp.name
+        try:
+            whole_hasher = hashlib.sha256()
+            for idx, (row_c, json_c) in enumerate(zip(chunks, manifest_obj["chunks"])):
+                if (row_c["index"] != idx or json_c.get("index") != idx
+                        or row_c["sha256"] != json_c.get("sha256")
+                        or row_c["length"] != json_c.get("length")):
+                    raise RuntimeError(f"chunk entry mismatch at {idx} for {doc_ref}")
+                ch_sha = row_c["sha256"]
+                ch_len = row_c["length"]
+                if self.cas_backend is not None:
+                    ch_bytes = bytes(self.cas_backend.get(ch_sha))
+                else:
+                    with cas_files.open_cas_file(self.cas_root, ch_sha) as cf:
+                        ch_bytes = cf.read(ch_len + 1)
+                if len(ch_bytes) != ch_len or hashlib.sha256(ch_bytes).hexdigest() != ch_sha:
+                    raise RuntimeError(f"chunk corrupt at {idx} for {doc_ref}")
+                tmp.write(ch_bytes)
+                whole_hasher.update(ch_bytes)
+            if whole_hasher.hexdigest() != lm_manifest["whole_sha256"]:
+                raise RuntimeError(f"whole file digest mismatch for {doc_ref}")
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            tmp.close()
+            rdonly_fd = os.open(tmp_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            os.unlink(tmp_path)
+            return rdonly_fd
+        except BaseException:
+            try:
+                tmp.close()
+            except Exception:
+                pass
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    def _process_audio_video(self, candidate: dict[str, object], *, fence: tuple[str, str, int]) -> str:
+        from . import asr_client as asr_mod, digester as digester_mod, parsers as parsers_mod
+
+        doc_ref = str(candidate['ref'])
+        media_type = str(candidate['media_type']).lower()
+        orig_sha = str(candidate['content_sha256'])
+
+        settings = self._current_digestion_settings()
+        tx_cfg = settings.get('transcription') if isinstance(settings, dict) else None
+        if not isinstance(tx_cfg, dict) or not tx_cfg.get('enabled') or tx_cfg.get('provider') == 'off':
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-transcription-off')
+            return 'stored-only:transcription-off'
+
+        asr_client = self._resolve_asr_client(tx_cfg)
+        if asr_client is None:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parser-unavailable')
+            return 'absent:parser-unavailable'
+
+        max_file_min = int(tx_cfg.get('maxMinutesPerFile', 60))
+        max_day_min = int(tx_cfg.get('maxMinutesPerDay', 240))
+        max_file_sec = float(max(1, max_file_min) * 60)
+
+        cand_bytes = int(candidate.get("byte_length") or 0)
+        lm_manifest = self._large_media_manifest(doc_ref) if cand_bytes > 16 * 1024 * 1024 else None
+        if lm_manifest is not None:
+            fd = self._open_large_media_rdonly_fd(doc_ref, orig_sha, lm_manifest)
+        else:
+            fd = self._open_cas_rdonly_fd(orig_sha)
+            head_probe = os.read(fd, 16)
+            os.lseek(fd, 0, os.SEEK_SET)
+            if head_probe.startswith(b'{"chunks":'):
+                lm_manifest = self._large_media_manifest(doc_ref)
+                if lm_manifest is not None:
+                    os.close(fd)
+                    fd = self._open_large_media_rdonly_fd(doc_ref, orig_sha, lm_manifest)
+        try:
+            try:
+                probe = self.digester_client.probe_fd(fd, media_type)
+            except TimeoutError:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                return 'absent:timeout'
+
+            if probe.status != 'ok':
+                reason = 'unsupported' if probe.code == 'media_type_unsupported' else 'parse-error'
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state=f'absent:{reason}')
+                return f'absent:{reason}'
+            if probe.has_audio is False:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:empty-result')
+                return 'absent:empty-result'
+            if probe.duration_seconds is not None and probe.duration_seconds > max_file_sec:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:structure-limit')
+                return 'absent:structure-limit'
+
+            if tx_cfg.get('provider') == 'external':
+                from .foundation.postgres import quotas as quotas_mod
+                est_probe_cost = (
+                    quotas_mod.estimate_asr_cost_microusd(probe.duration_seconds, self.asr_microusd_per_minute)
+                    if probe.duration_seconds is not None and probe.duration_seconds > 0
+                    else 0
+                )
+                cap_now = self._current_spend_cap_microusd()
+                if cap_now is not None and (est_probe_cost > cap_now or not self._check_and_charge_external_spend(doc_ref, 0)):
+                    self._record_outcome_and_finish(
+                        fence, ref=doc_ref, digestion_state='absent:stored-only-spend-cap'
+                    )
+                    self._record_digestion_metadata(ref=doc_ref, digest_class='stored-only', stored_only_reason='spend-cap')
+                    return 'stored-only:spend-cap'
+            remaining_day_sec = self._remaining_account_transcription_seconds(doc_ref, max_minutes_per_day=max_day_min)
+            if remaining_day_sec <= 0.0 or (
+                probe.duration_seconds is not None and probe.duration_seconds > remaining_day_sec
+            ):
+                self._record_outcome_and_finish(
+                    fence, ref=doc_ref, digestion_state='absent:stored-only-transcription-daily-cap'
+                )
+                return 'stored-only:transcription-daily-cap'
+
+            offset = 0.0
+            total_extracted_sec = 0.0
+            transcript_parts: list[str] = []
+            while True:
+                file_rem = max_file_sec - total_extracted_sec
+                day_rem = remaining_day_sec - total_extracted_sec
+                if file_rem <= 0.0:
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:structure-limit')
+                    return 'absent:structure-limit'
+                if day_rem <= 0.0:
+                    self._record_outcome_and_finish(
+                        fence, ref=doc_ref, digestion_state='absent:stored-only-transcription-daily-cap'
+                    )
+                    return 'stored-only:transcription-daily-cap'
+                seg_req_sec = min(parsers_mod.AUDIO_SEGMENT_MAX_SECONDS, file_rem, day_rem)
+                try:
+                    seg = self.digester_client.extract_audio_fd(
+                        fd,
+                        media_type,
+                        offset_seconds=offset,
+                        duration_seconds=seg_req_sec,
+                        timeout=self.config.digest_timeout_seconds,
+                    )
+                except TimeoutError:
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                    return 'absent:timeout'
+
+                if isinstance(seg, parsers_mod.Absent):
+                    reason = seg.reason if seg.reason in DOC_ABSENT_REASONS else 'parse-error'
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state=f'absent:{reason}')
+                    return f'absent:{reason}'
+                if not isinstance(seg, parsers_mod.ExtractedAudioSegment):
+                    raise digester_mod.DigesterProtocolError('unexpected extract_audio return value')
+
+                if seg.pcm:
+                    if tx_cfg.get('provider') == 'external':
+                        from .foundation.postgres import quotas as quotas_mod
+                        seg_cost = quotas_mod.estimate_asr_cost_microusd(seg.duration_seconds, self.asr_microusd_per_minute)
+                        if not self._check_and_charge_external_spend(doc_ref, seg_cost):
+                            self._record_outcome_and_finish(
+                                fence, ref=doc_ref, digestion_state='absent:stored-only-spend-cap'
+                            )
+                            self._record_digestion_metadata(ref=doc_ref, digest_class='stored-only', stored_only_reason='spend-cap')
+                            return 'stored-only:spend-cap'
+                    if not self._record_account_transcription_seconds(
+                        doc_ref, seg.duration_seconds, max_minutes_per_day=max_day_min
+                    ):
+                        self._record_outcome_and_finish(
+                            fence, ref=doc_ref, digestion_state='absent:stored-only-transcription-daily-cap'
+                        )
+                        return 'stored-only:transcription-daily-cap'
+                    try:
+                        seg_text = asr_client.transcribe_pcm(
+                            seg.pcm,
+                            sample_rate=seg.sample_rate,
+                            channels=seg.channels,
+                            sample_width_bytes=seg.sample_width_bytes,
+                        )
+                    except asr_mod.AsrTimeoutError:
+                        self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                        return 'absent:timeout'
+                    except asr_mod.AsrError:
+                        self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parser-unavailable')
+                        return 'absent:parser-unavailable'
+                    total_extracted_sec += seg.duration_seconds
+                    offset += seg.duration_seconds
+                    if seg_text and seg_text.strip():
+                        transcript_parts.append(seg_text.strip())
+                if seg.eof or not seg.pcm:
+                    break
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+        raw_text = '\n\n'.join(transcript_parts).strip()
+        if not raw_text:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:empty-result')
+            return 'absent:empty-result'
+        if '\x00' in raw_text:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parse-error')
+            return 'absent:parse-error'
+
+        provider_label = str(tx_cfg.get('providerName') or tx_cfg.get('provider') or 'asr').strip()
+        return self._publish_derived_text(
+            fence,
+            candidate,
+            raw_text=raw_text,
+            enriched_base=f'ffmpeg+asr:{provider_label}@1',
+            truncated_flag=False,
+            page_count=None,
+            skip_prescan=False,
+        )
+
+    def _publish_derived_text(
+        self,
+        fence: tuple[str, str, int],
+        candidate: dict[str, object],
+        *,
+        raw_text: str,
+        enriched_base: str,
+        truncated_flag: bool,
+        page_count: int | None,
+        skip_prescan: bool,
+    ) -> str:
+        from . import digest_prescan, parsers as parsers_mod
+        from .foundation import chunker
+        from .foundation.postgres import chunks as chunk_rows, reembedding, revisions
+
+        doc_ref = str(candidate['ref'])
+        released_sha256 = candidate.get('released_sha256')
         derived_text, cut = parsers_mod.truncate_utf8(raw_text, self.config.max_derived_bytes)
-        truncated = bool(cut or parsed_res.truncated)
+        truncated = bool(cut or truncated_flag)
         derived_bytes = derived_text.encode('utf-8')
         derived_sha256 = hashlib.sha256(derived_bytes).hexdigest()
-        enriched_base = (parsed_res.enriched_by or 'digester@1.0').strip() or 'digester@1.0'
         enriched_by = f'{enriched_base};truncated=true' if (truncated and 'truncated=true' not in enriched_base) else enriched_base
 
         # Owner review-release sha256 binding and full-text secret pre-scan (§7.5): a released re-run publishes only
         # the text the owner released (different output, clean or not, is quarantined again with its new commitment);
         # an unreleased document is quarantined on a secret hit.
-        if released_sha256 is not None:
-            requarantine = derived_sha256 != released_sha256
-        else:
-            requarantine = digest_prescan.secret_rule(derived_text) is not None
-        if requarantine:
-            self._record_outcome_and_finish(
-                fence,
-                ref=doc_ref,
-                digestion_state='quarantined',
-                review_paused=True,
-                quarantine_sha256=derived_sha256,
-                quarantine_length=len(derived_bytes),
-                page_count=parsed_res.pages,
-            )
-            return 'quarantined'
+        if not skip_prescan:
+            if released_sha256 is not None:
+                requarantine = derived_sha256 != released_sha256
+            else:
+                requarantine = bool(parsers_mod.prescan_text_secrets(derived_text)) or (digest_prescan.secret_rule(derived_text) is not None)
+            if requarantine:
+                self._record_outcome_and_finish(
+                    fence,
+                    ref=doc_ref,
+                    digestion_state='quarantined',
+                    review_paused=True,
+                    quarantine_sha256=derived_sha256,
+                    quarantine_length=len(derived_bytes),
+                    page_count=page_count,
+                )
+                return 'quarantined'
 
         # Free-space floor check before writing derived CAS object (§4, §7.5 N10)
         if self.cas_root is not None or self.free_bytes_fn is not _default_free_bytes:
@@ -798,7 +1530,7 @@ class DocumentDigestWorker:
                     fence,
                     ref=doc_ref,
                     digestion_state='absent:store-full',
-                    page_count=parsed_res.pages,
+                    page_count=page_count,
                 )
                 return 'absent:store-full'
 
@@ -814,6 +1546,25 @@ class DocumentDigestWorker:
             data=derived_bytes,
         )
         parsed_cut, pieces = publication.cut(doc_item)
+        emb_cfg = None
+        if pieces and self.pipeline is not None:
+            settings = self._current_digestion_settings()
+            emb_cfg = settings.get('embeddings') if isinstance(settings, dict) else None
+        if (
+            pieces
+            and self.pipeline is not None
+            and isinstance(emb_cfg, dict)
+            and emb_cfg.get('mode') != 'off'
+            and emb_cfg.get('provider') == 'external'
+        ):
+            from .foundation.postgres import quotas as quotas_mod
+            emb_cost = quotas_mod.estimate_embedding_cost_microusd(len(derived_bytes), self.embedding_microusd_per_1k_bytes)
+            if not self._check_and_charge_external_spend(doc_ref, emb_cost):
+                self._record_outcome_and_finish(
+                    fence, ref=doc_ref, digestion_state='absent:stored-only-spend-cap', page_count=page_count
+                )
+                self._record_digestion_metadata(ref=doc_ref, digest_class='stored-only', stored_only_reason='spend-cap')
+                return 'stored-only:spend-cap'
         vectors = self.pipeline.plan(doc_item) if (pieces and self.pipeline is not None) else {}
         writer = self._writer()
         created_digest: list[str] = []
@@ -844,7 +1595,7 @@ class DocumentDigestWorker:
                     derived_ref,
                     derived_sha256,
                     enriched_by,
-                    parsed_res.pages,
+                    page_count,
                 ),
             ).fetchone()
             recorded = bool(rec['recorded'] if isinstance(rec, dict) else rec[0])
@@ -913,3 +1664,345 @@ class DocumentDigestWorker:
                 self._tx(lambda tx: jobs.commit_stage(tx, *fence))
                 return 'absent:retired'
             raise
+
+
+# ---- E1126: keyword indexing of native notes (the governor's 'notes/index' outbox rows) -----------------------------
+#
+# governor_native.write_note commits a note's CAS bytes, head, revision, note row and ONE outbox row 'notes/index' in a
+# single transaction (no job row, no reference: the governor holds INSERT on rb_jobs.outbox only, 0017's outbox door).
+# Before E1126 nothing consumed those rows, so a committed native note never reached rb_lexical.lexical_chunks and keyword
+# search never found it (clean-room acceptance: outbox row unconsumed for 8+ minutes, zero keyword hits).
+#
+# NoteIndexWorker runs in relaybrain-ingest as relaybrain_ingest (SELECT/INSERT on rb_jobs.outbox, rb_jobs.jobs and
+# rb_lexical.lexical_chunks; SELECT on the head columns and revisions it reads; provision-store.sql, provision-ingest.sql):
+# 1. adopt every 'notes/index' outbox row that has no job yet into rb_jobs.jobs (max_attempts NOTES_INDEX_MAX_ATTEMPTS);
+# 2. claim those jobs (fenced leases, kind 'notes/index' exactly);
+# 3. reconcile: every live note head of THIS deployment whose current revision has no lexical_chunks row is read from CAS
+#    (sha256 verified), cut with the pipeline's parser and chunker (publication.cut) and written through the S2 keyword
+#    statement (publication.LEXICAL_SQL, idempotent ON CONFLICT DO NOTHING), one transaction per note;
+# 4. complete the claimed jobs (commit_stage; a lost lease is another worker's).
+# The outbox row names no reference and no deployment, so the reconcile is by state, not by row: it also runs every
+# NOTES_INDEX_SWEEP_SECONDS without a job, which indexes notes committed before this worker existed and the notes of a
+# deployment whose job another deployment's worker completed. rb_lexical.entries (0008's per-head projection) has no
+# runtime writer by design (migration_equality.EMPTY_TABLES); lexical_chunks (0018) is the keyword index the lexical
+# driver and rb_lexical.search_chunk_refs read.
+NOTES_INDEX_KIND = 'notes/index'
+NOTES_INDEX_MAX_ATTEMPTS = 3
+NOTES_INDEX_LEASE_SECONDS = 120.0
+NOTES_INDEX_CLAIM_LIMIT = 100
+NOTES_INDEX_BATCH = 200
+NOTES_INDEX_SWEEP_SECONDS = 60.0
+NOTES_INDEX_SKIP_SECONDS = 300.0
+NOTE_MEDIA_TYPE = 'text/markdown'
+NOTE_REF_RE = re.compile(r'note/[0-9a-f]{32}')
+
+NOTES_UNINDEXED_SQL = (
+    "SELECT h.ref AS ref, h.publication_version AS publication_version, h.content_sha256 AS content_sha256,"
+    " h.title AS title, h.kind AS kind, h.category AS category, h.compartment_id::text AS compartment_id,"
+    " r.id::text AS revision_id"
+    " FROM rb_publication.heads h"
+    " JOIN rb_content.revisions r ON r.deployment_id=h.deployment_id AND r.ref=h.ref"
+    "  AND r.publication_version=h.publication_version AND r.content_sha256=h.content_sha256"
+    " WHERE h.deployment_id=%s AND starts_with(h.ref,'note/') AND NOT h.tombstoned"
+    "  AND NOT EXISTS(SELECT 1 FROM rb_lexical.lexical_chunks l"
+    "   WHERE l.deployment_id=r.deployment_id AND l.revision_id=r.id)"
+    " ORDER BY h.ref COLLATE \"C\" LIMIT %s"
+)
+NOTES_UNPROJECTED_SQL = (
+    "SELECT h.ref AS ref, h.publication_version AS publication_version, h.content_sha256 AS content_sha256,"
+    " h.title AS title, h.kind AS kind, h.category AS category, h.compartment_id::text AS compartment_id,"
+    " r.id::text AS revision_id"
+    " FROM rb_publication.heads h"
+    " JOIN rb_content.revisions r ON r.deployment_id=h.deployment_id AND r.ref=h.ref"
+    "  AND r.publication_version=h.publication_version AND r.content_sha256=h.content_sha256"
+    " WHERE h.deployment_id=%s AND starts_with(h.ref,'note/') AND NOT h.tombstoned"
+    "  AND EXISTS(SELECT 1 FROM rb_model.processing_generations g"
+    "   WHERE g.deployment_id=h.deployment_id"
+    "    AND (g.status IN ('building','validating')"
+    "         OR g.id=(SELECT gh.generation_id FROM rb_model.generation_heads gh WHERE gh.deployment_id=h.deployment_id))"
+    "    AND NOT EXISTS(SELECT 1 FROM rb_model.projections p"
+    "     WHERE p.deployment_id=r.deployment_id AND p.generation_id=g.id AND p.revision_id=r.id))"
+    " ORDER BY h.ref COLLATE \"C\" LIMIT %s"
+)
+INDEXED_DOCS_UNPROJECTED_SQL = (
+    "SELECT h.ref AS ref, h.publication_version AS publication_version, h.content_sha256 AS content_sha256,"
+    " h.title AS title, h.kind AS kind, h.category AS category, h.compartment_id::text AS compartment_id,"
+    " r.id::text AS revision_id"
+    " FROM rb_publication.heads h"
+    " JOIN rb_content.revisions r ON r.deployment_id=h.deployment_id AND r.ref=h.ref"
+    "  AND r.publication_version=h.publication_version AND r.content_sha256=h.content_sha256"
+    " WHERE h.deployment_id=%s AND starts_with(h.ref,'doc/') AND NOT h.tombstoned"
+    "  AND EXISTS(SELECT 1 FROM rb_lexical.lexical_chunks l"
+    "   WHERE l.deployment_id=r.deployment_id AND l.revision_id=r.id)"
+    "  AND EXISTS(SELECT 1 FROM rb_model.processing_generations g"
+    "   WHERE g.deployment_id=h.deployment_id"
+    "    AND (g.status IN ('building','validating')"
+    "         OR g.id=(SELECT gh.generation_id FROM rb_model.generation_heads gh WHERE gh.deployment_id=h.deployment_id))"
+    "    AND NOT EXISTS(SELECT 1 FROM rb_model.projections p"
+    "     WHERE p.deployment_id=r.deployment_id AND p.generation_id=g.id AND p.revision_id=r.id))"
+    " ORDER BY h.ref COLLATE \"C\" LIMIT %s"
+)
+NOTES_ADOPT_SELECT_SQL = (
+    "SELECT o.id AS id FROM rb_jobs.outbox o LEFT JOIN rb_jobs.jobs j ON j.outbox_id=o.id"
+    " WHERE o.effect_kind=%s AND j.id IS NULL ORDER BY o.created_at, o.id LIMIT %s"
+)
+NOTES_ADOPT_INSERT_SQL = (
+    "INSERT INTO rb_jobs.jobs (id, outbox_id, max_attempts) VALUES (%s, %s, %s)"
+    " ON CONFLICT (outbox_id) DO NOTHING RETURNING id"
+)
+
+
+def notes_index_job_id(outbox_id: str) -> str:
+    """The job id adopting one 'notes/index' outbox row (stable: a re-adoption names the same job)."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, 'notes-index-job:%s' % uuid.UUID(str(outbox_id))))
+
+
+def adopt_notes_index_outbox(tx, *, max_attempts: int = NOTES_INDEX_MAX_ATTEMPTS, limit: int = 1000) -> int:
+    """Adopt up to `limit` of the governor's 'notes/index' outbox rows that have no job yet into rb_jobs.jobs."""
+    if type(max_attempts) is not int or not (1 <= max_attempts <= jobs.MAX_ATTEMPTS_CEILING):
+        raise ValueError('max_attempts out of bounds')
+    cur = tx.execute(NOTES_ADOPT_SELECT_SQL, (NOTES_INDEX_KIND, limit))
+    oids: list[str] = []
+    while True:
+        row = cur.fetchone()
+        if row is None:
+            break
+        oids.append(str(row['id']))
+    adopted = 0
+    for oid in oids:
+        if tx.execute(NOTES_ADOPT_INSERT_SQL, (notes_index_job_id(oid), oid, max_attempts)).fetchone() is not None:
+            adopted += 1
+    return adopted
+
+
+def _connection_lost(error: BaseException) -> bool:
+    """True only for a lost or closed database connection (readiness.reason_of answers "error" for anything else)."""
+    try:
+        from .foundation.postgres.readiness import reason_of
+    except Exception:   # pragma: no cover - import guard only
+        return False
+    return reason_of(error) in ("connection", "closed")
+
+
+class NoteIndexWorker:
+    """Consume the governor's 'notes/index' outbox and keyword- + vector-index committed native notes (E1126, Item 13).
+
+    Runs on the ingest worker's connection as relaybrain_ingest; never writes a head, revision, note row or outbox row.
+    """
+
+    def __init__(self, connection, deployment_id: str, *, cas_root: str | Path | None = None, cas_backend=None,
+                 pipeline: publication.Pipeline | None = None, owner: str = 'notes-index-worker', clock=None,
+                 sweep_seconds: float = NOTES_INDEX_SWEEP_SECONDS, batch: int = NOTES_INDEX_BATCH, rng=None) -> None:
+        import time as _time
+        self.connection = connection
+        self.deployment_id = str(uuid.UUID(str(deployment_id)))
+        self.cas_root = Path(cas_root) if cas_root is not None else None
+        self.cas_backend = cas_backend
+        if self.cas_root is None and self.cas_backend is None:
+            raise ValueError('cas_root or cas_backend required')
+        self.pipeline = pipeline
+        self.owner = owner
+        self.clock = clock or _time.monotonic
+        self.sweep_seconds = float(sweep_seconds)
+        if type(batch) is not int or not 1 <= batch <= 10000:
+            raise ValueError('batch out of bounds')
+        self.batch = batch
+        self.rng = rng or random.Random()
+        self._last_sweep = None
+        self._skip: dict[str, float] = {}       # revision id -> clock value until which it is not retried
+
+    def _tx(self, body):
+        with self.connection.transaction():
+            cursor = self.connection.cursor()
+            for statement in SETUP:
+                cursor.execute(statement)
+            return body(_Transaction(cursor))
+
+    def _read(self, digest: str) -> bytes:
+        if self.cas_backend is not None:
+            data = self.cas_backend.get(digest)[:parser.MAX_BYTES + 1]
+        else:
+            from .foundation.postgres import cas_files
+            with cas_files.open_cas_file(self.cas_root, digest) as handle:
+                data = handle.read(parser.MAX_BYTES + 1)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError('CAS digest mismatch on a note')
+        return data
+
+    def pending(self) -> list[dict]:
+        """The live note heads of this deployment missing keyword chunks or active-target projections (bounded)."""
+        def read(tx):
+            rows = []
+            seen: set[str] = set()
+            queries = [NOTES_UNINDEXED_SQL]
+            if self.pipeline is not None:
+                queries.append(NOTES_UNPROJECTED_SQL)
+            for sql in queries:
+                if len(rows) >= self.batch:
+                    break
+                cur = tx.execute(sql, (self.deployment_id, self.batch - len(rows)))
+                while True:
+                    row = cur.fetchone()
+                    if row is None:
+                        break
+                    d = dict(row)
+                    rid = str(d['revision_id'])
+                    if rid not in seen:
+                        seen.add(rid)
+                        rows.append(d)
+            return rows
+        return self._tx(read)
+
+    def _index_revision(self, row: dict, *, media_type: str = NOTE_MEDIA_TYPE) -> int:
+        """Write one revision's keyword chunks and (when pipeline is active) vector chunks + projections."""
+        from .foundation import chunker
+        from .foundation.postgres import chunks as chunk_rows, reembedding
+        ref = str(row['ref'])
+        data = self._read(str(row['content_sha256']))
+        title = str(row.get('title') or ref)[:publication.TITLE_MAX] or ref
+        document = publication.Document(ref=ref, compartment=str(row['compartment_id']), title=title,
+                                        category=str(row['category']), media_type=media_type, data=data,
+                                        kind=str(row.get('kind') or 'docs'))
+        parsed, pieces = publication.cut(document)
+        if not pieces:
+            return 0
+        revision = str(uuid.UUID(str(row['revision_id'])))
+        rows = [piece.row() for piece in pieces]
+        text_by_ord = {piece.ordinal: piece.text for piece in pieces}
+
+        for attempt in range(publication.REPLAN_MAX):
+            vectors = self.pipeline.plan(document) if self.pipeline is not None else {}
+            created_blobs: list[str] = []
+
+            def write(tx):
+                for piece in pieces:
+                    tx.execute(publication.LEXICAL_SQL, (
+                        self.deployment_id, revision, piece.ordinal, chunker.CHUNKER_SPEC, piece.content_hash,
+                        json.dumps({'end': piece.end, 'start': piece.start}, sort_keys=True), piece.text))
+                targets = reembedding.write_targets(tx, self.deployment_id)
+                if targets:
+                    if self.pipeline is None:
+                        raise EmbeddingNotConfigured('a write target exists and this worker has no embedding pipeline')
+                    publication._check_specs(tx, self.deployment_id, targets, parsed.spec)
+                    missing = publication._missing_vectors(tx, self.deployment_id, targets, pieces, vectors)
+                    if missing:
+                        raise publication.TargetsChanged('%d chunk(s) of a write target have no vector' % len(missing))
+                    for generation in targets:
+                        staged = chunk_rows.stage(tx, self.deployment_id, revision, generation.id, rows, allow_active=True)
+                        items = [reembedding.WorkItem(r_it, text_by_ord[r_it.ordinal]) for r_it in staged]
+                        res = reembedding.project(
+                            tx,
+                            generation,
+                            items,
+                            vectors.get(generation.embedding_fingerprint, {}),
+                            self.pipeline.blobs,
+                            targets=targets,
+                        )
+                        created_blobs.extend(res.created_blobs)
+                return len(pieces)
+
+            try:
+                return self._tx(write)
+            except (publication.TargetsChanged, reembedding.TargetsNotHeld):
+                for digest in created_blobs:
+                    try:
+                        self._tx(lambda tx, d=digest: self.pipeline.blobs.discard(tx, d))
+                    except Exception:
+                        pass
+                if attempt == publication.REPLAN_MAX - 1:
+                    raise
+            except BaseException:
+                for digest in created_blobs:
+                    try:
+                        self._tx(lambda tx, d=digest: self.pipeline.blobs.discard(tx, d))
+                    except Exception:
+                        pass
+                raise
+        raise AssertionError('unreachable')
+
+    def index_note(self, row: dict) -> int:
+        """Write one note revision's keyword chunks and projections; returns chunk count (0: nothing to index)."""
+        ref = str(row['ref'])
+        if NOTE_REF_RE.fullmatch(ref) is None:
+            raise ValueError('not a native note reference')
+        return self._index_revision(row, media_type=NOTE_MEDIA_TYPE)
+
+    def backfill_indexed_documents(self) -> int:
+        """Project any already keyword-indexed document heads missing projections for active/building generations."""
+        if self.pipeline is None:
+            return 0
+        def read(tx):
+            cur = tx.execute(INDEXED_DOCS_UNPROJECTED_SQL, (self.deployment_id, self.batch))
+            out = []
+            while True:
+                r = cur.fetchone()
+                if r is None:
+                    return out
+                out.append(dict(r))
+        total = 0
+        while True:
+            rows = self._tx(read)
+            if not rows:
+                return total
+            for row in rows:
+                mt = 'text/plain' if str(row['ref']).endswith('.text') else NOTE_MEDIA_TYPE
+                total += self._index_revision(row, media_type=mt)
+            if len(rows) < self.batch:
+                return total
+
+    def reconcile(self) -> dict[str, object]:
+        """Index every pending note once (one transaction per note); refusals are skipped for a while, not retried hot."""
+        now = self.clock()
+        self._skip = {rid: until for rid, until in self._skip.items() if until > now}
+        indexed = chunks = 0
+        outcomes: list[tuple[str, str]] = []
+        for row in self.pending():
+            rid = str(row['revision_id'])
+            if rid in self._skip:
+                continue
+            try:
+                written = self.index_note(row)
+            except Exception as error:
+                if _connection_lost(error):
+                    raise
+                self._skip[rid] = now + NOTES_INDEX_SKIP_SECONDS
+                reason = getattr(error, 'reason', None) or getattr(error, 'sqlstate', None) or type(error).__name__
+                outcomes.append((str(row['ref']), 'refused:%s' % reason))
+                continue
+            if written == 0:
+                self._skip[rid] = now + NOTES_INDEX_SKIP_SECONDS
+                outcomes.append((str(row['ref']), 'empty'))
+                continue
+            indexed += 1
+            chunks += written
+            outcomes.append((str(row['ref']), 'indexed:%d' % written))
+        self._last_sweep = now
+        return {'indexed': indexed, 'chunks': chunks, 'outcomes': outcomes}
+
+    def cycle(self) -> dict[str, object]:
+        """Adopt and claim 'notes/index' jobs; reconcile when any was claimed or the sweep is due; complete the jobs."""
+        adopted = self._tx(lambda tx: adopt_notes_index_outbox(tx))
+        leases = list(self._tx(lambda tx: jobs.claim(tx, self.owner, NOTES_INDEX_LEASE_SECONDS,
+                                                      NOTES_INDEX_CLAIM_LIMIT, kind_prefix=NOTES_INDEX_KIND)))
+        leases = [lease for lease in leases if lease.effect_kind == NOTES_INDEX_KIND]
+        due = self._last_sweep is None or self.clock() - self._last_sweep >= self.sweep_seconds
+        result: dict[str, object] = {'adopted': adopted, 'claimed': len(leases), 'completed': 0, 'failed': 0,
+                                     'indexed': 0, 'chunks': 0, 'outcomes': []}
+        if not leases and not due:
+            return result
+        try:
+            result.update(self.reconcile())
+        except Exception:
+            for lease in leases:
+                try:
+                    self._tx(lambda tx, le=lease: jobs.fail(tx, le.job_id, self.owner, le.epoch, le.attempts, self.rng))
+                except Exception:
+                    pass
+            raise
+        for lease in leases:
+            try:
+                self._tx(lambda tx, le=lease: jobs.commit_stage(tx, le.job_id, self.owner, le.epoch))
+                result['completed'] += 1
+            except LeaseLost:
+                result['failed'] += 1
+        return result

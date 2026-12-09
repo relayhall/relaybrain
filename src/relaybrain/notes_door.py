@@ -20,13 +20,14 @@ from jsonschema import Draft202012Validator
 from .control import AuditUnavailable, Denied, StoreUnavailable
 from .security import admits, filter_normalize
 from .drivers import vault_notes as vn
+from . import compartment_fields
 
 OPS = ("links", "backlinks", "neighbourhood", "list", "edges")
 KEYS = {
     "links": {"protocol_version", "assertion", "filter", "ref", "compartment_id", "after"},
     "backlinks": {"protocol_version", "assertion", "filter", "ref", "compartment_id", "after"},
     "neighbourhood": {"protocol_version", "assertion", "filter", "ref", "compartment_id", "depth", "after"},
-    "list": {"protocol_version", "assertion", "filter", "compartment_id", "note_type", "group", "order", "after"},
+    "list": {"protocol_version", "assertion", "filter", "compartment_id", "note_type", "group", "order", "after", "clusterOrder", "clusterKind", "clusterQuery", "clusterAfter", "clustersOnly"},
     "edges": {"protocol_version", "assertion", "filter", "refs"},
 }
 STARTED = ("links", "backlinks", "neighbourhood")   # the reads that start at one note (the get arms decide it)
@@ -56,11 +57,16 @@ class AnswerContract(Exception):
 def _check_clusters(answer, op):
     has_clusters, has_trunc = "clusters" in answer, "truncatedClusters" in answer
     has_orphan, has_edges = "orphanCount" in answer, "clusterEdges" in answer
+    has_total, has_cafter = "totalClusters" in answer, "clusterAfter" in answer
     if not (has_clusters or has_trunc):
-        if has_orphan or has_edges:
+        if has_orphan or has_edges or has_total or has_cafter:
             raise AnswerContract()
         return
     if op != "list" or not (has_clusters and has_trunc) or type(answer["truncatedClusters"]) is not bool:
+        raise AnswerContract()
+    if has_total and (type(answer["totalClusters"]) is not int or not 0 <= answer["totalClusters"] <= vn.MAX_CLUSTER_COUNT):
+        raise AnswerContract()
+    if has_cafter and (not isinstance(answer["clusterAfter"], str) or not 1 <= len(answer["clusterAfter"]) <= vn.MAX_CURSOR or vn._CTRL_RE.search(answer["clusterAfter"])):
         raise AnswerContract()
     if has_orphan != has_edges:
         raise AnswerContract()
@@ -210,6 +216,10 @@ def _recheck(op, result, scope, driver=None):
                     c = {**c, "label": vn.TOPIC_HUB}
                     dropped = True
             kept_clusters.append(c)
+        if "totalClusters" in result and type(result["totalClusters"]) is int:
+            removed = len(result["clusters"]) - len(kept_clusters)
+            if removed > 0:
+                result["totalClusters"] = max(len(kept_clusters), result["totalClusters"] - removed)
         result["clusters"] = kept_clusters
         if "clusterEdges" in result and isinstance(result["clusterEdges"], list):
             kept_ids = {c["clusterId"] for c in kept_clusters if isinstance(c, dict) and "clusterId" in c}
@@ -253,6 +263,11 @@ def handle(service, driver, op, r):
                 driver.notes.clear_cluster_guards()
         refs = [refs[0]] + [x["ref"] for x in result[_nodes(op, result)]] if op in STARTED else (
             [x["ref"] for x in result["notes"]] if op == "list" else refs)
+        # S0b: compartment.kind / compartment.project from the Guardian control's catalog (compartment_fields.py).
+        try:
+            compartment_fields.annotate_from_control(result, getattr(guardian, "control", None))
+        except Exception:
+            raise StoreUnavailable("compartment catalog") from None
         if len(refs) > 25 or len(json.dumps(result).encode()) > MAX_ANSWER_BYTES:
             raise StoreUnavailable("answer bound")
         result = checked(result, op)

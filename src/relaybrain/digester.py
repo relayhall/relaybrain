@@ -34,12 +34,15 @@ from __future__ import annotations
 
 import argparse
 import array
+import base64
+import binascii
 import ctypes
 import fcntl
 import json
 import os
 import secrets
 import selectors
+import shutil
 import signal
 import socket
 import stat
@@ -71,16 +74,24 @@ ENVELOPE_MAX_BYTES: int = 1024  # protocol_version + request_id the supervisor a
 
 WORKER_ARGV: tuple[str, ...] = (sys.executable, "-I", "-m", "relaybrain.digest_worker")
 REAPER_ARGV: tuple[str, ...] = (sys.executable, "-I", "-m", "relaybrain.digest_reaper")
-WORKER_ENV_PASS: tuple[str, ...] = ("DOCLING_ARTIFACTS_PATH", "TESSDATA_PREFIX")
+WORKER_PATH: str = "/usr/local/bin:/usr/bin:/bin"
+WORKER_ENV_PASS: tuple[str, ...] = ("DOCLING_ARTIFACTS_PATH", "TESSDATA_PREFIX", parsers.OCR_LANGS_ENV)
 
 ALLOWED_PROBE_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"protocol_version", "request_id", "status", "code", "media_type", "byte_length", "sha256", "pages",
-     "dimensions", "word_count", "sample", "digestion", "scan", "secret_findings", "detail"})
+     "dimensions", "word_count", "sample", "digestion", "scan", "secret_findings", "detail",
+     "duration_seconds", "has_audio"})
 ALLOWED_DIGEST_RESPONSE_KEYS: frozenset[str] = frozenset(
     {"protocol_version", "request_id", "status", "code", "text", "pages", "word_count", "enriched_by", "truncated",
      "reason", "detail"})
+ALLOWED_EXTRACT_AUDIO_RESPONSE_KEYS: frozenset[str] = frozenset(
+    {"protocol_version", "request_id", "status", "code", "reason", "detail",
+     "pcm_b64", "sample_rate", "channels", "sample_width_bytes", "duration_seconds", "eof"})
+ALLOWED_EXTRACT_IMAGES_RESPONSE_KEYS: frozenset[str] = frozenset(
+    {"protocol_version", "request_id", "status", "code", "reason", "detail",
+     "pages", "pngs_b64", "truncated"})
 ABSENT_REASONS: frozenset[str] = frozenset(
-    {"unsupported", "parse-error", "empty-result", "needs-ocr", "timeout", "structure-limit", "active-content",
+    {"unsupported", "stored-only", "parse-error", "empty-result", "needs-ocr", "timeout", "structure-limit", "active-content",
      "encrypted", "parser-unavailable", "worker-crash"})
 
 
@@ -444,11 +455,11 @@ class DigesterSupervisor:
                 self._reply(conn, {**envelope, "status": "ok", "retired": self.retired,
                                    "slots": len(self.slot_uids)})
                 return
-            if op not in ("probe", "digest") or fd is None or not descriptor_is_readonly_file(fd):
+            if op not in ("probe", "digest", "extract_audio", "extract_images") or fd is None or not descriptor_is_readonly_file(fd):
                 self._reply(conn, {**envelope, "status": "refused", "code": "inspection_failed",
                                    "detail": "bad_request_or_descriptor"})
                 return
-            pool = self.pools[op]
+            pool = self.pools["digest" if op in ("extract_audio", "extract_images") else op]
             slot_id = pool.acquire(QUEUE_WAIT_SECONDS)
             if slot_id is None:
                 self._reply(conn, {**envelope, "status": "busy", "code": "busy"})
@@ -476,7 +487,7 @@ class DigesterSupervisor:
 
     # -- one request in one slot ------------------------------------------------------------------------------------
     def _worker_env(self, slot_dir: Path) -> dict[str, str]:
-        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(slot_dir), "TMPDIR": str(slot_dir),
+        env = {"PATH": WORKER_PATH, "HOME": str(slot_dir), "TMPDIR": str(slot_dir),
                "LANG": "C.UTF-8", "OMP_NUM_THREADS": "1", "OMP_THREAD_LIMIT": "1", "MKL_NUM_THREADS": "1",
                "OPENBLAS_NUM_THREADS": "1", "TORCH_NUM_THREADS": "1"}
         for name in WORKER_ENV_PASS:
@@ -521,6 +532,11 @@ class DigesterSupervisor:
                     "ocr": bool(req.get("ocr", True)), "timeout": timeout}
             if req.get("original_filename") is not None:
                 line["original_filename"] = str(req["original_filename"])[:1024]
+            if op == "extract_images":
+                if req.get("max_pages") is not None:
+                    line["max_pages"] = int(req["max_pages"])
+                if req.get("only_blank_text") is not None:
+                    line["only_blank_text"] = bool(req["only_blank_text"])
             proc.stdin.write((json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8"))
             proc.stdin.close()
             timed_out = self._read_answer(proc, out, cap, time.monotonic() + timeout)
@@ -679,7 +695,12 @@ class DigesterClient:
                    "media_type": media_type, **extra}
         cap = (PROBE_ANSWER_MAX_BYTES if op == "probe" else DIGEST_ANSWER_MAX_BYTES) + ENVELOPE_MAX_BYTES
         raw = self.call_raw(fd=fd, payload=payload, max_bytes=cap, timeout=timeout)
-        allowed = ALLOWED_PROBE_RESPONSE_KEYS if op == "probe" else ALLOWED_DIGEST_RESPONSE_KEYS
+        allowed = (
+            ALLOWED_PROBE_RESPONSE_KEYS if op == "probe"
+            else ALLOWED_EXTRACT_AUDIO_RESPONSE_KEYS if op == "extract_audio"
+            else ALLOWED_EXTRACT_IMAGES_RESPONSE_KEYS if op == "extract_images"
+            else ALLOWED_DIGEST_RESPONSE_KEYS
+        )
         return self.validate(raw, request_id=request_id, allowed=allowed, max_bytes=cap)
 
     def probe_fd(self, fd: int, media_type: str, *, original_filename: str | None = None,
@@ -728,6 +749,119 @@ class DigesterClient:
         finally:
             os.close(fd)
 
+    def extract_audio_fd(
+        self,
+        fd: int,
+        media_type: str,
+        *,
+        offset_seconds: float = 0.0,
+        duration_seconds: float = parsers.AUDIO_SEGMENT_MAX_SECONDS,
+        timeout: float = DIGEST_TIMEOUT_SECONDS + QUEUE_WAIT_SECONDS + REAPER_TIMEOUT_SECONDS + 10,
+    ) -> parsers.ExtractedAudioSegment | parsers.Absent:
+        """Ask one fresh digest worker for one 16 kHz mono s16le PCM segment; validate wire integrity strictly."""
+        answer = self._request(
+            fd,
+            "extract_audio",
+            media_type,
+            timeout,
+            offset_seconds=float(offset_seconds),
+            duration_seconds=float(duration_seconds),
+        )
+        status = answer.get("status")
+        if status == "busy":
+            raise DigesterBusyError("digest pool busy")
+        if status != "ok":
+            reason = answer.get("reason") or answer.get("code")
+            if status == "refused" or reason not in ABSENT_REASONS:
+                reason = "worker-crash"
+            detail = answer.get("detail")
+            return parsers.Absent(reason=reason, detail=str(detail)[:256] if detail is not None else None)  # type: ignore[arg-type]
+        if (
+            answer.get("sample_rate") != parsers.AUDIO_SAMPLE_RATE
+            or answer.get("channels") != parsers.AUDIO_CHANNELS
+            or answer.get("sample_width_bytes") != parsers.AUDIO_SAMPLE_WIDTH_BYTES
+            or not isinstance(answer.get("pcm_b64"), str)
+        ):
+            raise DigesterProtocolError("malformed extract_audio PCM metadata")
+        try:
+            pcm = base64.b64decode(answer["pcm_b64"], validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise DigesterProtocolError("malformed extract_audio base64") from exc
+        if len(pcm) > parsers.AUDIO_SEGMENT_MAX_PCM_BYTES or len(pcm) % parsers.AUDIO_SAMPLE_WIDTH_BYTES != 0:
+            raise DigesterProtocolError("extract_audio PCM length violates bounds or even-sample rule")
+        dur_val = answer.get("duration_seconds")
+        seg_dur = float(dur_val) if isinstance(dur_val, (int, float)) else len(pcm) / float(parsers.AUDIO_BYTES_PER_SECOND)
+        return parsers.ExtractedAudioSegment(
+            pcm=pcm,
+            sample_rate=parsers.AUDIO_SAMPLE_RATE,
+            channels=parsers.AUDIO_CHANNELS,
+            sample_width_bytes=parsers.AUDIO_SAMPLE_WIDTH_BYTES,
+            duration_seconds=seg_dur,
+            eof=bool(answer.get("eof")),
+        )
+
+    def extract_audio_path(self, path: Path | str, media_type: str, **kwargs: object) -> parsers.ExtractedAudioSegment | parsers.Absent:
+        fd = os.open(str(path), os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            return self.extract_audio_fd(fd, media_type, **kwargs)  # type: ignore[arg-type]
+        finally:
+            os.close(fd)
+
+    def extract_images_fd(
+        self,
+        fd: int,
+        media_type: str,
+        *,
+        max_pages: int = parsers.PNG_EXTRACT_DEFAULT_PAGES,
+        only_blank_text: bool = True,
+        timeout: float = DIGEST_TIMEOUT_SECONDS + QUEUE_WAIT_SECONDS + REAPER_TIMEOUT_SECONDS + 10,
+    ) -> parsers.ExtractedPngPages | parsers.Absent:
+        """Ask one fresh digest worker for sanitized EXIF-stripped PNGs; validate wire integrity strictly."""
+        answer = self._request(
+            fd,
+            "extract_images",
+            media_type,
+            timeout,
+            max_pages=int(max_pages),
+            only_blank_text=bool(only_blank_text),
+        )
+        status = answer.get("status")
+        if status == "busy":
+            raise DigesterBusyError("digest pool busy")
+        if status != "ok":
+            reason = answer.get("reason") or answer.get("code")
+            if status == "refused" or reason not in ABSENT_REASONS:
+                reason = "worker-crash"
+            detail = answer.get("detail")
+            return parsers.Absent(reason=reason, detail=str(detail)[:256] if detail is not None else None)  # type: ignore[arg-type]
+        raw_list = answer.get("pngs_b64")
+        pages = answer.get("pages")
+        if not isinstance(raw_list, list) or not raw_list or not isinstance(pages, int) or pages < 1:
+            raise DigesterProtocolError("malformed extract_images metadata")
+        pngs: list[bytes] = []
+        total = 0
+        for item in raw_list:
+            if not isinstance(item, str):
+                raise DigesterProtocolError("malformed extract_images entry")
+            try:
+                raw_png = base64.b64decode(item, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise DigesterProtocolError("malformed extract_images base64") from exc
+            if not raw_png.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise DigesterProtocolError("extract_images entry is not PNG")
+            total += len(raw_png)
+            if total > parsers.PNG_EXTRACT_MAX_TOTAL_BYTES:
+                raise DigesterProtocolError("extract_images total bytes exceeds cap")
+            pngs.append(raw_png)
+        return parsers.ExtractedPngPages(pages=pages, pngs=tuple(pngs), truncated=bool(answer.get("truncated")))
+
+    def extract_images_path(self, path: Path | str, media_type: str, **kwargs: object) -> parsers.ExtractedPngPages | parsers.Absent:
+        fd = os.open(str(path), os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            return self.extract_images_fd(fd, media_type, **kwargs)  # type: ignore[arg-type]
+        finally:
+            os.close(fd)
+
     def status(self, timeout: float = 10.0) -> dict:
         request_id = secrets.token_hex(16)
         raw = self.call_raw(fd=None, payload={"protocol_version": PROTOCOL_VERSION, "request_id": request_id,
@@ -739,6 +873,27 @@ class DigesterClient:
 
 def _int_list(text: str) -> frozenset[int]:
     return frozenset(int(v) for v in text.split(",") if v.strip())
+
+
+def ocr_start_refusal() -> str | None:
+    """Why the supervisor must not start for OCR, or None. The language list must parse; when Tesseract is on the
+    workers' PATH every configured language pack and every required pack (parsers.OCR_REQUIRED_PACKS: eng, pol) must
+    be installed; when the operator set the languages explicitly, Tesseract itself must be there. A missing pack
+    otherwise fails each OCR digest only at run time."""
+    langs = parsers.ocr_languages()
+    if langs is None:
+        return f"{parsers.OCR_LANGS_ENV} is not a language list"
+    tesseract_bin = shutil.which("tesseract", path=WORKER_PATH)
+    if tesseract_bin is None:
+        return f"{parsers.OCR_LANGS_ENV} is set but tesseract is not installed" if os.environ.get(parsers.OCR_LANGS_ENV) else None
+    try:
+        needed = "+".join(dict.fromkeys([*langs.split("+"), *parsers.OCR_REQUIRED_PACKS]))
+        missing = parsers.missing_ocr_languages(tesseract_bin, needed)
+    except (OSError, subprocess.SubprocessError):
+        return "tesseract --list-langs failed"
+    if missing:
+        return "the Tesseract language pack is missing for: " + ", ".join(missing)
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -757,6 +912,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--forbidden-uids", default=env("RB_DIGEST_FORBIDDEN_UIDS", ""))
     ap.add_argument("--cgroup-root", default=env("RB_DIGEST_CGROUP_ROOT") or None)
     args = ap.parse_args(argv)
+    refusal = ocr_start_refusal()
+    if refusal is not None:
+        sys.stderr.write(f"relaybrain-digest refused configuration: {refusal}\n")
+        return 2
     sup = DigesterSupervisor(socket_dir=args.socket_dir, work_root=args.work_root, uid_base=args.uid_base,
                              probe_slots=args.probe_slots, digest_slots=args.digest_slots,
                              queue_bound=args.queue_bound, probe_timeout=args.probe_timeout,

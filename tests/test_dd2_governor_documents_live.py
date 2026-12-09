@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import uuid
 from pathlib import Path
 
@@ -230,7 +231,17 @@ class GovernorDocumentDoorLiveTests(gf.GovernorWorld, unittest.TestCase):
             headers={"Authorization": "Bearer " + self.secret},
         )
 
+    def lift_binary_rule(self):
+        """S2 (stand-alone design v0.2 G1): the door writes a binary document to a personal target only. Tests whose
+        subject is what happens to a STORED non-personal binary document (digestion, retire, review release, read-plane
+        revalidation; one written before S2 or released after L8) lift that write-side rule for the whole test, on the
+        class so a restarted Governor keeps it lifted. The rule has its own tests (test_governor_split test_s2_*)."""
+        lift = unittest.mock.patch.object(governor.Governor, "_doc_binary_admitted", lambda self, target, media_type: None)
+        lift.start()
+        self.addCleanup(lift.stop)
+
     def test_streaming_propose_preview_commit_and_restart_and_janitor_rules(self):
+        self.lift_binary_rule()
         pdf = _make_pdf("Governed PDF content for native store", pages=3)
         p_cid = self.cid("project", gf.P)
         r_prop = self.put_doc_propose(
@@ -330,7 +341,7 @@ class GovernorDocumentDoorLiveTests(gf.GovernorWorld, unittest.TestCase):
         self.assertEqual(row2_after, ("expired", None, None))
         self.assertFalse((self.staging_dir / staging2).exists())
 
-        # Attempting to commit pid2 after restart returns 409 proposal_expired
+        # Attempting to commit pid2 after restart returns 410 proposal_expired
         r_comm2 = self.call(
             "commit",
             {
@@ -339,7 +350,7 @@ class GovernorDocumentDoorLiveTests(gf.GovernorWorld, unittest.TestCase):
                 "proposal_id": pid2,
                 "preview_digest": r_prop2.json()["preview_digest"],
             },
-            status=409,
+            status=410,
         )
         self.assertEqual(r_comm2["code"], "proposal_expired")
 
@@ -452,6 +463,7 @@ class GovernorDocumentDoorLiveTests(gf.GovernorWorld, unittest.TestCase):
                                       (self.dep, ref)).fetchone()[0], True)
 
     def test_retire_one_transaction_and_review_release_and_read_plane_revalidation(self):
+        self.lift_binary_rule()
         # 1. Create a document in project X (owned by A, readable and writable by A and B)
         pdf = _make_pdf("Confidential architecture document", pages=2)
         p_cid = self.cid("project", X)

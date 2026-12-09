@@ -175,6 +175,25 @@ class MigrationRunnerLive(unittest.TestCase):
                 connection.execute("INSERT INTO public.rb_fixture_migrations VALUES(%s,%s)", (version, digest))
         return db, connection
 
+    def test_status_as_version_checks_unledgered_base_read_only(self):
+        db = self.database()
+        with db.connect() as clean_conn:
+            raw_apply(clean_conn, 8)
+            clean_pre = mr.Runner(clean_conn, past_reserved=True).status(as_version=8)
+            self.assertEqual((clean_pre["ledger"], clean_pre["as_version"], clean_pre["schema_matches"], clean_pre["fixture_ledger"]),
+                             (False, 8, True, False))
+        db2, connection = self.fixture_base()
+        pre = mr.Runner(connection, past_reserved=True).status(as_version=8)
+        self.assertEqual((pre["ledger"], pre["as_version"], pre["schema_matches"], pre["fixture_ledger"], pre["fixture_matches"]),
+                         (False, 8, True, True, True))
+        self.assertEqual(pre["pending"][0], migrations.REGISTRY[9][0])
+        with connection.transaction():
+            self.assertIsNone(connection.execute("SELECT to_regclass('rb_migrations.applied')").fetchone()[0])
+            connection.execute("DROP INDEX rb_lexical.lexical_entries_terms")
+        drifted = mr.Runner(connection, past_reserved=True).status(as_version=8)
+        self.assertEqual((drifted["as_version"], drifted["schema_matches"]), (8, False))
+        self.assertIn("indexes", drifted["mismatch"])
+
     def test_adopt_retires_an_equal_fixture_ledger_in_the_same_transaction(self):
         db, connection = self.fixture_base()
         self.assertTrue(mr.Runner(connection, past_reserved=True).status()["fixture_ledger"])

@@ -205,9 +205,12 @@ class Service:
             if getattr(c,"drivers",None) is not None:build_extra["drivers_config"]=c.drivers
             if getattr(c,"kf",None) is not None:build_extra["kf_config"]=c.kf
             if getattr(c,"governor",None) is not None:build_extra["governor_config"]=c.governor
+            if getattr(c,"clamav",None) is not None:build_extra["clamav_config"]=c.clamav
+            if getattr(c,"embedder",None) is not None:build_extra["embedder_config"]=c.embedder
             if self.governor_pool is not None:build_extra["governor_pool"]=self.governor_pool
             if getattr(c,"query_rules",None) is not None:build_extra["query_rules"]=c.query_rules
             if getattr(c,"enable_mcp",False):build_extra["enable_mcp"]=True
+            if getattr(c,"codemap",None) is not None:build_extra["codemap_config"]=c.codemap
             self.built=build_native(pools=self.pools,deployment=c.deployment,chain=c.chain,public_keys=c.public_keys,
                 channel_secret=c.channel_secret,cas=c.cas,categories=list(c.categories),bounds=c.bounds,
                 monitor=self.monitor,capability_mode=True,login=c.native_user,

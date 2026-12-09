@@ -15,7 +15,8 @@ ALLOWED = (
     ({"host": "127.0.0.1", "hostaddr": "127.0.0.1"}, {}),
     ({"host": "127.0.0.1,/tmp"}, {}),
     ({}, {"PGHOST": "127.0.0.1"}),
-    ({"host": "postgres"}, {"RB_TEST_PG_SERVICE_HOST": "postgres"}),
+    ({"host": "postgres"}, {"RB_TEST_PG_SERVICE_HOST": "postgres", "CI": "true"}),
+    ({"host": "postgres"}, {"RB_TEST_PG_SERVICE_HOST": "postgres", "GITEA_ACTIONS": "true"}),
 )
 REFUSED = (
     ({"host": "db.example.org"}, {}),
@@ -27,9 +28,10 @@ REFUSED = (
     ({}, {"PGHOSTADDR": "192.0.2.10"}),
     ({"host": "127.0.0.1,db.example.org"}, {}),
     ({"host": "postgres"}, {}),  # a service name is allowed only when it is the named CI service
-    ({"host": "postgres"}, {"RB_TEST_PG_SERVICE_HOST": "pg"}),
-    ({"host": "postgres", "hostaddr": "127.0.0.1"}, {"RB_TEST_PG_SERVICE_HOST": "postgres"}),
-    ({"host": "db.example.org"}, {"RB_TEST_PG_SERVICE_HOST": "db.example.org"}),  # not a single label
+    ({"host": "postgres"}, {"RB_TEST_PG_SERVICE_HOST": "postgres"}),  # refused outside CI
+    ({"host": "postgres"}, {"RB_TEST_PG_SERVICE_HOST": "pg", "CI": "true"}),
+    ({"host": "postgres", "hostaddr": "127.0.0.1"}, {"RB_TEST_PG_SERVICE_HOST": "postgres", "CI": "true"}),
+    ({"host": "db.example.org"}, {"RB_TEST_PG_SERVICE_HOST": "db.example.org", "CI": "true"}),  # not a single label
 )
 
 
@@ -50,9 +52,10 @@ class DsnGuard(unittest.TestCase):
             return SimpleNamespace(info=SimpleNamespace(host=host, hostaddr=hostaddr))
         pg_live.check_connection(conn("127.0.0.1", "127.0.0.1"), {})
         pg_live.check_connection(conn("/var/run/postgresql"), {})
-        pg_live.check_connection(conn("postgres", "172.18.0.3"), {"RB_TEST_PG_SERVICE_HOST": "postgres"})
+        pg_live.check_connection(conn("postgres", "172.18.0.3"), {"RB_TEST_PG_SERVICE_HOST": "postgres", "CI": "true"})
         for bad, environ in ((conn("db.example.org", "192.0.2.4"), {}), (conn("127.0.0.1", "192.0.2.4"), {}),
-                             (conn("postgres", "8.8.8.8"), {"RB_TEST_PG_SERVICE_HOST": "postgres"}),
+                             (conn("postgres", "8.8.8.8"), {"RB_TEST_PG_SERVICE_HOST": "postgres", "CI": "true"}),
+                             (conn("postgres", "172.18.0.3"), {"RB_TEST_PG_SERVICE_HOST": "postgres"}),
                              (conn("postgres", "172.18.0.3"), {})):
             with self.subTest(info=bad.info, environ=environ):
                 with self.assertRaises(pg_live.UnsafeTarget):

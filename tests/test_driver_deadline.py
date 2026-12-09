@@ -14,7 +14,7 @@ class DriverDeadlineTests(unittest.TestCase):
             clock[0]=11.0
             return [1.0,0.0]
         driver=self.driver(vector)
-        with patch("relaybrain.drivers.read.time.monotonic",side_effect=lambda:clock[0]), patch("relaybrain.drivers.read.urllib.request.urlopen",return_value=io.BytesIO(b'{"result":[]}')) as transport:
+        with patch("relaybrain.drivers.read.time.monotonic",side_effect=lambda:clock[0]), patch("relaybrain.drivers.read.urllib.request.urlopen",return_value=io.BytesIO(b'{"result":{"points":[]}}')) as transport:
             with self.assertRaises(TimeoutError):
                 driver.query("query",{"compartment"},{"kinds":["docs"]},8,10.0)
             transport.assert_not_called()
@@ -26,7 +26,7 @@ class DriverDeadlineTests(unittest.TestCase):
             clock[0]=9.5
             return [1.0,0.0]
         driver=self.driver(vector)
-        with patch("relaybrain.drivers.read.time.monotonic",side_effect=lambda:clock[0]), patch("relaybrain.drivers.read.urllib.request.urlopen",return_value=io.BytesIO(b'{"result":[]}')) as transport:
+        with patch("relaybrain.drivers.read.time.monotonic",side_effect=lambda:clock[0]), patch("relaybrain.drivers.read.urllib.request.urlopen",return_value=io.BytesIO(b'{"result":{"points":[]}}')) as transport:
             self.assertEqual(driver.query("query",{"compartment"},{"kinds":["docs"]},8,10.0),[])
             self.assertEqual(transport.call_args.kwargs["timeout"],0.5)
         self.assertEqual(driver.calls,1)

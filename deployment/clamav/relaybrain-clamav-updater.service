@@ -1,0 +1,31 @@
+# Optional ClamAV signature updater host unit (E1261, Attachments §7). Off by default.
+# Separate user; never mounts or sees RelayBrain store/staging/config/secrets or scanner socket.
+# Requires explicit operator egress allowance for signature mirror, or offline DB import.
+[Unit]
+Description=RelayBrain optional ClamAV signature updater
+
+[Service]
+Type=simple
+User=relaybrain-clamav-updater
+Group=relaybrain-clamav-updater
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateIPC=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+InaccessiblePaths=/var/lib/relaybrain /etc/relaybrain /run/relaybrain /run/secrets /run/relaybrain-clamav
+ReadWritePaths=/var/lib/relaybrain-clamav-db
+ExecStart=/usr/bin/freshclam --daemon --checks=4
+Restart=on-failure
+RestartSec=10s
+MemoryMax=512M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

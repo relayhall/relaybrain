@@ -147,6 +147,8 @@ class EvalSetAndReference(ParityCase):
         self.assertEqual((len(self.eval_set.queries), len(self.eval_set.documents)), (4, 12))
         bad = {
             'duplicate id': [{'id': 'a', 'kind': 'query', 'text': 'x'}, {'id': 'a', 'kind': 'document', 'text': 'y'}],
+            'duplicate query text': [{'id': 'q1', 'kind': 'query', 'text': 'same'}, {'id': 'q2', 'kind': 'query', 'text': 'same'}, {'id': 'd1', 'kind': 'document', 'text': 'y'}],
+            'duplicate document text': [{'id': 'q1', 'kind': 'query', 'text': 'x'}, {'id': 'd1', 'kind': 'document', 'text': 'dup'}, {'id': 'd2', 'kind': 'document', 'text': 'dup'}],
             'unknown kind': [{'id': 'a', 'kind': 'other', 'text': 'x'}],
             'title on a query': [{'id': 'a', 'kind': 'query', 'text': 'x', 'title': 't'}, {'id': 'b', 'kind': 'document', 'text': 'y'}],
             'unknown field': [{'id': 'a', 'kind': 'query', 'text': 'x', 'extra': 1}],

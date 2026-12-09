@@ -84,6 +84,14 @@ GRANT EXECUTE ON FUNCTION rb_model.ensure_projection_index(uuid,uuid) TO relaybr
 GRANT USAGE ON SCHEMA rb_content,rb_provider,rb_model TO relaybrain_store_reader;
 GRANT SELECT ON rb_content.objects,rb_content.revisions,rb_provider.configs,rb_model.processing_generations,
  rb_model.generation_heads,rb_model.vector_artifacts,rb_model.chunks,rb_model.projections TO relaybrain_store_reader;
+DO $digestion$
+BEGIN
+ IF to_regclass('rb_provider.digestion_settings') IS NOT NULL THEN
+  GRANT SELECT,INSERT ON rb_provider.digestion_settings TO relaybrain_ingest;
+  GRANT UPDATE(embeddings_mode,embeddings_provider,embeddings_provider_name,embeddings_endpoint,embeddings_egress_rule,embeddings_secret_ref,ocr_enabled,ocr_languages,transcription_enabled,transcription_provider,transcription_provider_name,transcription_model,transcription_endpoint,transcription_egress_rule,transcription_secret_ref,transcription_max_minutes_per_file,transcription_max_minutes_per_day,updated_by,updated_at) ON rb_provider.digestion_settings TO relaybrain_ingest;
+  GRANT SELECT ON rb_provider.digestion_settings TO relaybrain_store_reader;
+ END IF;
+END $digestion$;
 -- The authority columns N2 granted for the vector driver's direct statements, revoked (0016: the bound search reads
 -- them as relaybrain_vector_owner). Revoking a table privilege revokes the column privileges of the same kind too.
 REVOKE ALL ON rb_publication.heads,rb_authority.compartments FROM relaybrain_store_reader;

@@ -157,6 +157,8 @@ class DD4PostCommitDigestionLiveTests(_dd2_live.GovernorDocumentDoorLiveTests):
         self.digest_srv = SubprocessDigestServer(Path(self.store_dir) / f"dig-{secrets.token_hex(4)}", override=lambda fd, req: self.override_fn(fd, req) if self.override_fn else None)
         self.addCleanup(self.digest_srv.close)
         self.digester_client = digester.DigesterClient(self.digest_srv.path, expected_supervisor_uid=os.geteuid())
+        # every upload here is a project document whose digestion is the subject (S2 lifts the write-side rule only)
+        self.lift_binary_rule()
 
     def _mint_doc_token(self, op="propose", sub="sub-A", **extra):
         return self.doc_wa(op=op, sub=sub, **extra)

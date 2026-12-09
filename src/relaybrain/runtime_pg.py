@@ -1,3 +1,4 @@
+import os
 """Inactive PostgreSQL API construction. No entrypoint, migration or fallback.
 
 The separately supervised lifecycle singleton is never owned by an API replica.
@@ -128,13 +129,15 @@ class Constructed:
             except Exception:pass
         self.pools.close()
 
-def _build_drivers(pools,deployment,chain,capability_mode,drivers_config,kf_config,pg_auth,categories):
+def _build_drivers(pools,deployment,chain,capability_mode,drivers_config,kf_config,pg_auth,categories,embedder_config=None):
     from .foundation.postgres.lexical import LexicalDriver
     base_cats=list(categories)
-    if drivers_config is None and kf_config is None:
+    if drivers_config is None and kf_config is None and embedder_config is None:
         return [LexicalDriver(deployment.id,pools.content,chain=chain if capability_mode else None)],base_cats
     drivers=[];kf_added=False
     entries=list(drivers_config) if drivers_config is not None else [{"type":"lexical"}]
+    if embedder_config is not None and not any(e.get("type")=="vector" for e in entries):
+        entries.append({"type":"vector","embedder_url":embedder_config["endpoint"],"timeout_seconds":embedder_config.get("timeout_seconds",2.0)})
     if kf_config is not None and not any(e.get("type")=="kf" for e in entries):
         entries.append({"type":"kf"})
     for d in entries:
@@ -143,7 +146,23 @@ def _build_drivers(pools,deployment,chain,capability_mode,drivers_config,kf_conf
             drivers.append(LexicalDriver(deployment.id,pools.content,chain=chain if capability_mode else None))
         elif kind=="vector":
             from .foundation.postgres.vector_search import VectorDriver
-            drivers.append(VectorDriver(deployment.id,pools.content,chain=chain if capability_mode else None,direct=not capability_mode))
+            vdrv=VectorDriver(deployment.id,pools.content,chain=chain if capability_mode else None,direct=not capability_mode)
+            e_url=d.get("embedder_url") or (embedder_config["endpoint"] if embedder_config else None)
+            e_fn=d.get("embed_fn")
+            if e_url or e_fn or d.get("auto_embed"):
+                from .foundation.postgres.semantic_query import NativeSemanticQueryDriver
+                t_sec=float(d.get("timeout_seconds",(embedder_config or {}).get("timeout_seconds",2.0)))
+                ca_f=d.get("ca_file") or (embedder_config or {}).get("ca_file")
+                key_f=d.get("api_key_file") or (embedder_config or {}).get("api_key_file")
+                drivers.append(NativeSemanticQueryDriver(deployment.id,pools.content,vdrv,chain=chain if capability_mode else None,embedder_url=e_url,timeout_seconds=t_sec,embed_fn=e_fn,ca_file=ca_f,api_key_file=key_f))
+            else:
+                drivers.append(vdrv)
+        elif kind=="keyword-only":
+            # E1121/E1126: no embedder by choice; the semantic leg answers the explicit keyword fallback.
+            if set(d)!={"type"} or embedder_config is not None or any(e.get("type")=="vector" for e in entries):
+                raise ValueError("keyword-only driver takes no settings and excludes a vector driver or embedder")
+            from .foundation.postgres.semantic_query import KeywordOnlySemanticLeg
+            drivers.append(KeywordOnlySemanticLeg())
         elif kind=="kf":
             from .drivers.fabric import KnowledgeFabricDriver,CATEGORIES as KF_CATEGORIES,ATTACHMENT_CATEGORY
             settings={**(kf_config or {}),**{k:v for k,v in d.items() if k!="type"}}
@@ -167,8 +186,8 @@ def _build_drivers(pools,deployment,chain,capability_mode,drivers_config,kf_conf
 
 def build_native(*,pools,deployment,chain,public_keys,channel_secret,cas,categories,bounds,monitor,capability_mode=False,
                  login=None,document_erasure=False,cas_backend=None,drivers_config=None,kf_config=None,
-                 governor_config=None,query_rules=None,enable_mcp=False,
-                 governor_connect=None,governor_pool=None,governor_conninfo=None):
+                 governor_config=None,embedder_config=None,query_rules=None,enable_mcp=False,
+                 governor_connect=None,governor_pool=None,governor_conninfo=None,clamav_config=None,codemap_config=None):
     """Unified PostgreSQL native builder for Wave A3 and [C11]."""
     from .security import Guardian
     from .foundation.postgres.channel_samples import ChannelSamples
@@ -187,15 +206,35 @@ def build_native(*,pools,deployment,chain,public_keys,channel_secret,cas,categor
         if kf_config is not None or governor_config is not None or (drivers_config and any(d.get("type")=="kf" for d in drivers_config)):
             from .foundation.postgres.governor_authority import PgGovernorAuthority
             pg_read_auth=PgGovernorAuthority(deployment.id,deployment.issuer,deployment.audience,pools.checkout,chain=chain)
-        drivers,eff_categories=_build_drivers(pools,deployment,chain,capability_mode,drivers_config,kf_config,pg_read_auth,categories)
+        drivers,eff_categories=_build_drivers(pools,deployment,chain,capability_mode,drivers_config,kf_config,pg_read_auth,categories,embedder_config=embedder_config)
         notes_driver=next((d for d in drivers if getattr(d,"notes",None) is not None),None)
+        if notes_driver is None:
+            from .foundation.postgres.notes_adapter import NativePgNotesDriver
+            notes_driver=NativePgNotesDriver(deployment.id,pools.content,chain=chain if capability_mode else None)
         from .foundation.postgres.readiness import Readiness
         readiness=Readiness(pools,repository,monitor,login=login,cas=cas if cas_backend is None else None,cas_backend=cas_backend) if repository is not None else None
         from .foundation.postgres.notes import declared_categories
         governor=None
+        cm_client=None;cm_on=False;cm_secret_err=None
+        if isinstance(codemap_config,dict) and codemap_config.get("enabled") is True:
+            from .foundation.postgres.codemap_client import CodemapSecretInvalidError,CodemapUdsClient,load_codemap_hmac_secret
+            cm_on=True
+            sec_file=codemap_config.get("hmac_secret_file") or os.environ.get("CODEMAP_GUARDIAN_HMAC_SECRET_FILE","")
+            try:
+                hmac_sec=load_codemap_hmac_secret(sec_file)
+                cm_client=CodemapUdsClient(
+                    socket_path=codemap_config.get("guardian_socket") or "/run/relaybrain-codemap/codemap-guardian.sock",
+                    deployment_id=deployment.id,
+                    hmac_secret=hmac_sec,
+                    timeout_seconds=float(codemap_config.get("timeout_seconds",5.0)),
+                    expected_supervisor_uid=codemap_config.get("expected_supervisor_uid"),
+                )
+            except CodemapSecretInvalidError as err:
+                cm_secret_err=err.path_label
         source=Source(guardian,deployment,chain,pools.checkout,cas or ".",drivers,declared_categories(eff_categories),bounds,monitor,
             repository=repository,ready=readiness,document_erasure=document_erasure,
-            notes_driver=notes_driver,stats_control=pg_read_auth,query_rules=query_rules,enable_mcp=enable_mcp,cas_backend=cas_backend)
+            notes_driver=notes_driver,stats_control=pg_read_auth,query_rules=query_rules,enable_mcp=enable_mcp,cas_backend=cas_backend,
+            codemap_client=cm_client,with_codemap=cm_on,codemap_secret_error=cm_secret_err)
         if governor_config is not None:
             from .foundation.postgres.governor_authority import PgGovernorAuthority
             from .drivers.fabric import KnowledgeFabricDriver
@@ -218,7 +257,7 @@ def build_native(*,pools,deployment,chain,public_keys,channel_secret,cas,categor
                 raise ValueError("governor requires one kf driver")
             if len(kf)>1:raise ValueError("governor allows at most one kf driver")
             gov_guard=_GovernorGuardianBridge(guardian,pools.checkout,deployment,chain,repository)
-            governor=Governor(pg_gov_auth,gov_guard,source,kf[0] if kf else None,governor_config,cas_backend=cas_backend)
+            governor=Governor(pg_gov_auth,gov_guard,source,kf[0] if kf else None,governor_config,cas_backend=cas_backend,clamav_config=clamav_config)
             source.governor=governor
         eff_gov_pool=created_gov_pool if created_gov_pool is not None else governor_pool
         return Constructed(source,pools,monitor,governor=governor,notes_driver=notes_driver,stats_control=pg_read_auth,

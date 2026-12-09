@@ -9,3 +9,8 @@ src/relaybrain/foundation/postgres/migrations.py:generic-api-key:16
 tests/test_clockd.py:generic-api-key:163
 # Synthetic dummy SSH key test string in governor unit test
 tests/test_governor.py:generic-api-key:740
+# Public HuggingFace Git commit SHA for gpustack/bge-m3-GGUF tokenizer_version
+src/relaybrain/foundation/embedding_models.py:generic-api-key:340
+# Synthetic dummy secret test fixtures in ATT-B4 digester unit test
+tests/test_att_b4_digester_classes.py:generic-api-key:402
+tests/test_att_b4_digester_classes.py:generic-api-key:403

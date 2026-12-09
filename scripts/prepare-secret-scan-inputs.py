@@ -14,11 +14,16 @@ import binascii
 import hashlib
 import os
 import re
+import io
 import sys
+import zipfile
 from collections import deque
 from pathlib import Path
 
 MAX_SOURCE_FILE = 32 * 1024 * 1024
+EXEMPT_ZIP_FIXTURES = {
+    "tests/fixtures/digest/polish.docx": "88538487e9ad6623b71c087e85dcfb8617c059f8dd071f3e89ab92fdb65f5fd4",
+}
 MAX_DECODED_TOTAL = 64 * 1024 * 1024
 BASE64_TOKEN = re.compile(rb"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/-]{16,}={0,2}(?![A-Za-z0-9_+/=-])")
 
@@ -96,6 +101,20 @@ def main() -> int:
 
         kind = archive_kind(data)
         if kind:
+            if kind == "zip" and EXEMPT_ZIP_FIXTURES.get(origin) == digest:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        member_bytes = zf.read(info)
+                        decoded_total += len(member_bytes)
+                        if decoded_total > MAX_DECODED_TOTAL:
+                            print("Decoded secret-scan input exceeded the fail-closed 64 MiB budget", file=sys.stderr)
+                            return 2
+                        member_digest = hashlib.sha256(member_bytes).hexdigest()
+                        (output / member_digest).write_bytes(member_bytes)
+                        queue.append((f"{origin}!{info.filename}", member_bytes))
+                continue
             print(f"Archive payloads are not permitted in the public tree: {origin} ({kind})", file=sys.stderr)
             return 2
 

@@ -163,7 +163,7 @@ def image_entrypoint(config_path):
 
 
 def store_response():
-    return io.BytesIO(b'{"result":[]}')
+    return io.BytesIO(b'{"result":{"points":[]}}')
 
 
 class FixtureMissTests(unittest.TestCase):
@@ -236,7 +236,7 @@ class RuntimeGateTests(unittest.TestCase):
             # Positive control: the mapped text still reaches the store with its synthetic vector.
             self.assertEqual(driver.query(MAPPED, SCOPE, FILTER, 8, time.monotonic() + 10), [])
             transport.assert_called_once()
-            self.assertEqual(json.loads(transport.call_args.args[0].data)["vector"], [1.0, 0.0])
+            self.assertEqual(json.loads(transport.call_args.args[0].data)["query"], [1.0, 0.0])
         self.assertEqual(driver.calls, 1)
 
 

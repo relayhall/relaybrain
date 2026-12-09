@@ -10,8 +10,10 @@ the same scripts CI runs for the core: `check_venv_lock.py requirements-digest.t
 `build_sbom.py --policy dependency-policy.digest.json --dpkg-status /var/lib/dpkg/status` (written to
 `/app/sbom.digest.cdx.json`). Any mismatch fails the build.
 
-The lock is the weight-free path and nothing else: lxml 6.1.3, pillow 12.3.0, pypdfium2 5.14.0, python-docx 1.2.0,
-typing-extensions 4.16.0, and the build tools pip 25.1.1, setuptools 80.9.0, wheel 0.45.1. Every requirement of
+The lock is the weight-free path and nothing else: et-xmlfile 2.0.0 (MIT), lxml 6.1.3 (BSD-3-Clause), openpyxl
+3.1.5 (MIT), pillow 12.3.0 (MIT-CMU exception), pypdfium2 5.14.0 (BSD-3-Clause/Apache-2.0 exception),
+python-docx 1.2.0 (MIT), python-pptx 1.0.2 (MIT), typing-extensions 4.16.0 (PSF-2.0), xlsxwriter 3.3.5
+(BSD-2-Clause), and the build tools pip 25.1.1, setuptools 80.9.0, wheel 0.45.1. Every requirement of
 these is in the lock (`pip check` in the image reports only the RelayBrain wheel's own server dependencies, which are
 deliberately not installed). The core's `dependency-policy.json` and `requirements-ci.txt` are unchanged, and the
 digest policy's `allowed_licenses` equals the core's (`tests/test_digester.py` checks both).
@@ -27,16 +29,16 @@ The first draft also locked certifi (MPL-2.0), defusedxml (PSFL) and tqdm (MPL-2
 requires them (they belong to the Docling closure, which is not in this image), so they and their exceptions are
 removed; no MPL-2.0 component remains, so NOTICE carries no MPL source offer for the digester.
 
-GPL, AGPL and SSPL components stay refused: no PyMuPDF/MuPDF, poppler, Ghostscript or ClamAV.
+GPL, AGPL and SSPL components stay refused in RelayBrain and `relaybrain-digest`: no PyMuPDF/MuPDF, poppler, Ghostscript or linked ClamAV. Under owner ruling E1261 (Attachments & digestion §7, §15), ClamAV (GPL-2.0) is permitted strictly as an optional separate external process (`deployment/clamav/`) communicating over a local Unix socket (`zFILDES` FD passing) and never linked into RelayBrain.
 
 ## 2. SBOM
 
 `/app/sbom.digest.cdx.json` (CycloneDX 1.6) lists the audited wheels, the native libraries bundled inside them, read
 from each wheel's RECORD with sha256 (pillow.libs/, lxml.libs/, pypdfium2_raw/libpdfium), and every Debian package
 dpkg reports installed, by name, version and architecture (`pkg:deb/debian/...`). No licence is asserted for bundled
-libraries or Debian packages; their review belongs to N8 before the RC. Tesseract 5.3.0-2 and tesseract-ocr-eng
-1:4.1.0-2 (bookworm) are pinned by version in `Dockerfile.digest`; the Debian archive itself is not snapshotted, so a
-future rebuild fails loudly when Debian drops those versions.
+libraries or Debian packages; their review belongs to N8 before the RC. Tesseract 5.3.0-2, tesseract-ocr-eng
+1:4.1.0-2 and tesseract-ocr-pol 1:4.1.0-2 (bookworm) are pinned by version in `Dockerfile.digest`; the Debian
+archive itself is not snapshotted, so a future rebuild fails loudly when Debian drops those versions.
 
 ## 3. Docling layout weights: licence and digest record
 
@@ -78,3 +80,19 @@ as a worker is (so the times include interpreter start and imports, about 0.05 s
 child. Every cell is far inside the probe's 30 s and 512 MiB and the digest's 1800 s and 1.5 GiB. The fixtures are
 small and synthetic; a few-hundred-page scanned PDF scales with its OCR pages (about 0.5 s and 1.3 s CPU per scanned
 page here), which was not measured.
+
+## 5. Audio and video decoding (`ffmpeg` separate-process CLI exception, ATT-B6)
+
+`Dockerfile.digest` pins Debian 12 (bookworm) `ffmpeg=${FFMPEG_VERSION}` (`7:5.1.9-0+deb12u1`). Inspecting the
+package's `/usr/share/doc/ffmpeg/copyright` on 2 Dec 2026 confirms the default Debian build enables GPL components and
+the resulting binaries (`ffmpeg`, `ffprobe`) are licensed under **`GPL-2.0-or-later`**.
+
+Per the ratified design (`ATTACHMENTS-DIGESTION-DESIGN-RATIFIED-2026-12-01` §15 row 7, §6.3), `ffmpeg` and `ffprobe`
+run **only as isolated child processes** (`execve`, `-threads 1`, networkless, capability-free uid slot) over a single
+read-only file descriptor (`/dev/fd/<fd>`) returning metadata or 16 kHz mono s16le PCM to stdout. Neither Python nor
+any RelayBrain module links against `libav*`/`ffmpeg`. `deployment/digester/sbom.digest.json` records `ffmpeg`
+(`GPL-2.0-or-later`) with `relaybrain:dependency-purpose = os-runtime-subprocess` and
+`relaybrain:copyleft-exception = separate-process-cli:ratified-2026-12-01-section-15-row-7`.
+
+Streaming check (WSL2 Linux, 256 MiB synthetic MP4, `ffmpeg -threads 1 -ss 0 -t 5 -i /dev/fd/{fd}`): 0.092 s wall,
+56 264 KiB max RSS, 0 tmpfs writes; `ffprobe` + `ffmpeg` also verified at exit code 0 under `RLIMIT_AS=512 MiB`.

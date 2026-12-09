@@ -55,6 +55,7 @@ SCHEMA_UNMEASURED_SCOPED = {
     "rb_access.channel_logins": "0006_channel_capability.sql:2 deployment_id:4",
     "rb_access.native_logins": "0007_native_capabilities.sql:2 deployment_id:3",
     "rb_provider.configs": "0010_provider_configs.sql:12 deployment_id:13",
+    "rb_provider.digestion_settings": "0030_provider_kinds_and_digestion_settings.sql:39 deployment_id:40",
     "rb_erasure.requests": "0014_erasure.sql:35 deployment_id:36",
     "rb_erasure.steps": "0014_erasure.sql:52 deployment_id:53",
     "rb_erasure.horizons": "0014_erasure.sql:68 deployment_id:69",
@@ -63,6 +64,12 @@ SCHEMA_UNMEASURED_SCOPED = {
     "rb_governor.jti": "0019_governor.sql:110 deployment_id:111",
     "rb_governor.ledger": "0019_governor.sql:120 deployment_id:121",
     "rb_documents.documents": "0022_documents.sql:50 deployment_id:51",
+    "rb_documents.large_media_chunks": "0031_erasure_extension_and_quotas.sql:67 deployment_id:68",
+    "rb_documents.quota_policies": "0031_erasure_extension_and_quotas.sql:111 deployment_id:112",
+    "rb_documents.project_quotas": "0031_erasure_extension_and_quotas.sql:123 deployment_id:124",
+    "rb_documents.account_daily_usage": "0031_erasure_extension_and_quotas.sql:133 deployment_id:134",
+    "rb_import.sessions": "0033_vault_import_map.sql:48 deployment_id:49",
+    "rb_import.ref_map": "0033_vault_import_map.sql:164 deployment_id:165",
     "rb_governor.document_proposals": "0022_documents.sql:88 deployment_id:89",
     "rb_authority.shared_writer_generations": "0027_pg_cutover_parity_and_audit_archive.sql:99 deployment_id:100",
     "rb_authority.shared_writers": "0027_pg_cutover_parity_and_audit_archive.sql:106 deployment_id:107",
@@ -366,8 +373,8 @@ class RollbackEvidenceTests(unittest.TestCase):
 
     def test_the_schema_census_agrees_with_two_independent_derivations(self):
         scoped, unscoped = schema_census()
-        self.assertEqual(len(scoped) + len(unscoped), 47)  # 0013..0022 -> 38; 0027 added six; 0028 three registries
-        self.assertEqual(len(scoped), 40)
+        self.assertEqual(len(scoped) + len(unscoped), 54)  # 0013..0022 -> 38; 0027 added six; 0028 three registries; 0030 digestion_settings; 0031 erasure+quotas; 0033 import sessions+ref map
+        self.assertEqual(len(scoped), 47)
         # The hand-copied literals in this file and the parsed schema must agree, so neither alone is trusted.
         self.assertTrue(set(SCHEMA_SCOPED) <= scoped, sorted(set(SCHEMA_SCOPED) - scoped))
         self.assertTrue(set(SCHEMA_UNMEASURED_SCOPED) <= scoped, sorted(set(SCHEMA_UNMEASURED_SCOPED) - scoped))

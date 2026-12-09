@@ -118,7 +118,7 @@ class Head:
         ref(self.reference); uuid(self.compartment); integer(self.version)
         require(self.version > 0, "publication version")
         # ATTACHMENT_MAX_BYTES (64 MiB) for governed kf:attachment external objects; CAS/publication heads remain capped at 16 MiB.
-        max_bytes = 67108864 if self.category == "kf:attachment" else 16777216
+        max_bytes = 268435456 if self.category == "relaybrain:large-media" else (67108864 if self.category == "kf:attachment" else 16777216)
         integer(self.total_bytes); require(self.total_bytes <= max_bytes, "document cap")
         scalar(self.title, 1024); scalar(self.label,256); scalar(self.category,128)
         require(self.kind in ("code","docs","data"), "kind")

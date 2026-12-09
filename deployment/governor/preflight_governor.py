@@ -27,13 +27,14 @@ TARGET = "/run/relaybrain-kf-governor/credential"
 KNOWN = {"credential_file", "proposal_ttl_seconds", "kf_timeout_seconds", "request_deadline_seconds",
          "open_per_account", "open_total", "daily_commits_per_account", "shared_notes"}
 ACCOUNT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-POST_LOCATIONS = ["/knowledge/search", "/knowledge/get", "/knowledge/write/propose", "/knowledge/write/preview",
+POST_LOCATIONS = ["/knowledge/search", "/knowledge/get", "/knowledge/documents/resolve", "/knowledge/write/propose", "/knowledge/write/preview",
                   "/knowledge/write/commit", "/knowledge/document/status"]
 DOC_PROPOSE_LOCATION = "/knowledge/write/document/propose"
+MEDIA_PROPOSE_LOCATION = "/knowledge/write/media/propose"
 # NM D-2 (E499 (2)): the three POST write locations raise the body cap to 1m for 256 KiB note bodies; the read pair
 # and the document status read keep the server-level 64k.
 WRITE_1M_LOCATIONS = ("/knowledge/write/propose", "/knowledge/write/preview", "/knowledge/write/commit")
-LOCATIONS = [*POST_LOCATIONS, DOC_PROPOSE_LOCATION]
+LOCATIONS = [*POST_LOCATIONS, DOC_PROPOSE_LOCATION, MEDIA_PROPOSE_LOCATION]
 
 
 class Report:
@@ -114,6 +115,12 @@ def check_nginx(rep, text, allow):
                    and "proxy_request_buffering off;" in body
                    and ("proxy_pass http://source:8765%s;" % path) in body,
                    "nginx: %s is PUT-only, 16m unbuffered, and proxied to the same source path" % path)
+        elif path == MEDIA_PROPOSE_LOCATION:
+            rep.ok("limit_except PUT { deny all; }" in body
+                   and "client_max_body_size 256m;" in body
+                   and "proxy_request_buffering off;" in body
+                   and ("proxy_pass http://source:8765%s;" % path) in body,
+                   "nginx: %s is PUT-only, 256m unbuffered, and proxied to the same source path" % path)
         else:
             caps = re.findall(r"client_max_body_size [^;]*;", body)
             rep.ok("limit_except POST { deny all; }" in body

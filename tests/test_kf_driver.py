@@ -176,9 +176,9 @@ class KnowledgeFabricTests(unittest.TestCase):
         self.assertEqual(self.paths("sub-C"), common | {PROJ_META})
         rows = {ref_path(r["ref"]): r for r in self.search("sub-A")["results"]}
         self.assertEqual(rows[PRIV_A]["category"], "kf:private")
-        self.assertEqual(rows[PRIV_A]["compartment"], {"id": self.personal["sub-A"], "label": "Alpha"})
+        self.assertEqual(rows[PRIV_A]["compartment"], {"id": self.personal["sub-A"], "label": "Alpha", "kind": "personal"})
         self.assertEqual(rows[SHARED]["category"], "kf:shared")
-        self.assertEqual(rows[SHARED]["compartment"], {"id": self.driver.base_ids["shared"], "label": "Knowledge Fabric: shared"})
+        self.assertEqual(rows[SHARED]["compartment"], {"id": self.driver.base_ids["shared"], "label": "Knowledge Fabric: shared", "kind": "base"})
         self.assertEqual(rows[SOURCE]["category"], "kf:source")
         self.assertEqual(rows[PROJ_PLAIN]["category"], "kf:project")
         for row in rows.values():
@@ -403,9 +403,9 @@ class KnowledgeFabricTests(unittest.TestCase):
 
         rows_a = {ref_path(r["ref"]): r for r in self.search("sub-A")["results"]}
         self.assertEqual(rows_a[pub_path]["category"], "kf:public")
-        self.assertEqual(rows_a[pub_path]["compartment"], {"id": self.driver.base_ids["public"], "label": "Knowledge Fabric: public"})
+        self.assertEqual(rows_a[pub_path]["compartment"], {"id": self.driver.base_ids["public"], "label": "Knowledge Fabric: public", "kind": "base"})
         self.assertEqual(rows_a[grp_a_path]["category"], "kf:group")
-        self.assertEqual(rows_a[grp_a_path]["compartment"], {"id": grp_a, "label": "Group A"})
+        self.assertEqual(rows_a[grp_a_path]["compartment"], {"id": grp_a, "label": "Group A", "kind": "group"})
 
         self.assertEqual(self.get(pub_path, "sub-B", compartment=self.driver.base_ids["public"])["status"], "content")
         self.assertEqual(self.get(grp_a_path, "sub-A", compartment=grp_a)["status"], "content")

@@ -31,6 +31,7 @@ TN_OFFER = "test_n8_publication_pack.TestNoticeAndSourceOffer."
 TN_IMG = "test_n8_publication_pack.TestPerImageSbomsAndPgvectorPin."
 TN_WHEEL = "test_n8_publication_pack.TestWheelAndNativeLibraryLicences."
 TN_GATE = "test_n8_publication_pack.TestThreatNotesAndResidueTerminologyGates."
+TN_SHIP = "test_n8_publication_pack.TestShippedImagesAreAllInThePack."
 TN_DEVPG = "test_dev_pg_candidate.MutationTests."
 
 MUTANTS = (
@@ -293,6 +294,33 @@ MUTANTS = (
         ),
         "the CLI no longer states that the deployment set was loaded",
         {TN_GATE + "test_gate_report_says_whether_the_deployment_set_was_loaded"},
+    ),
+    (
+        "M21_INSTALLER_IMAGE_WITHOUT_MANIFEST_ENTRY_ACCEPTED",
+        VERIFIER,
+        (
+            (
+                "        if pin not in manifest_pins:\n            raise ValueError(",
+                "        if False:\n            raise ValueError(",
+            ),
+        ),
+        "an installer image constant with no images-manifest.json entry is no longer refused",
+        {
+            TN_SHIP + "test_removing_any_manifest_image_entry_fails_the_check",
+            TN_SHIP + "test_a_new_installer_image_constant_without_an_entry_fails_the_tree_check",
+        },
+    ),
+    (
+        "M22_NOTICE_DIGEST_DIFFERING_FROM_INSTALLER_PIN_ACCEPTED",
+        VERIFIER,
+        (
+            (
+                '            if expected is not None and "sha256:" + digest != expected:\n',
+                "            if False:\n",
+            ),
+        ),
+        "a NOTICE or source-offer digest that differs from the installer pin is no longer refused",
+        {TN_SHIP + "test_notice_or_manifest_digest_that_differs_from_the_installer_pin_fails"},
     ),
 )
 

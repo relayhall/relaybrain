@@ -55,9 +55,11 @@ class DeployMaterialTests(unittest.TestCase):
     def test_the_template_has_exactly_the_write_and_status_locations(self):
         locs = re.findall(r"location = (\S+)", self.template)
         self.assertEqual(locs, ["/knowledge/write/propose", "/knowledge/write/document/propose",
-                                "/knowledge/write/preview", "/knowledge/write/commit", "/knowledge/document/status"])
-        self.assertEqual(self.template.count("limit_except POST { deny all; }"), 4)
-        self.assertEqual(self.template.count("limit_except PUT { deny all; }"), 1)
+                                "/knowledge/write/media/propose", "/knowledge/write/preview",
+                                "/knowledge/write/commit", "/knowledge/document/status",
+                                "/knowledge/documents/resolve"])
+        self.assertEqual(self.template.count("limit_except POST { deny all; }"), 5)
+        self.assertEqual(self.template.count("limit_except PUT { deny all; }"), 2)
         code = [line for line in self.template.splitlines() if not line.strip().startswith("#")]
         self.assertFalse([line for line in code if "location / " in line])
 

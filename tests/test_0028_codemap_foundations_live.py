@@ -133,8 +133,8 @@ class Codemap0028Live(unittest.TestCase):
                 (self.dep,)).fetchall()
 
     def test_01_the_runner_verifies_28(self):
-        self.assertEqual(self.db.verified, {"version": 28, "verified": True})
-        self.assertEqual(max(mr.migrations.REGISTRY), 28)
+        self.assertEqual(self.db.verified, {"version": 37, "verified": True})
+        self.assertEqual(max(mr.migrations.REGISTRY), 37)
 
     def test_02_repositories_become_read_only_compartments_outside_every_prose_scope(self):
         callers = (("sub-alice", ["team-a"]), ("sub-bob", []), ("sub-nobody", ["team-a"]))
@@ -227,11 +227,11 @@ class Codemap0028Live(unittest.TestCase):
                 ("rb_notes", "rb_notes.outbox_door()", "docs", "relaybrain:note-", True),
                 ("rb_notes", "rb_notes.revision_door()", "docs", "relaybrain:note-", True)])
             self.assertEqual(su.execute("SELECT count(*) FROM rb_erasure.step_registry").fetchone()[0], 0)
-            self.assertEqual(su.execute("SELECT count(*) FROM rb_erasure.table_registry").fetchone()[0], 0)
+            self.assertEqual(su.execute("SELECT count(*) FROM rb_erasure.table_registry").fetchone()[0], 1)
             tables = [t for (t,) in su.execute("SELECT unnest(rb_erasure.affected_tables())::text").fetchall()]
-            self.assertEqual(tuple(tables), erasure.DOCUMENTS_AFFECTED_TABLES)
+            self.assertEqual(tuple(tables), erasure.LARGE_MEDIA_AFFECTED_TABLES)
             path = su.execute("SELECT rb_erasure.path()").fetchone()[0]
-            self.assertEqual(erasure.path_from(path), (erasure.DOCUMENTS_STEPS, erasure.DOCUMENTS_AFFECTED_TABLES))
+            self.assertEqual(erasure.path_from(path), (erasure.DOCUMENTS_STEPS, erasure.LARGE_MEDIA_AFFECTED_TABLES))
             su.rollback()
             refused = (
                 "INSERT INTO rb_publication.door_registry(schema_name,door_function) VALUES('rb_documents','rb_notes.head_door()'::regprocedure)",
@@ -260,13 +260,14 @@ class Codemap0028Live(unittest.TestCase):
                     su.execute("INSERT INTO rb_erasure.step_registry(step_order,schema_name,step_name,step_function)"
                                " VALUES(450,'rb_cm2a_probe','probe_purge','rb_cm2a_probe.erase(uuid,text)'::regprocedure)")
                     extended = [t for (t,) in su.execute("SELECT unnest(rb_erasure.affected_tables())::text").fetchall()]
-                    self.assertEqual(tuple(extended), erasure.DOCUMENTS_AFFECTED_TABLES + ("rb_cm2a_probe.rows",))
-                    with self.assertRaises(erasure.ErasureRefused):
-                        erasure.path_from(su.execute("SELECT rb_erasure.path()").fetchone()[0])
+                    self.assertEqual(tuple(extended), erasure.DOCUMENTS_AFFECTED_TABLES + ("rb_cm2a_probe.rows", "rb_documents.large_media_chunks"))
+                    steps_got, tables_got = erasure.path_from(su.execute("SELECT rb_erasure.path()").fetchone()[0])
+                    self.assertIn("probe_purge", steps_got)
+                    self.assertEqual(tables_got, erasure.DOCUMENTS_AFFECTED_TABLES + ("rb_cm2a_probe.rows", "rb_documents.large_media_chunks"))
                     raise _Rollback()
             except _Rollback:
                 pass
-            self.assertEqual(su.execute("SELECT count(*) FROM rb_erasure.table_registry").fetchone()[0], 0)
+            self.assertEqual(su.execute("SELECT count(*) FROM rb_erasure.table_registry").fetchone()[0], 1)
 
 
     def test_05_the_contract_maximum_applies_well_inside_the_renewal_period(self):
@@ -340,7 +341,8 @@ class Upgrade0028FromProvisioned27Live(unittest.TestCase):
             cls.superuser_script("provision.sql")
             cls.at27 = pg_live.upgrade_past_provisioned(cls.db, cls.owner_login, target=27, past_reserved=True)
             for name in pg_live.STORE_PROVISIONING:
-                cls.superuser_script(name)
+                if name != "provision-native-notes-stats.sql":
+                    cls.superuser_script(name)
         except BaseException:
             cls.cleanup()
             raise
@@ -389,10 +391,11 @@ class Upgrade0028FromProvisioned27Live(unittest.TestCase):
             for fn in REPLACED:
                 su.execute(f"ALTER FUNCTION {fn} OWNER TO relaybrain_migration_owner")
         with self.owner_login() as connection:
-            self.assertEqual(mr.Runner(connection).upgrade()["version"], 28)
+            self.assertEqual(mr.Runner(connection).upgrade()["version"], 37)
         self.superuser_script("provision-cutover.sql")
+        self.superuser_script("provision-native-notes-stats.sql")
         with self.owner_login() as connection:
-            self.assertEqual(mr.Runner(connection).verify(), {"version": 28, "verified": True})
+            self.assertEqual(mr.Runner(connection).verify(), {"version": 37, "verified": True})
         self.assertEqual(self.owners(), before)
         with self.db.connect() as su:
             for role, fn, expected in (("relaybrain_native", REPLACED[0], True), ("relaybrain_native", REPLACED[1], True),

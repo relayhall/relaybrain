@@ -13,7 +13,7 @@ reference or changing an operational field yields a new digest and the same fing
 import hashlib
 import json
 import uuid
-from ..provider_config import FIELDS, fingerprint, validate
+from ..provider_config import FIELDS, fingerprint, validate, validate_kind
 from .protocols import FreshPrimaryTransaction, ProviderConfigConflict, ProviderConfigRef
 
 COLUMNS = ('deployment_id', 'config_digest', 'fingerprint', 'schema_version', 'secret_ref',
@@ -26,6 +26,12 @@ REGISTER_SQL = (
     "VALUES(%s,%s,%s,%s,%s,%s,%s,%s::jsonb) "
     "ON CONFLICT (deployment_id, config_digest) DO NOTHING RETURNING config_digest"
 )
+# Kind-tagged conditional write (migration 0030, ATT-B5 / E1259): embedding | asr | ocr.
+REGISTER_KIND_SQL = (
+    "INSERT INTO rb_provider.configs(" + ",".join(COLUMNS) + ",kind) "
+    "VALUES(%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s) "
+    "ON CONFLICT (deployment_id, config_digest) DO NOTHING RETURNING config_digest"
+)
 # Re-read after a conflict or on get: the stored columns must equal the offered configuration.
 EXISTING_SQL = (
     "SELECT " + ",".join(COLUMNS) + " FROM rb_provider.configs"
@@ -35,6 +41,11 @@ EXISTING_SQL = (
 ACTIVE_SQL = (
     "SELECT " + ",".join(COLUMNS) + " FROM rb_provider.configs"
     " WHERE deployment_id=%s AND fingerprint=%s AND activation<>'disabled'"
+    " ORDER BY created_at DESC, config_digest LIMIT %s"
+)
+BY_KIND_SQL = (
+    "SELECT " + ",".join(COLUMNS) + ",kind FROM rb_provider.configs"
+    " WHERE deployment_id=%s AND kind=%s"
     " ORDER BY created_at DESC, config_digest LIMIT %s"
 )
 
@@ -70,7 +81,7 @@ def _ref(row: dict, created: bool) -> ProviderConfigRef:
     return ProviderConfigRef(str(row['deployment_id']), str(row['config_digest']), str(row['fingerprint']),
                              str(row['secret_ref']), str(row['egress_policy']), str(row['activation']), created)
 
-def register(tx: FreshPrimaryTransaction, deployment_id: str, config: dict) -> ProviderConfigRef:
+def register(tx: FreshPrimaryTransaction, deployment_id: str, config: dict, *, kind: str = 'embedding') -> ProviderConfigRef:
     """Persist config once per (deployment_id, config_digest); identical repeats are accepted, differing rows refused.
 
     validate runs before any statement (unknown fields and inline secrets are rejected upstream).
@@ -79,12 +90,17 @@ def register(tx: FreshPrimaryTransaction, deployment_id: str, config: dict) -> P
     ProviderConfigConflict without touching the existing row.
     """
     deployment_id = _deployment_id(deployment_id)
+    kind = validate_kind(kind)
     config = validate(config)
     digest = config_digest(config)
     identity = fingerprint(config)
     params = (deployment_id, digest, identity, config['schema_version'], config['secret_ref'],
               config['egress_policy'], config['activation'], canonical_json(config))
-    if tx.execute(REGISTER_SQL, params).fetchone() is not None:
+    if kind == 'embedding':
+        cursor = tx.execute(REGISTER_SQL, params)
+    else:
+        cursor = tx.execute(REGISTER_KIND_SQL, params + (kind,))
+    if cursor.fetchone() is not None:
         return ProviderConfigRef(deployment_id, digest, identity, config['secret_ref'],
                                  config['egress_policy'], config['activation'], True)
     existing = tx.execute(EXISTING_SQL, (deployment_id, digest)).fetchone()
@@ -126,3 +142,21 @@ def active_for_fingerprint(tx: FreshPrimaryTransaction, deployment_id: str, iden
             break
         refs.append(_ref(dict(row), False))
     return tuple(refs)
+
+
+def list_by_kind(tx: FreshPrimaryTransaction, deployment_id: str, kind: str,
+                 limit: int = ACTIVE_LIMIT_MAX) -> tuple[tuple[ProviderConfigRef, str], ...]:
+    """Bounded lookup of registered provider configurations of a given kind ('embedding' | 'asr' | 'ocr')."""
+    deployment_id = _deployment_id(deployment_id)
+    kind = validate_kind(kind)
+    if type(limit) is not int or not 1 <= limit <= ACTIVE_LIMIT_MAX:
+        raise ValueError('limit shape')
+    cursor = tx.execute(BY_KIND_SQL, (deployment_id, kind, limit))
+    out = []
+    while True:
+        row = cursor.fetchone()
+        if row is None:
+            break
+        mapped = row if isinstance(row, dict) else dict(zip(COLUMNS + ('kind',), row))
+        out.append((_ref(mapped, False), str(mapped['kind'])))
+    return tuple(out)

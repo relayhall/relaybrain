@@ -1,0 +1,21 @@
+# Fixture run override for deployment/digest/compose.digest.overlay.yml (tests/test_digest_polish_ocr_live.py). The
+# digester service keeps EVERY setting of the shipped overlay and runs the SHIPPED image (no test build of the
+# worker); this file only adds a caller in its OWN container, as the service uid, with the committed fixtures
+# mounted read-only and the socket volume.
+services:
+  relaybrain-digest:
+    image: ${RB_FIXTURE_IMAGE:?set RB_FIXTURE_IMAGE}
+    pull_policy: never
+
+  fixture-caller:
+    image: ${RB_FIXTURE_IMAGE:?set RB_FIXTURE_IMAGE}
+    pull_policy: never
+    profiles: ["fixtures"]
+    user: "64000:64000"
+    network_mode: none
+    read_only: true
+    entrypoint: ["python", "-I", "/opt/fixture-caller/digest_fixture_caller.py"]
+    volumes:
+      - ../../tests/support/digest_fixture_caller.py:/opt/fixture-caller/digest_fixture_caller.py:ro
+      - ../../tests/fixtures/digest:/fixtures:ro
+      - relaybrain-digest-sock:/run/relaybrain-digest

@@ -1,0 +1,167 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "container",
+      "bom-ref": "pkg:oci/nginx@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591",
+      "name": "nginx",
+      "version": "1.27.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:image-pin",
+          "value": "nginx:1.27-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591"
+        },
+        {
+          "name": "relaybrain:repo-digest",
+          "value": "sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591"
+        },
+        {
+          "name": "relaybrain:base-os",
+          "value": "Alpine Linux 3.21.3"
+        },
+        {
+          "name": "relaybrain:full-package-inventory",
+          "value": "deployment/sbom/packages.gateway.json"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "pkg:apk/alpine/nginx@1.27.4-r1?arch=x86_64",
+      "name": "nginx",
+      "version": "1.27.4-r1",
+      "purl": "pkg:apk/alpine/nginx@1.27.4-r1?arch=x86_64",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine/libssl3@3.3.3-r0?arch=x86_64",
+      "name": "libssl3",
+      "version": "3.3.3-r0",
+      "purl": "pkg:apk/alpine/libssl3@3.3.3-r0?arch=x86_64",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine/libcrypto3@3.3.3-r0?arch=x86_64",
+      "name": "libcrypto3",
+      "version": "3.3.3-r0",
+      "purl": "pkg:apk/alpine/libcrypto3@3.3.3-r0?arch=x86_64",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine/pcre2@10.43-r0?arch=x86_64",
+      "name": "pcre2",
+      "version": "10.43-r0",
+      "purl": "pkg:apk/alpine/pcre2@10.43-r0?arch=x86_64",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine/zlib@1.3.1-r2?arch=x86_64",
+      "name": "zlib",
+      "version": "1.3.1-r2",
+      "purl": "pkg:apk/alpine/zlib@1.3.1-r2?arch=x86_64",
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:apk/alpine/musl@1.2.5-r9?arch=x86_64",
+      "name": "musl",
+      "version": "1.2.5-r9",
+      "purl": "pkg:apk/alpine/musl@1.2.5-r9?arch=x86_64",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    }
+  ]
+}

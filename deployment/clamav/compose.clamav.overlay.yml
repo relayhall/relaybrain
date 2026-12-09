@@ -1,0 +1,64 @@
+# Optional ClamAV scanner overlay (E1261, Attachments §7). Off by default.
+# Separate GPL-2.0 programs, never linked into RelayBrain (exception on record, E1261 / §15).
+#
+# Security boundaries:
+# - `relaybrain-clamav`: no network at all (network_mode: none), no store/staging/config/credential mounts,
+#   dedicated uid 64200, all capabilities dropped, read-only rootfs, signature DB mounted read-only (:ro),
+#   receives one O_RDONLY FD per request over `/run/relaybrain-clamav/clamd.sock` via `zFILDES` + SCM_RIGHTS.
+# - `relaybrain-clamav-updater`: separate process (`freshclam` or offline signature import), dedicated uid 64201,
+#   never mounts store, staging, config, credentials, or `/run/relaybrain-clamav`. Only reaches the signature
+#   mirror under an explicit operator egress rule (E1261 / DS R-e) and writes to `relaybrain-clamav-db`.
+services:
+  relaybrain-clamav:
+    image: ${RELAYBRAIN_CLAMAV_IMAGE:?set pinned ClamAV image digest}
+    pull_policy: never
+    restart: on-failure
+    user: "64200:64200"
+    init: true
+    network_mode: none
+    ipc: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 1536m
+    command: ["clamd", "--config-file=/etc/clamav/clamd.conf"]
+    volumes:
+      - ./deployment/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+      - relaybrain-clamav-sock:/run/relaybrain-clamav
+      - relaybrain-clamav-db:/var/lib/clamav:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=0700,uid=64200,gid=64200
+      - /run/clamav:rw,noexec,nosuid,nodev,size=4m,mode=0700,uid=64200,gid=64200
+
+  relaybrain-clamav-updater:
+    image: ${RELAYBRAIN_CLAMAV_IMAGE:?set pinned ClamAV image digest}
+    pull_policy: never
+    restart: on-failure
+    user: "64201:64201"
+    init: true
+    ipc: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 32
+    mem_limit: 512m
+    networks:
+      - clamav-egress
+    command: ["freshclam", "--daemon", "--checks=4"]
+    volumes:
+      - relaybrain-clamav-db:/var/lib/clamav:rw
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid=64201,gid=64201
+      - /var/log/clamav:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=64201,gid=64201
+
+networks:
+  clamav-egress: {}
+
+volumes:
+  relaybrain-clamav-sock: {}
+  relaybrain-clamav-db: {}

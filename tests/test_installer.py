@@ -78,6 +78,8 @@ class Recorder:
             return b'[{"Subnet":"172.30.0.0/16","Gateway":"172.30.0.1"}]\n'
         if "relaybrain-pg-migrate" in argv or any(a.endswith("/relaybrain-pg-migrate") for a in argv):
             return b'{"ok": true, "version": 0}\n' if "status" in argv else b'{"ok": true, "version": 20}\n'
+        if "activate-embedder" in argv:
+            return b'{"ok": true, "generation_id": "11111111-1111-4111-8111-111111111111", "epoch": 1, "index": "rb_model.projection_hnsw_test"}\n'
         if "psql" in " ".join(argv) and "-A" in " ".join(argv) and input_bytes is not None:
             # A fresh store (init) and a store holding nothing but this install (apply-return), unless a test says
             # otherwise through query_answers (a substring of the SQL, the answer).
@@ -973,10 +975,73 @@ class LaterSteps(unittest.TestCase):
                                 "name": "relaybrain-gateway", "path": "/healthz"})
         self.assertEqual(inst.estate.read_json(installer.STATE_FILE)["step"], "ready")
         advance(self, inst, "lifecycle-accepted")
+        slept = []
         result = installer.run_verify(argparse.Namespace(), estate=inst.estate, probes=inst.probes,
-                                      output=io.StringIO(), get=lambda *a: (503, {"ready": False, "reason": "expired"}))
+                                      output=io.StringIO(), get=lambda *a: (503, {"ready": False, "reason": "expired"}),
+                                      sleep=slept.append)
         self.assertFalse(result["ready"])
         self.assertEqual(inst.estate.read_json(installer.STATE_FILE)["step"], "lifecycle-accepted")
+        # E1126: a not-ready gateway is retried within the bounded 30 s window, never forever
+        self.assertEqual(len(slept), int(installer.VERIFY_READY_WAIT_SECONDS / installer.VERIFY_READY_INTERVAL_SECONDS))
+
+    def _verify_ready_install(self):
+        inst = Installed(self)
+        inst.run()
+        advance(self, inst, "lifecycle-accepted", endpoint_host="relaybrain-gateway", certificate_sha256="a" * 64)
+        cert = installer.make_gateway_certificate(["relaybrain-gateway"])
+        inst.estate.write("tls/gateway.pem", cert["pem"], 0o644)
+        inst.estate.write("secrets/" + installer.CHANNEL_SECRET_FILE, b"bearer\n", 0o600)
+        return inst
+
+    def test_verify_retries_transient_502_after_soak_lifecycle_until_ready(self):
+        """E1126 clean-room: `install verify` right after soak-lifecycle met a transient 502 on /healthz while
+        relaybrain-api was still binding port 8765; verify now retries within its bounded readiness window."""
+        inst = self._verify_ready_install()
+        answers = [(502, {"unparsed": True}), (502, {"unparsed": True}), ConnectionRefusedError(),
+                   (503, {"ready": False, "reason": "starting"}), (200, {"ready": True})]
+        calls, slept = [], []
+
+        def get(address, port, name, pem, path, bearer):
+            calls.append(path)
+            answer = answers.pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+        out = io.StringIO()
+        result = installer.run_verify(argparse.Namespace(), estate=inst.estate, probes=inst.probes, output=out,
+                                      get=get, sleep=slept.append)
+        self.assertTrue(result["ready"], result)
+        self.assertEqual(result["status"], 200)
+        self.assertEqual(calls, ["/healthz"] * 5)
+        self.assertEqual(slept, [installer.VERIFY_READY_INTERVAL_SECONDS] * 4)
+        self.assertIn("Readiness: 5 attempt(s)", out.getvalue())
+        self.assertEqual(inst.estate.read_json(installer.STATE_FILE)["step"], "ready")
+
+    def test_verify_readiness_window_is_bounded_and_reraises_a_persistent_transport_error(self):
+        inst = self._verify_ready_install()
+        self.assertLessEqual(installer.VERIFY_READY_WAIT_SECONDS, 30)
+        calls = []
+
+        def refused(*a):
+            calls.append(a[4])
+            raise ConnectionRefusedError()
+        with self.assertRaises(ConnectionRefusedError):
+            installer.run_verify(argparse.Namespace(), estate=inst.estate, probes=inst.probes, output=io.StringIO(),
+                                 get=refused, sleep=lambda _s: None)
+        self.assertEqual(len(calls), int(installer.VERIFY_READY_WAIT_SECONDS / installer.VERIFY_READY_INTERVAL_SECONDS) + 1)
+        self.assertEqual(inst.estate.read_json(installer.STATE_FILE)["step"], "lifecycle-accepted")
+        # the monotonic clock bounds the window too: a clock past the window stops after the first attempt
+        ticks = iter([0.0, 31.0, 31.0, 31.0])
+        status, body, attempts = installer.wait_gateway_ready(
+            lambda *a: (502, {}), "127.0.0.1", {"endpoint_host": "relaybrain-gateway"}, "pem", "bearer",
+            sleep=lambda _s: None, clock=lambda: next(ticks))
+        self.assertEqual((status, attempts), (502, 1))
+        # a first answer that is ready never sleeps
+        slept = []
+        self.assertEqual(installer.wait_gateway_ready(
+            lambda *a: (200, {"ready": True}), "127.0.0.1", {"endpoint_host": "relaybrain-gateway"}, "pem", "bearer",
+            sleep=slept.append)[2], 1)
+        self.assertEqual(slept, [])
 
 
 class HarnessClockdPath(unittest.TestCase):
@@ -1265,9 +1330,21 @@ class HarnessClockdPath(unittest.TestCase):
         self.assertEqual(rem8, [])
 
 class Rendering(unittest.TestCase):
-    def test_the_gateway_serves_exactly_the_three_paths(self):
+    def test_the_gateway_serves_all_knowledge_notes_stats_write_and_doc_routes(self):
         conf = installer.render_gateway_conf().decode()
-        self.assertEqual(set(re.findall(r"location = (\S+)", conf)), {"/knowledge/search", "/knowledge/get", "/healthz"})
+        expected_paths = {
+            "/knowledge/search", "/knowledge/explain", "/knowledge/get", "/knowledge/stats",
+            "/knowledge/notes/list", "/knowledge/notes/links", "/knowledge/notes/backlinks",
+            "/knowledge/notes/neighbourhood", "/knowledge/notes/edges",
+            "/knowledge/write/propose", "/knowledge/write/preview", "/knowledge/write/commit",
+            "/knowledge/write/document/propose", "/knowledge/write/media/propose",
+            "/knowledge/document/status", "/knowledge/documents/resolve", "/healthz",
+        }
+        self.assertEqual(set(re.findall(r"location = (\S+)", conf)), expected_paths)
+        self.assertIn("client_max_body_size 17m;", conf)
+        self.assertIn("client_max_body_size 257m;", conf)
+        self.assertIn("client_max_body_size 1m;", conf)
+        self.assertIn("proxy_request_buffering off;", conf)
         self.assertIn("location / { return 404; }", conf)
 
     def test_the_gateway_starts_before_the_api_exists_and_writes_only_puid_tmpfs(self):
@@ -1627,7 +1704,11 @@ class SecretFilesPerService(unittest.TestCase):
         api = inst.estate.read_json("config/api.json")
         lifecycle = inst.estate.read_json("config/lifecycle.json")
         ingest = inst.estate.read_json("config/ingest.json")
-        named = {installer.API_SERVICE: {l["password_file"] for l in api["logins"].values()} | {api["channel_secret_file"]},
+        api_secrets = {l["password_file"] for l in api["logins"].values()} | {api["channel_secret_file"]}
+        if "governor" in api and isinstance(api["governor"].get("native"), dict):
+            nat = api["governor"]["native"]
+            api_secrets.update({nat["write_conninfo_file"], nat["read_conninfo_file"]})
+        named = {installer.API_SERVICE: api_secrets,
                  installer.LIFECYCLE_SERVICE: {lifecycle["login"]["password_file"]},
                  installer.INGEST_SERVICE: {ingest["login"]["password_file"]}, installer.DIGEST_SERVICE: set(),
                  installer.GATEWAY_SERVICE: set(), installer.PG_SERVICE: set()}
@@ -2778,3 +2859,421 @@ class N9BackupAndRestore(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParityInstallerAndGatewayTests(unittest.TestCase):
+    """E1119, E1120, E1121, E1124: default governor wiring, --read-only, dynamic registration bundle,
+    --accept-measured-bounds, and turnkey llama.cpp + bge-m3 (--pooling cls + parity gate)."""
+
+    def test_init_enables_governor_by_default_and_supports_read_only(self):
+        inst = Installed(self)
+        inst.run()
+        api_cfg = inst.estate.read_json("config/api.json")
+        self.assertIn("governor", api_cfg["logins"])
+        self.assertEqual(api_cfg["governor"]["target"], "native")
+        self.assertFalse(api_cfg["documents"]["enabled"])
+        self.assertTrue(os.path.isfile(inst.estate.path("secrets/governor.conninfo")))
+        self.assertTrue(os.path.isfile(inst.estate.path("secrets/governor_reader.conninfo")))
+        overlay = inst.estate.read(installer.OVERLAY_FILE).decode()
+        self.assertIn("governor.conninfo", overlay)
+        self.assertIn("governor_reader.conninfo", overlay)
+
+        # Register without digester -> note writes door_revision 2 only
+        advance(self, inst, "clock-accepted")
+        reg_args = argparse.Namespace(name="RB", slug="rb", endpoint_host=None)
+        bundle = installer.run_register(reg_args, estate=inst.estate, runner=inst.runner, output=io.StringIO())
+        self.assertEqual(bundle["writeEndpoint"], "https://relaybrain-gateway:8443/knowledge/write")
+        self.assertEqual(bundle["descriptor"]["knowledgeSource"]["write"], {
+            "protocol_version": 1, "kinds": ["note"], "door_revision": 2,
+        })
+        self.assertEqual(bundle["descriptor"]["knowledgeSource"]["notes"], {
+            "protocol_version": 1, "neighbourhood": True, "links": True, "list": True, "backlinks": True, "edges": True,
+        })
+
+        # Choosing --weight-free digester unlocks document writes & updates bundle dynamically
+        installer.run_digester(argparse.Namespace(weight_free=True, pin=None, weights=None, download=False),
+                               estate=inst.estate, output=io.StringIO())
+        api_after_dig = inst.estate.read_json("config/api.json")
+        self.assertTrue(api_after_dig["documents"]["enabled"])
+        bundle_after = inst.estate.read_json("registration-bundle.json")
+        self.assertEqual(bundle_after["descriptor"]["knowledgeSource"]["write"]["kinds"], ["note", "document"])
+        self.assertEqual(bundle_after["descriptor"]["knowledgeSource"]["write"]["door_revision"], 2)
+
+        # --read-only disables governor and clears writeEndpoint
+        inst_ro = Installed(self, read_only=True)
+        inst_ro.run()
+        ro_api = inst_ro.estate.read_json("config/api.json")
+        self.assertNotIn("governor", ro_api)
+        self.assertNotIn("governor", ro_api["logins"])
+        advance(self, inst_ro, "clock-accepted")
+        ro_bundle = installer.run_register(reg_args, estate=inst_ro.estate, runner=inst_ro.runner, output=io.StringIO())
+        self.assertIsNone(ro_bundle["writeEndpoint"])
+        self.assertNotIn("write", ro_bundle["descriptor"]["knowledgeSource"])
+
+    def test_accept_measured_bounds_skips_prompt_without_skipping_measurement(self):
+        from relaybrain import timing_harness as th
+        base = tmpdir(self)
+        api_p = Path(base) / "api.json"
+        api_p.write_text(json.dumps({"clock": {"bounds": {}}}))
+        os.chmod(api_p, 0o600)
+        m = th.ClockMeasurement(
+            daemon=sorted(th.cc.DAEMONS)[0], max_poll_seconds=600, required_duration_seconds=1200,
+            duration_seconds=1200.0, sample_count=10, max_error_ns=100_000, max_bracket_ns=100_000,
+            max_drift_ppm=50, max_association_ns=1_000_000, load_transactions=100, load_cpu_rounds=100,
+        )
+        out = io.StringIO()
+        bounds = th.accept_clock_bounds(m, str(api_p), input_fn=lambda _: (_ for _ in ()).throw(AssertionError("prompted")),
+                                        output=out, auto_accept=True)
+        self.assertGreater(bounds.primary_uncertainty_ns, 0)
+        self.assertIn("--accept-measured-bounds", out.getvalue())
+
+    def test_turnkey_bge_m3_defaults_cls_pooling_and_parity_gate(self):
+        from relaybrain.foundation import embedding_models, embedder_parity
+        inst = Installed(self)
+        inst.run()
+        pin_doc = embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT
+        self.assertEqual(pin_doc["profile"], "bge-m3")
+        self.assertEqual(pin_doc["licence"]["terms"], ["MIT"])
+
+        base = tmpdir(self)
+        # Verify parity gate refuses failed parity report before becoming default
+        inst.estate.ensure_dir("models", 0o750)
+        wfile = Path(base) / "w.gguf"
+        data = b"gguf-bge-m3-test"
+        wfile.write_bytes(data)
+        test_pin = os.path.join(base, "pin.json")
+        test_pin_doc = {
+            "pin_schema": 1, "profile": "bge-m3", "model_id": "gpustack/bge-m3-GGUF",
+            "tokenizer": "BAAI/bge-m3", "tokenizer_version": "rev1",
+            "runtime": {"name": "llama.cpp", "version": "b12826"},
+            "weights": {"source": "https://huggingface.co/gpustack/bge-m3-GGUF/resolve/2d48f1737679ad900d5c26c5aad5410e9c70fdca/bge-m3-Q8_0.gguf",
+                        "sha256": __import__("hashlib").sha256(data).hexdigest(), "format": "gguf", "dtype": "q8_0", "size_bytes": len(data)},
+            "licence": {"terms": ["MIT"]},
+        }
+        Path(test_pin).write_text(json.dumps(test_pin_doc))
+        bad_report = Path(base) / "bad-parity.json"
+        bad_report.write_text(json.dumps({"verdict": "fail"}))
+        with self.assertRaisesRegex(installer.InstallerRefused, "parity check failed"):
+            installer.run_embedder(
+                argparse.Namespace(keyword_only=False, pin=test_pin, weights=str(wfile), download=False, parity_report=str(bad_report)),
+                estate=inst.estate, output=io.StringIO(),
+            )
+        # With valid parity report: becomes active default & render_overlay forces --pooling cls
+        def passing_parity(pin, cfg):
+            fp = embedding_models.fingerprint(cfg)
+            report = {
+                "report_schema": embedder_parity.REPORT_SCHEMA,
+                "harness": embedder_parity.HARNESS,
+                "profile": pin.profile,
+                "config_fingerprint": fp,
+                "input_template_version": cfg["input_template_version"],
+                "dimensions": cfg["dimensions"],
+                "eval_set": {"sha256": "a" * 64, "queries": 100, "documents": 1000},
+                "reference": {"dtype": "fp32", "sha256": "b" * 64},
+                "thresholds": {"min_cosine": 0.99, "mean_cosine": 0.995, "topk_agreement": 0.9, "top_k": 10},
+                "parity": {"min_cosine": 0.999, "mean_cosine": 0.9995, "topk_agreement": 1.0, "top_k": 10, "items": 1100},
+                "latency": {"hardware": "cpu", "levels": [
+                    {"concurrency": c, "errors": 0, "p50_ms": 5.0, "p95_ms": 10.0, "max_ms": 15.0}
+                    for c in embedder_parity.LEVELS
+                ]},
+                "passed": True,
+            }
+            report["report_digest"] = __import__("hashlib").sha256(embedder_parity._canonical(report)).hexdigest()
+            return report
+        res = installer.run_embedder(
+            argparse.Namespace(keyword_only=False, pin=test_pin, weights=str(wfile), download=False, parity_report=None),
+            estate=inst.estate, output=io.StringIO(), parity_fn=passing_parity,
+        )
+        self.assertEqual(res["pooling"], "cls")
+        self.assertEqual(res["parity"], "passed")
+        api_emb = inst.estate.read_json("config/api.json")
+        self.assertEqual(api_emb["embedder"]["pooling"], "cls")
+        self.assertEqual(api_emb["drivers"][1]["type"], "vector")
+        overlay = json.loads(inst.estate.read(installer.OVERLAY_FILE))
+        emb_cmd = overlay["services"][installer.EMBEDDER_SERVICE]["command"]
+        self.assertIn("--pooling", emb_cmd)
+        self.assertEqual(emb_cmd[emb_cmd.index("--pooling") + 1], "cls")
+        state_doc = json.loads(inst.estate.read(installer.STATE_FILE))
+        self.assertEqual(overlay["services"][installer.EMBEDDER_SERVICE]["image"], state_doc["images"]["llamacpp"])
+        self.assertTrue(any(installer.LLAMACPP_IMAGE in " ".join(c["argv"]) for c in inst.runner.calls))
+
+        # --keyword-only restores lexical-only cleanly
+        res_kw = installer.run_embedder(
+            argparse.Namespace(keyword_only=True, pin=None, weights=None, download=False, parity_report=None),
+            estate=inst.estate, output=io.StringIO(),
+        )
+        self.assertEqual(res_kw["mode"], "keyword-only")
+        self.assertNotIn("embedder", inst.estate.read_json("config/api.json"))
+        # E1126: keyword-only keeps the explicit semantic fallback leg (retrieval partial + fallback keyword)
+        self.assertEqual(inst.estate.read_json("config/api.json")["drivers"],
+                         [{"type": "lexical"}, {"type": "keyword-only"}])
+        self.assertNotIn(installer.EMBEDDER_SERVICE, json.loads(inst.estate.read(installer.OVERLAY_FILE))["services"])
+
+    def test_embedder_pending_parity_disables_prior_api_embedder(self):
+        from relaybrain.foundation import embedding_models, embedder_parity
+        inst = Installed(self)
+        inst.run()
+        base = tmpdir(self)
+        inst.estate.ensure_dir("models", 0o750)
+        wfile = Path(base) / "w.gguf"
+        data = b"gguf-bge-m3-pending-test"
+        wfile.write_bytes(data)
+        test_pin = os.path.join(base, "pin.json")
+        test_pin_doc = {
+            "pin_schema": 1, "profile": "bge-m3", "model_id": "gpustack/bge-m3-GGUF",
+            "tokenizer": "BAAI/bge-m3", "tokenizer_version": "rev1",
+            "runtime": {"name": "llama.cpp", "version": "b12826"},
+            "weights": {"source": "https://huggingface.co/gpustack/bge-m3-GGUF/resolve/2d48f1737679ad900d5c26c5aad5410e9c70fdca/bge-m3-Q8_0.gguf",
+                        "sha256": __import__("hashlib").sha256(data).hexdigest(), "format": "gguf", "dtype": "q8_0", "size_bytes": len(data)},
+            "licence": {"terms": ["MIT"]},
+        }
+        Path(test_pin).write_text(json.dumps(test_pin_doc))
+
+        def passing_parity(pin, cfg):
+            fp = embedding_models.fingerprint(cfg)
+            report = {
+                "report_schema": embedder_parity.REPORT_SCHEMA,
+                "harness": embedder_parity.HARNESS,
+                "profile": pin.profile,
+                "config_fingerprint": fp,
+                "input_template_version": cfg["input_template_version"],
+                "dimensions": cfg["dimensions"],
+                "eval_set": {"sha256": "a" * 64, "queries": 100, "documents": 1000},
+                "reference": {"dtype": "fp32", "sha256": "b" * 64},
+                "thresholds": {"min_cosine": 0.99, "mean_cosine": 0.995, "topk_agreement": 0.9, "top_k": 10},
+                "parity": {"min_cosine": 0.999, "mean_cosine": 0.9995, "topk_agreement": 1.0, "top_k": 10, "items": 1100},
+                "latency": {"hardware": "cpu", "levels": [
+                    {"concurrency": c, "errors": 0, "p50_ms": 5.0, "p95_ms": 10.0, "max_ms": 15.0}
+                    for c in embedder_parity.LEVELS
+                ]},
+                "passed": True,
+            }
+            report["report_digest"] = __import__("hashlib").sha256(embedder_parity._canonical(report)).hexdigest()
+            return report
+
+        res_ok = installer.run_embedder(
+            argparse.Namespace(keyword_only=False, pin=test_pin, weights=str(wfile), download=False, parity_report=None),
+            estate=inst.estate, output=io.StringIO(), parity_fn=passing_parity,
+        )
+        self.assertEqual(res_ok["parity"], "passed")
+        self.assertIn("embedder", inst.estate.read_json("config/api.json"))
+
+        # Re-running embedder without --parity-report leaves parity="pending" and disables config/api.json embedder
+        res_pending = installer.run_embedder(
+            argparse.Namespace(keyword_only=False, pin=test_pin, weights=str(wfile), download=False, parity_report=None),
+            estate=inst.estate, output=io.StringIO(),
+        )
+        self.assertEqual(res_pending["parity"], "pending")
+        api_cfg = inst.estate.read_json("config/api.json")
+        self.assertNotIn("embedder", api_cfg)
+        self.assertEqual(api_cfg["drivers"], [{"type": "lexical"}, {"type": "keyword-only"}])
+
+
+
+class ApiRecreatedAfterEveryConfigWrite(unittest.TestCase):
+    """Item 7 / E1126 Q2: config/api.json reaches relaybrain-api as a single-file bind mount and is replaced
+    atomically (a new inode), so a running API never sees a later write. The installer writes the keyword-only entry
+    at init, and every step that writes api.json while the API runs recreates the API afterwards (solo-compose:
+    `up --force-recreate`, host-units: `systemctl try-restart`). No Core mode selector is involved."""
+
+    RECREATE = ["up", "--detach", "--no-deps", "--force-recreate", installer.API_SERVICE]
+
+    def recreates(self, inst):
+        return [c["argv"] for c in inst.runner.calls if c["argv"][-len(self.RECREATE):] == self.RECREATE]
+
+    def seen_at_recreate(self, inst):
+        """The api.json the recreated container would mount: read at the moment of the recreate command."""
+        seen = []
+
+        def answer(argv):
+            seen.append(inst.estate.read_json("config/api.json"))
+            return b""
+        inst.runner.answers.insert(0, (lambda argv: argv[-len(self.RECREATE):] == self.RECREATE, answer))
+        return seen
+
+    def test_init_writes_the_keyword_only_entry(self):
+        for profile in ("solo-compose", "host-units"):
+            inst = Installed(self, profile=profile)
+            inst.run()
+            self.assertEqual(inst.estate.read_json("config/api.json")["drivers"],
+                             [{"type": "lexical"}, {"type": "keyword-only"}], profile)
+            self.assertEqual(self.recreates(inst), [], "init never recreates an API that is not running yet")
+
+    def test_keyword_only_embedder_recreates_the_running_api_after_the_write(self):
+        inst = Installed(self)
+        inst.run()
+        api = inst.estate.read_json("config/api.json")
+        api.pop("drivers")  # an estate initialized before this fix: the running API has no drivers entry
+        inst.estate.write_json("config/api.json", api, 0o600)
+        advance(self, inst, "lifecycle-accepted")
+        seen = self.seen_at_recreate(inst)
+        out = io.StringIO()
+        installer.run_embedder(argparse.Namespace(keyword_only=True, pin=None, weights=None, download=False,
+                                                  parity_report=None),
+                               estate=inst.estate, output=out, runner=inst.runner)
+        self.assertEqual(len(self.recreates(inst)), 1)
+        self.assertEqual(seen[0]["drivers"], [{"type": "lexical"}, {"type": "keyword-only"}])
+        self.assertIn("relaybrain-api recreated", out.getvalue())
+
+    def test_nothing_is_recreated_before_soak_lifecycle_or_in_the_denied_posture(self):
+        inst = Installed(self)
+        inst.run()
+        for step in ("initialized", "clock-accepted", "registered", "returned"):
+            advance(self, inst, step)
+            installer.run_embedder(argparse.Namespace(keyword_only=True, pin=None, weights=None, download=False,
+                                                      parity_report=None),
+                                   estate=inst.estate, output=io.StringIO(), runner=inst.runner)
+            installer.run_digester(argparse.Namespace(weight_free=True, pin=None, weights=None, download=False),
+                                   estate=inst.estate, output=io.StringIO(), runner=inst.runner)
+        advance(self, inst, "ready", restore_denied=True)
+        installer.run_embedder(argparse.Namespace(keyword_only=True, pin=None, weights=None, download=False,
+                                                  parity_report=None),
+                               estate=inst.estate, output=io.StringIO(), runner=inst.runner)
+        self.assertEqual(self.recreates(inst), [])
+
+    def test_digester_recreates_the_api_after_enabling_documents(self):
+        inst = Installed(self)
+        inst.run()
+        advance(self, inst, "ready")
+        seen = self.seen_at_recreate(inst)
+        installer.run_digester(argparse.Namespace(weight_free=True, pin=None, weights=None, download=False),
+                               estate=inst.estate, output=io.StringIO(), runner=inst.runner)
+        argvs = inst.runner.argvs()
+        digest_up = next(i for i, a in enumerate(argvs) if a[-1] == installer.DIGEST_SERVICE and "up" in a)
+        api_up = next(i for i, a in enumerate(argvs) if a[-len(self.RECREATE):] == self.RECREATE)
+        self.assertLess(digest_up, api_up)
+        self.assertTrue(seen[0]["documents"]["enabled"])
+
+    def test_pinned_embedder_starts_the_embedder_then_recreates_the_api_on_the_vector_driver(self):
+        from relaybrain.foundation import embedding_models, embedder_parity
+        inst = Installed(self)
+        inst.run()
+        advance(self, inst, "lifecycle-accepted")
+        base = tmpdir(self)
+        data = b"gguf-bge-m3-recreate-test"
+        wfile = Path(base) / "w.gguf"
+        wfile.write_bytes(data)
+        pin_path = os.path.join(base, "pin.json")
+        doc = json.loads(json.dumps(embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT))
+        doc["weights"].update(sha256=__import__("hashlib").sha256(data).hexdigest(), size_bytes=len(data))
+        Path(pin_path).write_text(json.dumps(doc))
+
+        def passing_parity(pin, cfg):
+            report = {"report_schema": embedder_parity.REPORT_SCHEMA, "harness": embedder_parity.HARNESS,
+                      "profile": pin.profile, "config_fingerprint": embedding_models.fingerprint(cfg),
+                      "input_template_version": cfg["input_template_version"], "dimensions": cfg["dimensions"],
+                      "eval_set": {"sha256": "a" * 64, "queries": 100, "documents": 1000},
+                      "reference": {"dtype": "fp32", "sha256": "b" * 64},
+                      "thresholds": {"min_cosine": 0.99, "mean_cosine": 0.995, "topk_agreement": 0.9, "top_k": 10},
+                      "parity": {"min_cosine": 0.999, "mean_cosine": 0.9995, "topk_agreement": 1.0, "top_k": 10,
+                                 "items": 1100},
+                      "latency": {"hardware": "cpu", "levels": [
+                          {"concurrency": c, "errors": 0, "p50_ms": 5.0, "p95_ms": 10.0, "max_ms": 15.0}
+                          for c in embedder_parity.LEVELS]},
+                      "passed": True}
+            report["report_digest"] = __import__("hashlib").sha256(embedder_parity._canonical(report)).hexdigest()
+            return report
+        seen = self.seen_at_recreate(inst)
+        installer.run_embedder(argparse.Namespace(keyword_only=False, pin=pin_path, weights=str(wfile),
+                                                  download=False, parity_report=None),
+                               estate=inst.estate, output=io.StringIO(), parity_fn=passing_parity,
+                               runner=inst.runner)
+        argvs = inst.runner.argvs()
+        emb_up = next(i for i, a in enumerate(argvs) if a[-1] == installer.EMBEDDER_SERVICE and "up" in a)
+        api_up = next(i for i, a in enumerate(argvs) if a[-len(self.RECREATE):] == self.RECREATE)
+        self.assertLess(emb_up, api_up)
+        self.assertEqual([d["type"] for d in seen[0]["drivers"]], ["lexical", "vector"])
+
+    def test_host_units_restarts_the_api_unit(self):
+        inst = Installed(self, profile="host-units")
+        inst.run()
+        advance(self, inst, "lifecycle-accepted")
+        installer.run_embedder(argparse.Namespace(keyword_only=True, pin=None, weights=None, download=False,
+                                                  parity_report=None),
+                               estate=inst.estate, output=io.StringIO(), runner=inst.runner)
+        self.assertIn(["systemctl", "try-restart", installer.HOST_UNITS[0]], inst.runner.argvs())
+        self.assertEqual(self.recreates(inst), [])
+
+    def test_the_cli_embedder_command_reaches_the_runner(self):
+        """main() passes its runner to run_embedder: before Item 7 it did not, so `relaybrain install embedder` could
+        neither start the embedder service nor recreate the API."""
+        inst = Installed(self)
+        inst.run()
+        advance(self, inst, "lifecycle-accepted")
+        code = installer.main(["install", "embedder", "--estate", inst.estate_dir, "--keyword-only"],
+                              runner=inst.runner, probes=inst.probes, output=io.StringIO(),
+                              chown=lambda fd, uid, gid: None)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.recreates(inst)), 1)
+
+    def test_every_api_json_writer_is_accounted_for(self):
+        """A census of the functions that write config/api.json: each one either recreates the API afterwards or
+        runs only before soak-lifecycle starts it. A new writer fails here until it is placed in one of the two."""
+        import ast
+        tree = ast.parse(INSTALLER_SOURCE.read_text())
+        writers, recreating = set(), set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                text = ast.get_source_segment(INSTALLER_SOURCE.read_text(), node)
+                if 'write_json("config/api.json"' in text:
+                    writers.add(node.name)
+                if "recreate_api(" in text:
+                    recreating.add(node.name)
+        before_api_starts = {"write_estate", "run_init", "run_apply_return"}
+        via_helper = {"_update_api_embedder": "run_embedder", "_enable_documents_and_bundle": "run_digester",
+                      "write_codemap_config": "run_codemap_enable"}
+        self.assertEqual(writers, before_api_starts | {"_update_api_embedder", "run_digester",
+                                                       "_enable_documents_and_bundle", "write_codemap_config"})
+        for writer in writers - before_api_starts:
+            self.assertIn(via_helper.get(writer, writer), recreating, writer)
+
+
+    def test_turnkey_default_embedder_activates_vector_index_and_wires_api_and_ingest(self):
+        from relaybrain.foundation import embedding_models
+        inst = Installed(self)
+        inst.run()
+        advance(self, inst, "lifecycle-accepted")
+        fake_weights = b"gguf-bge-m3-turnkey-default"
+        fake_sha = __import__("hashlib").sha256(fake_weights).hexdigest()
+        fake_pin = json.loads(json.dumps(embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT))
+        fake_pin["weights"]["sha256"] = fake_sha
+        fake_pin["weights"]["size_bytes"] = len(fake_weights)
+
+        def fake_fetch(url, path, size):
+            Path(path).write_bytes(fake_weights)
+
+        with mock.patch.dict(embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT["weights"],
+                             {"sha256": fake_sha, "size_bytes": len(fake_weights)}):
+            res = installer.run_embedder(
+                argparse.Namespace(keyword_only=False, pin=None, weights=None, download=True,
+                                   parity_report=None, accept_licence=True),
+                estate=inst.estate, output=io.StringIO(), input_fn=None, fetch=fake_fetch, runner=inst.runner,
+            )
+        self.assertEqual(res["parity"], "passed")
+        self.assertEqual(res["generation_id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(res["index"], "rb_model.projection_hnsw_test")
+        api_cfg = inst.estate.read_json("config/api.json")
+        self.assertEqual([d["type"] for d in api_cfg["drivers"]], ["lexical", "vector"])
+        self.assertTrue(api_cfg["embedder"]["endpoint"].startswith("https://"))
+        self.assertTrue(os.path.isfile(api_cfg["embedder"]["ca_file"]))
+        self.assertTrue(os.path.isfile(api_cfg["embedder"]["api_key_file"]))
+        ingest_cfg = inst.estate.read_json("config/ingest.json")
+        self.assertEqual(ingest_cfg["embedding"]["model"], "bge-m3")
+        self.assertIn(installer.EMBEDDER_SECRET_REF, ingest_cfg["embedding"]["secret_files"])
+        overlay = json.loads(inst.estate.read(installer.OVERLAY_FILE))
+        emb_cmd = overlay["services"][installer.EMBEDDER_SERVICE]["command"]
+        self.assertIn("--ssl-cert-file", emb_cmd)
+        self.assertIn("--api-key-file", emb_cmd)
+        self.assertEqual(emb_cmd[emb_cmd.index("--ubatch-size") + 1], "2048")
+        self.assertEqual(overlay["services"][installer.EMBEDDER_SERVICE]["healthcheck"]["test"][-1],
+                         "https://127.0.0.1:%d/health" % installer.EMBEDDER_PORT)
+        argvs = inst.runner.argvs()
+        emb_up = next(i for i, a in enumerate(argvs) if a[-1] == installer.EMBEDDER_SERVICE and "up" in a)
+        act_idx = next(i for i, a in enumerate(argvs) if "activate-embedder" in a)
+        self.assertIn("/run/relaybrain/config.json", argvs[act_idx])
+        self.assertIn("models/pin.json", " ".join(argvs[act_idx]))
+        api_rec = next(i for i, a in enumerate(argvs) if a[-len(self.RECREATE):] == self.RECREATE)
+        ing_rec = next(i for i, a in enumerate(argvs) if a[-2:] == ["--force-recreate", installer.INGEST_SERVICE])
+        self.assertLess(emb_up, act_idx)
+        self.assertLess(act_idx, api_rec)
+        self.assertLess(act_idx, ing_rec)

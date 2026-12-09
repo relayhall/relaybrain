@@ -30,8 +30,14 @@ Digester image native libraries and system packages (deployment/digester/sbom.di
 - pypdfium2 5.14.0 (BSD-3-Clause, Apache-2.0) bundling pypdfium2_raw/libpdfium.so (sha256 fd4de9f91f183476d04b1bc3fd17dacd95aba349c55d2c376512d95e082b441e, Chromium PDFium under Apache-2.0 and permissive bundled BUILD_LICENSES)
 - pillow 12.3.0 (MIT-CMU) bundling 18 permissive codec libraries under pillow.libs/ (libavif, libbrotli*, libfreetype under FTL, libharfbuzz, libjpeg-turbo, liblcms2, liblzma, libopenjp2, libpng16, libsharpyuv, libtiff, libwebp*, libXau, libxcb, libzstd)
 - lxml 6.1.3 (BSD-3-Clause) bundling libxml2, libxslt, libexslt (MIT), zlib (Zlib), and GNU libiconv (LGPL-2.1-only, https://www.gnu.org/software/libiconv/)
-- Debian runtime OCR packages tesseract-ocr 5.3.0-2 and tesseract-ocr-eng 1:4.1.0-2 (Apache-2.0) and Leptonica liblept5 (BSD-2-Clause).
+- Debian runtime OCR packages tesseract-ocr 5.3.0-2, tesseract-ocr-eng 1:4.1.0-2 and tesseract-ocr-pol 1:4.1.0-2 (Apache-2.0) and Leptonica liblept5 (BSD-2-Clause).
 
 Clock daemon artifact (deployment/sbom/sbom.clockd.json): relaybrain-clockd and the static C helper scripts/clock_probe.c (sha256 c1e092298e779fb2ec05ef06535532e7b5f5ebd92aa05e53ff24f22dc7acd4dd; MIT).
 
-Database image (deployment/sbom/sbom.pgvector.json): pgvector/pgvector:0.8.7-pg16@sha256:f1447071e6c8449dcf4056aa0994c81d3566ce5ee232de36b04dc25696a116dd (PostgreSQL 16.15 and pgvector 0.8.7; PostgreSQL License).
+Database image (deployment/sbom/sbom.pgvector.json): pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a (PostgreSQL 16.15 and pgvector 0.8.7; PostgreSQL License).
+
+- Debian runtime media CLI package ffmpeg 7:5.1.9-0+deb12u1 (GPL-2.0-or-later), executed strictly as an isolated separate child process (never linked; ratified separate-process CLI exception, Debian bookworm source: Debian 12 bookworm package ffmpeg=7:5.1.9-0+deb12u1).
+
+Gateway image (deployment/sbom/sbom.gateway.json): nginx:1.27-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591 (nginx 1.27.4 on Alpine Linux 3.21.3; BSD-2-Clause). Shipped as images/gateway.tar in the air-gapped bundle.
+
+Base layers: every shipped image is redistributed whole, so its full installed-package list, base layer included, is in deployment/sbom/packages.<image>.json and the base-layer statement (licence texts inside the image, pinned base digest, where the source of each package is obtained) is in docs/source-offer.md section 6. The ffmpeg source offer (GPL-2.0-or-later, separate-process exception) is in docs/source-offer.md section 5.

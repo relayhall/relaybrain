@@ -17,8 +17,8 @@ WRITE_EVENT_REASONS = ("allowed", "assertion_invalid", "unavailable", "target_no
                        "link_not_readable", "link_revision_required", "link_revision_invalid", "unsupported_on_target",
                        "media_type_unsupported", "media_mismatch", "length_mismatch", "digest_mismatch",
                        "too_large", "active_content", "encrypted", "structure_limit", "inspection_failed",
-                       "staging_full", "daily_bytes", "store_full", "target_mismatch", "not_released_by_owner",
-                       "task_context_shared_target_forbidden")
+                       "staging_full", "daily_bytes", "lifetime_quota", "project_quota", "store_full",
+                       "target_mismatch", "not_released_by_owner", "task_context_shared_target_forbidden")
 WRITE_EVENT_KF_CODES = ("relay_headers_invalid", "relay_read_refused", "writes_disabled", "scope_denied",
                         "project_unmapped", "content_invalid", "content_has_frontmatter", "not_found",
                         "not_own_note", "cas_conflict", "preview_cap", "preview_unknown", "preview_expired",

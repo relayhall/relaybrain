@@ -188,6 +188,14 @@ class RunnerSurface(unittest.TestCase):
         self.assertEqual(json.loads(buffer.getvalue())["refused"], "conninfo must not carry a password; use --password-file")
         self.assertNotIn("inline", buffer.getvalue())
 
+    def test_status_as_version_rejects_unregistered_or_non_status(self):
+        from types import SimpleNamespace  # noqa: PLC0415
+        runner = mr.Runner(SimpleNamespace(closed=False, autocommit=False, info=SimpleNamespace(transaction_status=SimpleNamespace(name="IDLE"))))
+        with self.assertRaisesRegex(mr.MigrationRefused, "unregistered --as-version"):
+            runner.status(as_version=999999)
+        with self.assertRaisesRegex(mr.MigrationRefused, "unregistered --as-version"):
+            runner.status(as_version=True)
+
     @unittest.skipUnless(hasattr(os, "geteuid"), "POSIX ownership rules")
     def test_password_file_rules(self):
         with tempfile.TemporaryDirectory() as tmp:

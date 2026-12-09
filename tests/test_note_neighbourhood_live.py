@@ -66,7 +66,7 @@ class NeighbourhoodDatabase(pg_live.OperatorDatabase):
 
     # The build stops before 0020, so provision-neighbourhood.sql (which needs its two functions) runs after it.
     PROVISIONING = tuple(n for n in pg_live.STORE_PROVISIONING
-                         if n not in ("provision-neighbourhood.sql", "provision-cutover.sql") + pg_live.DOCUMENTS_PROVISIONING)
+                         if n not in ("provision-neighbourhood.sql", "provision-cutover.sql", "provision-native-notes-stats.sql") + pg_live.DOCUMENTS_PROVISIONING)
 
     def __init__(self, prefix):
         from relaybrain.foundation.postgres import migration_runner, migrations
@@ -91,7 +91,7 @@ class NeighbourhoodDatabase(pg_live.OperatorDatabase):
             with self.connect(autocommit=True) as connection:
                 connection.execute(PROVISION.read_text("utf-8"))
             if self.via_runner:       # the runner applied 0021-0027 after 0020: the documents & cutover files too
-                for name in pg_live.DOCUMENTS_PROVISIONING + ("provision-cutover.sql",):
+                for name in pg_live.DOCUMENTS_PROVISIONING + ("provision-cutover.sql", "provision-native-notes-stats.sql"):
                     self.superuser_script(name)
                 with pg_live.login_retry(lambda: self.login(owner)) as connection:
                     self.verified = migration_runner.Runner(connection).verify()
@@ -287,8 +287,8 @@ class NeighbourhoodLive(unittest.TestCase):
         self.assertEqual((self.db.upgraded["applied"], self.db.upgraded["previous"], self.db.upgraded["version"]),
                          (["0020_note_neighbourhood.sql", "0021_proposal_byte_length.sql", "0022_documents.sql",
                           "0023_documents_ingest_door.sql", "0024_governor_basis_kind.sql",
-                          "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql"], 19, 28))
-        self.assertEqual(self.db.verified, {"version": 28, "verified": True})
+                          "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"], 19, 37))
+        self.assertEqual(self.db.verified, {"version": 37, "verified": True})
 
     def test_depth_one_and_two_in_both_directions_in_order(self):
         far = self.note()

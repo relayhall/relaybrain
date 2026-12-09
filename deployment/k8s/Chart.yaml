@@ -1,6 +1,7 @@
 apiVersion: v2
 name: relaybrain-estate
-description: Stateless multi-replica RelayBrain & RelayHall Core Kubernetes deployment ([C11])
+description: "UNSUPPORTED single-replica preview chart (set to 1 replica per E1118; multi-replica HA is unsupported)"
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
+deprecated: true

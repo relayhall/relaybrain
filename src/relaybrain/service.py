@@ -12,6 +12,7 @@ SCHEMA=json.loads((pathlib.Path(__file__).parent/"contracts/selector-v2.schema.j
 def validate(name,value):
     Draft202012Validator({"$ref":"#/$defs/"+name,"$defs":SCHEMA["$defs"]}).validate(value)
 from .control import Denied,AuditUnavailable,StoreUnavailable
+from . import compartment_fields as cf
 from .security import filter_normalize,fence,admits
 from .budget import search_deadline,deadline_fired
 from .bm25 import TOKENIZER_VERSION,fold,tokenize,word_match_share
@@ -271,6 +272,8 @@ class Service:
             result["reading"]=analysis["reading"]
         linked=self._superseded(result["results"],noted,a,op,f,deadline)
         if "deadline" in retrieval["reasons"]:result["deadline_fired"]=deadline_fired(budget)
+        # S0b: compartment.kind / compartment.project from the control's catalog (compartment_fields.py).
+        self._annotate(result)
         if len(json.dumps(result).encode())>262144:raise Unavailable()
         validate("sourceSearchResponse",result)
         self._audit(a,op,q,[x["ref"] for x in result["results"]],"allow")
@@ -421,5 +424,12 @@ class Service:
             if offset==len(data) and len(data)>0:
                 self._audit(a,"get",None,[],"deny","content_refused")
                 return refused
+            answer={"protocol_version":2,"status":"content","content_base64":base64.b64encode(b).decode(),"sha256":row[1],"compartment":{"id":row[0],"label":row[5][:128]},"contentKind":row[3],"category":row[4],"offset":offset,"byteLength":len(b),"totalBytes":len(data),"truncated":offset+len(b)<len(data),"retrieval":COMPLETE}
+            self._annotate(answer)
             self._audit(a,"get",None,[r["ref"]],"allow")
-            return {"protocol_version":2,"status":"content","content_base64":base64.b64encode(b).decode(),"sha256":row[1],"compartment":{"id":row[0],"label":row[5][:128]},"contentKind":row[3],"category":row[4],"offset":offset,"byteLength":len(b),"totalBytes":len(data),"truncated":offset+len(b)<len(data),"retrieval":COMPLETE}
+            return answer
+    def _annotate(self,answer):
+        """S0b: compartment.kind / compartment.project on every released compartment (compartment_fields.py).
+        A catalog that cannot be read answers unavailable, never an answer that cannot state its compartments."""
+        try:return cf.annotate_from_control(answer,self.control)
+        except Exception:raise Unavailable() from None

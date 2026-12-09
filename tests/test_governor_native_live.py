@@ -69,7 +69,7 @@ class GovernorDatabase(pg_live.OperatorDatabase):
     # The build stops before 0019, so provision-governor.sql (which needs rb_governor) and provision-neighbourhood.sql
     # (which needs 0020, applied by the same runner run) run here, after the migrations.
     PROVISIONING = tuple(n for n in pg_live.STORE_PROVISIONING
-                         if n not in ("provision-governor.sql", "provision-neighbourhood.sql", "provision-cutover.sql") + pg_live.DOCUMENTS_PROVISIONING)
+                         if n not in ("provision-governor.sql", "provision-neighbourhood.sql", "provision-cutover.sql", "provision-native-notes-stats.sql") + pg_live.DOCUMENTS_PROVISIONING)
 
     def __init__(self, prefix, documents=True):
         """`documents=False` builds the installed base BEFORE 0022_documents: the runner stops at 20 (an explicit
@@ -102,7 +102,7 @@ class GovernorDatabase(pg_live.OperatorDatabase):
             if self.via_runner:       # the runner applied 0020-0023 after 0019: their provisioning too
                 self.superuser_script("provision-neighbourhood.sql")
                 if documents:
-                    for name in pg_live.DOCUMENTS_PROVISIONING + (() if basis_mutant else ("provision-cutover.sql",)):
+                    for name in pg_live.DOCUMENTS_PROVISIONING + (() if basis_mutant else ("provision-cutover.sql", "provision-native-notes-stats.sql")):
                         self.superuser_script(name)
             if self.via_runner:
                 with pg_live.login_retry(lambda: self.login(owner)) as connection:
@@ -260,11 +260,11 @@ class NativeTargetLive(gf.GovernorWorld, unittest.TestCase):
             self.assertEqual(ledger, 0)     # a mutant is applied as plain SQL and has no ledger row
             return
         self.assertEqual(ledger, 1)
-        top = 23 if os.environ.get(BASIS_MUTANT_ENV) else 28     # a 0024 mutant stops the runner at 23 (plain SQL above it)
+        top = 23 if os.environ.get(BASIS_MUTANT_ENV) else 37     # a 0024 mutant stops the runner at 23 (plain SQL above it)
         self.assertEqual((self.db.upgraded["applied"], self.db.upgraded["previous"], self.db.upgraded["version"]),
                          (["0019_governor.sql", "0020_note_neighbourhood.sql", "0021_proposal_byte_length.sql", "0022_documents.sql",
                            "0023_documents_ingest_door.sql", "0024_governor_basis_kind.sql",
-                           "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql"][:top - 18], 18, top))
+                           "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"][:top - 18], 18, top))
         self.assertEqual(self.db.verified, {"version": top, "verified": True})
 
     def test_propose_preview_commit_writes_one_note_through_the_door_and_reads_it_back(self):

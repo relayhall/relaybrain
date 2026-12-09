@@ -373,6 +373,9 @@ class Selection(unittest.TestCase):
                                                      'documents-not-above-top-k'),
             'top-k as large as the documents': (report_for(self.config, **{'thresholds.top_k': 1000, 'parity.top_k': 1000}),
                                                 'documents-not-above-top-k'),
+            'top-k above ceiling': (report_for(self.config, **{'eval_set.documents': 2000, 'parity.items': 2100,
+                                                                 'thresholds.top_k': 150, 'parity.top_k': 150}),
+                                    'top-k-above-ceiling'),
             'too few queries': (report_for(self.config, **{'eval_set.queries': 99, 'parity.items': 1099}), 'queries-below-floor'),
             'too few documents': (report_for(self.config, **{'eval_set.documents': 999, 'parity.items': 1099}),
                                   'documents-below-floor'),
@@ -393,6 +396,8 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.select(parity_report=lying).profile, models.BGE_M3_1024)
         alone = {
             'top-k as large as the documents': report_for(self.config, **{'thresholds.top_k': 1000, 'parity.top_k': 1000}),
+            'top-k above ceiling': report_for(self.config, **{'eval_set.documents': 2000, 'parity.items': 2100,
+                                                              'thresholds.top_k': 150, 'parity.top_k': 150}),
             'too few queries': report_for(self.config, **{'eval_set.queries': 99, 'parity.items': 1099}),
             'too few documents': report_for(self.config, **{'eval_set.documents': 999, 'parity.items': 1099}),
             'a latency level missing': report_for(self.config, **{'latency.levels': self.report['latency']['levels'][:3]}),

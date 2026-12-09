@@ -14,8 +14,8 @@ MUTANTS = [
      'out={"explain":{**note["explain"],**({"sourceScore":score} if "sourceScore" in note["explain"] else {})}}',
      {"test_a_canonical_hit_found_first_by_both_legs_fills_the_bar", "test_one_leg_at_rank_one_fills_half_the_bar"}),
     ("the new value put in score", "service.py",
-     "item.update(ratings(ref,score,rankings,legs,noted.get(ref)))",
-     'item.update(ratings(ref,score,rankings,legs,noted.get(ref)));item["score"]=item.get("explain",{}).get("sourceScore",score)',
+     "item.update(ratings(ref,score,rankings,legs,note))",
+     'item.update(ratings(ref,score,rankings,legs,note));item["score"]=item.get("explain",{}).get("sourceScore",score)',
      {"test_contract_score_keeps_its_meaning_and_the_new_fields_are_additive"}),
     ("link a newer version without asking whether the caller may read it", "service.py",
      "                    row,_=self._row(ref,self.guardian.scope(a,op),f)\n"

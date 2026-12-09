@@ -33,13 +33,17 @@ migration 8"). Module: `src/relaybrain/foundation/postgres/migration_runner.py`;
   database after migrations 1..N. It refuses to build on an installed base whose live schema differs
   from its ledger version, and refuses to commit a migration whose result differs from that version's
   snapshot. A mismatch names the differing sections.
-- **One owner.** The runner refuses to run as a role other than the owner of the `rb_*` schemas that
+- **One owner (needs `CREATE` on the database).** `relaybrain_migration_owner` must hold `CREATE` on the
+  target database so the runner can create `rb_migrations` on first run and any new `rb_*` schema added by a
+  later migration. The runner refuses to run as a role other than the owner of the `rb_*` schemas that
   already exist, so a later migration never creates objects under a second owner.
 
 ## Upgrade path (installed base, and `0013+`)
 
 1. **Base migrated before the runner existed** (no ledger; the prepared DEV candidate applied 1-8 by hand
-   through the registry): `relaybrain-pg-migrate adopt --through 8`. The live schema must equal the
+   through the registry): run read-only `relaybrain-pg-migrate status --as-version 8` first to compare the
+   unledgered schema (and any `public.rb_fixture_migrations`) against snapshot 8 with zero writes, then run
+   `relaybrain-pg-migrate adopt --through 8`. The live schema must equal the
    snapshot of version 8 exactly; the ledger then records 1..8 as `adopted`. `upgrade` on such a base
    refuses with "adopt the installed version first". A base that still carries the September fixture
    ledger is adopted as below ("The pre-runner fixture ledger").
@@ -144,8 +148,7 @@ migration 8"). Module: `src/relaybrain/foundation/postgres/migration_runner.py`;
    `group_write` and `public_write` and seeds/triggers the `'rb:public'` base compartment alongside `'rb:shared'`),
    re-applies `deployment/target-roles/provision.sql` as superuser so `relaybrain_capability_owner` owns the replaced
    `lifecycle_apply` function again, and runs `relaybrain-pg-migrate verify`.
-12. **0028_codemap_foundations** (CodeMap v2 slice CM-2a, RM-2 RelayBrain half; owner rulings E952, E961; its bytes wait
-   for their own E454 ruling before any merge). It adds compartment kind `'repository'` (`stable_id` `repo:<uuid>`,
+12. **0028_codemap_foundations** (CodeMap v2 slice CM-2a, RM-2 RelayBrain half; owner rulings E952, E961). It adds compartment kind `'repository'` (`stable_id` `repo:<uuid>`,
    read grants only, trigger `repository_read_grants_only`), leaves repository compartments out of
    `rb_access.native_scope` / `native_scope_v2` (prose search never sees them), adds `rb_access.codemap_scope` (the same
    six claims parameters, repository compartments only; provisioned by the CodeMap service slice, no login executes it
@@ -161,11 +164,17 @@ migration 8"). Module: `src/relaybrain/foundation/postgres/migration_runner.py`;
    superuser (it hands the three functions back to their capability owners; CREATE OR REPLACE kept their grants), then
    `verify`. Only then may a wheel that sends `repositories` start; a wheel sends the element only to a base that holds
    `rb_access.codemap_scope`, so an older base keeps receiving exactly the 0027 apply call.
+13. **0029_native_notes_and_stats** (`E1120`/`E1121`/`E1122`). Adds STABLE SECURITY DEFINER native note read capabilities (`rb_notes.native_note_head`, `native_links`, `native_backlinks`, `native_edges`, `native_list_clusters`, `native_list_galaxy`, `native_search_clusters`), estate/own v2 statistics, and active generation metadata functions owned by `relaybrain_lexical_owner` (later transferred to `relaybrain_native_owner` via `deployment/target-roles/provision-native-notes-stats.sql`).
+14. **0030_provider_kinds_and_digestion_settings, 0031_erasure_extension_and_quotas, 0032_large_media** (`ATT-B5`/`ATT-B7`/`ATT-B8`). `0030` extends `rb_provider` with embedding/ASR/OCR provider kinds and `digestion_settings` (secret references + explicit egress rules only; no inline secrets). `0031` extends `0014` erasure to `.transcript`, multimodal projections, and large-media chunks plus storage/spend quotas. `0032` adds `rb_documents.large_media_chunks` for `<= 256 MiB` chunked CAS media (`<= 4 MiB` chunks). Grants stay in `provision-store.sql`, `provision-documents.sql`, and `provision-documents-ingest.sql`.
+15. **0033_vault_import_map** (`S4`, `029705b4`). Adds `rb_import.sessions` (`open_session`/`close_session`, `open_session_id`), `rb_import.ref_map`, and BEFORE triggers on `rb_notes.notes` / `rb_documents.documents` permitting Fabric `created_at`/`updated_at` timestamps only while a deployment import session is open.
+16. **0034_import_owner_only** (`E1439 (1)`). Adds `rb_import.owner_only_refs` and `rb_import.owner_only_compartments` (`SECURITY DEFINER`, owned by `relaybrain_native_owner`, `EXECUTE` granted solely to `relaybrain_native` by `deployment/target-roles/provision-import.sql`) so imported personal objects remain strictly owner-only even under personal consents. Strict upgrade order (`V-210 R2`): apply `0033` + `0034`, re-run `provision-import.sql` as superuser, then upgrade/start the service wheel.
+17. **0035_overview_stats_v3, 0036_graph_cluster_paging** (`E1526`/`E1528`, `029705b4`). Additive read indexes and `STABLE SECURITY DEFINER` statistics/growth (`native_estate_stats_v3`, `native_own_stats_v3`, `native_estate_growth`, `native_own_growth`) plus keyset-paged cluster drill-down (`native_list_clusters_paged`), granted via `provision-native-notes-stats.sql`.
+18. **0037_codemap_erasure_registry** (`RM-2` CM-2b, renumbered from `0030` behind `0036`; OFF by default). Preserves `0031` erasure rules inside `rb_erasure.run_step` while switching `rb_erasure.{steps, step_order, run_step, deletes_xid}` to dynamic `rb_erasure.step_registry` dispatch, reserves `codemap/` heads on `rb_publication.heads`, and excludes `'repository'` compartments from `rb_governor.write_scope`. Optional CodeMap base login/grants (`provision-codemap-base.sql`) remain unapplied unless `--with-codemap` is explicitly enabled.
 
 Command line (the conninfo never carries a password; the password file is the deployment mount rule:
 a regular file of the caller, mode 0600 or 0400, one line):
 
-    relaybrain-pg-migrate status  --conninfo "host=<tls name> hostaddr=<addr> dbname=<db> user=relaybrain_migration_owner sslmode=verify-full sslrootcert=<ca>" --password-file <file>
+    relaybrain-pg-migrate status  [--as-version N] --conninfo "host=<tls name> hostaddr=<addr> dbname=<db> user=relaybrain_migration_owner sslmode=verify-full sslrootcert=<ca>" --password-file <file>
     relaybrain-pg-migrate adopt   --through 8 ...
     relaybrain-pg-migrate upgrade [--target N] [--lock-timeout S] ...
     relaybrain-pg-migrate verify  ...

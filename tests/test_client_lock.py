@@ -124,6 +124,19 @@ class VenvLock(unittest.TestCase):
         expected = {lock.normalise(k): v for k, v in policy["distributions"].items() if k != "relaybrain"}
         self.assertEqual(locked, expected, "the lock and the policy name the same distributions at the same versions")
 
+    def test_self_version_assertion(self):
+        locked = lock.locked(self.LOCK)
+        base = {"aiofile": "3.9.0", "py-key-value-aio": "0.4.5", "jaraco-classes": "3.4.0"}
+        ok = lock.compare(locked, dict(base, relaybrain="0.2.0"), self_version="0.2.0")
+        self.assertTrue(ok["equal"])
+        self.assertTrue(ok["self_matches"])
+        mismatch = lock.compare(locked, dict(base, relaybrain="0.1.9"), self_version="0.2.0")
+        self.assertFalse(mismatch["equal"])
+        self.assertFalse(mismatch["self_matches"])
+        missing = lock.compare(locked, base, self_version="0.2.0")
+        self.assertFalse(missing["equal"])
+        self.assertFalse(missing["self_matches"])
+
 
 if __name__ == "__main__":
     unittest.main()

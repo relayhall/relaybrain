@@ -568,6 +568,7 @@ class Deployment(unittest.TestCase):
         self.assertIn("--require-hashes -r requirements-digest.txt", text)
         self.assertIn("--no-deps .", text)
         self.assertRegex(text, r"ARG TESSERACT_VERSION=\S+")
+        self.assertRegex(text, r"ARG FFMPEG_VERSION=\S+")
         self.assertIn("audit_licenses.py --policy dependency-policy.digest.json", text)
         self.assertIn("--dpkg-status /var/lib/dpkg/status", text)
 

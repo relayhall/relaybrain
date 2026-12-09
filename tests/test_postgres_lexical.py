@@ -85,4 +85,36 @@ class Tests(unittest.TestCase):
    self.assertEqual(self.driver.query('q',{C},F,2,time.monotonic()+10),['a.md','b.md'])
   self.assertEqual(cur.calls[1],('SELECT ref FROM rb_lexical.search_refs(%s,%s,%s,%s,%s,%s,%s)',(D,C,'q',[C],['docs'],None,2)))
 
+ def test_natural_language_empty_falls_back_to_selective_keywords_only_when_empty(self):
+  self.driver.chain=C
+  calls=[]
+  class FallbackCursor:
+   def execute(self,s,args=()):calls.append((s,args))
+   def fetchall(self):
+    if len(calls)>=4 and calls[-1][1][2]=='choose alpha gamma':return [('a.md',)]
+    return []
+  cur=FallbackCursor()
+  @contextmanager
+  def transaction(c):yield cur
+  with patch.object(l,'_transaction',transaction):
+   rows=self.driver.query('Why did we choose alpha and beta over gamma?',{C},F,5,time.monotonic()+10)
+  self.assertEqual(rows,['a.md'])
+  self.assertEqual(calls[1][1][2],'Why did we choose alpha and beta over gamma?')
+  self.assertEqual(calls[3][1][2],'choose alpha gamma')
+
+ def test_explicit_websearch_syntax_never_rewritten_on_empty(self):
+  self.driver.chain=C
+  calls=[]
+  class EmptyCursor:
+   def execute(self,s,args=()):calls.append((s,args))
+   def fetchall(self):return []
+  cur=EmptyCursor()
+  @contextmanager
+  def transaction(c):yield cur
+  for q in ('"exact phrase" alpha','alpha OR beta','alpha -excluded'):
+   calls.clear()
+   with patch.object(l,'_transaction',transaction):
+    self.assertEqual(self.driver.query(q,{C},F,5,time.monotonic()+10),[])
+   self.assertEqual(len(calls),3)
+
 if __name__=='__main__':unittest.main()

@@ -1,0 +1,60 @@
+{"expect": ["kf:shared/fixture/note-01.md"], "id": "q01", "meaning_only": true, "origin": "board", "q": "fixture meaning question 01"}
+{"expect": ["kf:shared/fixture/note-02.md"], "id": "q02", "meaning_only": true, "origin": "board", "q": "fixture meaning question 02"}
+{"expect": ["kf:shared/fixture/note-03.md"], "id": "q03", "meaning_only": true, "origin": "board", "q": "fixture meaning question 03"}
+{"expect": ["kf:shared/fixture/note-04.md"], "id": "q04", "meaning_only": true, "origin": "board", "q": "fixture meaning question 04"}
+{"expect": ["kf:shared/fixture/note-05.md"], "id": "q05", "meaning_only": true, "origin": "board", "q": "fixture meaning question 05"}
+{"expect": ["kf:shared/fixture/note-06.md"], "id": "q06", "meaning_only": true, "origin": "board", "q": "fixture meaning question 06"}
+{"expect": ["kf:shared/fixture/note-07.md"], "id": "q07", "meaning_only": true, "origin": "board", "q": "fixture meaning question 07"}
+{"expect": ["kf:shared/fixture/note-08.md"], "id": "q08", "meaning_only": true, "origin": "board", "q": "fixture meaning question 08"}
+{"expect": ["kf:shared/fixture/note-09.md"], "id": "q09", "meaning_only": true, "origin": "board", "q": "fixture meaning question 09"}
+{"expect": ["kf:shared/fixture/note-10.md", "kf:shared/fixture/extra-10.md"], "id": "q10", "meaning_only": true, "origin": "board", "q": "fixture meaning question 10"}
+{"expect": ["kf:shared/fixture/note-11.md"], "id": "q11", "meaning_only": true, "origin": "board", "q": "fixture meaning question 11"}
+{"expect": ["kf:shared/fixture/note-12.md"], "id": "q12", "meaning_only": true, "origin": "board", "q": "fixture meaning question 12"}
+{"expect": ["kf:shared/fixture/note-13.md"], "id": "q13", "meaning_only": true, "origin": "board", "q": "fixture meaning question 13"}
+{"expect": ["kf:shared/fixture/note-14.md"], "id": "q14", "meaning_only": true, "origin": "board", "q": "fixture meaning question 14"}
+{"expect": ["kf:shared/fixture/note-15.md"], "id": "q15", "meaning_only": true, "origin": "board", "q": "fixture meaning question 15"}
+{"expect": ["kf:shared/fixture/note-16.md"], "id": "q16", "meaning_only": false, "origin": "board", "q": "fixture question 16 about topic 16"}
+{"expect": ["kf:shared/fixture/note-17.md"], "id": "q17", "meaning_only": false, "origin": "board", "q": "fixture question 17 about topic 17"}
+{"expect": ["kf:shared/fixture/note-18.md"], "id": "q18", "meaning_only": false, "origin": "board", "q": "fixture question 18 about topic 18"}
+{"expect": ["kf:shared/fixture/note-19.md"], "id": "q19", "meaning_only": false, "origin": "board", "q": "fixture question 19 about topic 19"}
+{"expect": ["kf:shared/fixture/note-20.md", "kf:shared/fixture/extra-20.md"], "id": "q20", "meaning_only": false, "origin": "board", "q": "fixture question 20 about topic 20"}
+{"expect": ["kf:shared/fixture/note-21.md"], "id": "q21", "meaning_only": false, "origin": "board", "q": "fixture question 21 about topic 21"}
+{"expect": ["kf:shared/fixture/note-22.md"], "id": "q22", "meaning_only": false, "origin": "board", "q": "fixture question 22 about topic 22"}
+{"expect": ["kf:shared/fixture/note-23.md"], "id": "q23", "meaning_only": false, "origin": "board", "q": "fixture question 23 about topic 23"}
+{"expect": ["kf:shared/fixture/note-24.md"], "id": "q24", "meaning_only": false, "origin": "board", "q": "fixture question 24 about topic 24"}
+{"expect": ["kf:shared/fixture/note-25.md"], "id": "q25", "meaning_only": false, "origin": "board", "q": "fixture question 25 about topic 25"}
+{"expect": ["kf:shared/fixture/note-26.md"], "id": "q26", "meaning_only": false, "origin": "board", "q": "fixture question 26 about topic 26"}
+{"expect": ["kf:shared/fixture/note-27.md"], "id": "q27", "meaning_only": false, "origin": "board", "q": "fixture question 27 about topic 27"}
+{"expect": ["kf:shared/fixture/note-28.md"], "id": "q28", "meaning_only": false, "origin": "board", "q": "fixture question 28 about topic 28"}
+{"expect": ["kf:shared/fixture/note-29.md"], "id": "q29", "meaning_only": false, "origin": "board", "q": "fixture question 29 about topic 29"}
+{"expect": ["kf:shared/fixture/note-30.md", "kf:shared/fixture/extra-30.md"], "id": "q30", "meaning_only": false, "origin": "board", "q": "fixture question 30 about topic 30"}
+{"expect": ["kf:shared/fixture/note-31.md"], "id": "q31", "meaning_only": false, "origin": "board", "q": "fixture question 31 about topic 31"}
+{"expect": ["kf:shared/fixture/note-32.md"], "id": "q32", "meaning_only": false, "origin": "board", "q": "fixture question 32 about topic 32"}
+{"expect": ["kf:shared/fixture/note-33.md"], "id": "q33", "meaning_only": false, "origin": "board", "q": "fixture question 33 about topic 33"}
+{"expect": ["kf:shared/fixture/note-34.md"], "id": "q34", "meaning_only": false, "origin": "board", "q": "fixture question 34 about topic 34"}
+{"expect": ["kf:shared/fixture/note-35.md"], "id": "q35", "meaning_only": false, "origin": "board", "q": "fixture question 35 about topic 35"}
+{"expect": ["kf:shared/fixture/note-36.md"], "id": "q36", "meaning_only": false, "origin": "board", "q": "fixture question 36 about topic 36"}
+{"expect": ["kf:shared/fixture/note-37.md"], "id": "q37", "meaning_only": false, "origin": "board", "q": "fixture question 37 about topic 37"}
+{"expect": ["kf:shared/fixture/note-38.md"], "id": "q38", "meaning_only": false, "origin": "board", "q": "fixture question 38 about topic 38"}
+{"expect": ["kf:shared/fixture/note-39.md"], "id": "q39", "meaning_only": false, "origin": "board", "q": "fixture question 39 about topic 39"}
+{"expect": ["kf:shared/fixture/note-40.md", "kf:shared/fixture/extra-40.md"], "id": "q40", "meaning_only": false, "origin": "board", "q": "fixture question 40 about topic 40"}
+{"expect": ["kf:shared/fixture/note-41.md"], "id": "q41", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 41 about topic 41"}
+{"expect": ["kf:shared/fixture/note-42.md"], "id": "q42", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 42 about topic 42"}
+{"expect": ["kf:shared/fixture/note-43.md"], "id": "q43", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 43 about topic 43"}
+{"expect": ["kf:shared/fixture/note-44.md"], "id": "q44", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 44 about topic 44"}
+{"expect": ["kf:shared/fixture/note-45.md"], "id": "q45", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 45 about topic 45"}
+{"expect": ["kf:shared/fixture/note-46.md"], "id": "q46", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 46 about topic 46"}
+{"expect": ["kf:shared/fixture/note-47.md"], "id": "q47", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 47 about topic 47"}
+{"expect": ["kf:shared/fixture/note-48.md"], "id": "q48", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 48 about topic 48"}
+{"expect": ["kf:shared/fixture/note-49.md"], "id": "q49", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 49 about topic 49"}
+{"expect": ["kf:shared/fixture/note-50.md", "kf:shared/fixture/extra-50.md"], "id": "q50", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 50 about topic 50"}
+{"expect": ["kf:shared/fixture/note-51.md"], "id": "q51", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 51 about topic 51"}
+{"expect": ["kf:shared/fixture/note-52.md"], "id": "q52", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 52 about topic 52"}
+{"expect": ["kf:shared/fixture/note-53.md"], "id": "q53", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 53 about topic 53"}
+{"expect": ["kf:shared/fixture/note-54.md"], "id": "q54", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 54 about topic 54"}
+{"expect": ["kf:shared/fixture/note-55.md"], "id": "q55", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 55 about topic 55"}
+{"expect": ["kf:shared/fixture/note-56.md"], "id": "q56", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 56 about topic 56"}
+{"expect": ["kf:shared/fixture/note-57.md"], "id": "q57", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 57 about topic 57"}
+{"expect": ["kf:shared/fixture/note-58.md"], "id": "q58", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 58 about topic 58"}
+{"expect": ["kf:shared/fixture/note-59.md"], "id": "q59", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 59 about topic 59"}
+{"expect": ["kf:shared/fixture/note-60.md", "kf:shared/fixture/extra-60.md"], "id": "q60", "meaning_only": false, "origin": "fabric-eval", "q": "fixture question 60 about topic 60"}

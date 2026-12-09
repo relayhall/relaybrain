@@ -7,7 +7,7 @@
     "deployment/dev-pg/config.dev-pg.api.example.json": "42668130dc002c9e8ef09858d139a723216676b0cc381ed6e176863b5fbb229b",
     "deployment/dev-pg/config.dev-pg.lifecycle.example.json": "31c56ba6f385796085641d428ccbdd0aa7d8d3e3c45ba4231daceaa69793a539",
     "deployment/dev-pg/gateway-route.dev-pg.conf": "8df5b2c1448d20963c27a6ce2fae3f2f3f14b38dbc88e8e0e9b9e7ed63839827",
-    "deployment/dev-pg/pg_hba.dev-pg.conf": "02d915cac66b19b0c2a9dc58a539ea2f857ca08b48d812afc0d6b6df21bad915",
+    "deployment/dev-pg/pg_hba.dev-pg.conf": "d68364f68b3c9c55857442d06ce2a35b06b1a46360328edc6051a27289c55c86",
     "deployment/dev-pg/postgresql.dev-pg.conf": "17fdb103039c113013ec0c413b3e6a5031c9f3fc6411a774536be19b00dabce5",
     "deployment/dev-pg/relaybrain-pg-lifecycle.service": "c32e4a552180e257be2b69315e259a98c950aa13b9bb1e505000982a1bb9e04c",
     "deployment/dev-pg/relaybrain-pg-source.service": "df59604f9eb4d2e806798f6a4a7310706bc5205dd13390fc7016e05b7bbf1782",

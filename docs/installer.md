@@ -181,23 +181,93 @@ sudo relaybrain install verify --estate /var/lib/relaybrain
 ```
 
 Dials `/healthz` through the gateway, trusting exactly the registered certificate with hostname verification, with
-the channel bearer, and prints the HTTP status and the readiness body (a not-ready body names its reason). Exit 0
+the channel bearer, and prints the HTTP status and the readiness body (a not-ready body names its reason). Right after
+`soak-lifecycle` restarts the stack, `relaybrain-api` may still be binding its port and the gateway answers 502 for a
+few seconds, so verify re-dials `/healthz` once a second for at most 30 s (a refused connection counts as not ready
+until the last attempt, which reports it) and prints the attempt count when it needed more than one. Exit 0
 only when ready. **The smoke search is reported as not run**: `/knowledge/search` needs a caller assertion signed by
 the core's assertion key, which the installer never holds. Run one search from RelayHall on this Service to
 finish DS §9.1 step 6.
 
-## Embedder weights (DS §9.1 step 5)
+`init` starts the API's driver list as `[{"type": "lexical"}, {"type": "keyword-only"}]` until `embedder` is
+activated. Running `relaybrain install embedder` (default `bge-m3-Q8_0.gguf` pin) activates end-to-end Search by
+Meaning; passing `--keyword-only` keeps or restores the lexical-only driver list so keyword search runs and every
+search answers `retrieval.status: "partial"` with `fallback: {"mode": "keyword", "reason": "embedder_disabled"}`.
+
+`config/api.json` reaches `relaybrain-api` as a single-file bind mount and the installer replaces it atomically (a
+new inode), which a running container never sees. So once `soak-lifecycle` has started the API, every step that
+writes `config/api.json` (`embedder`, `digester`) recreates it afterwards: `solo-compose` runs
+`docker compose up --detach --no-deps --force-recreate relaybrain-api` (and recreates `relaybrain-ingest` when
+`embedder` updates `config/ingest.json`, after starting `relaybrain-embedder` or `relaybrain-digest` when the step
+adds one), `host-units` runs `systemctl try-restart relaybrain-pg-source.service`.
+Before `soak-lifecycle`, and in the post-restore denied posture, nothing is recreated.
+
+## Embedder and Search by Meaning (DS §9.1 step 5)
 
 ```
+sudo relaybrain install embedder --estate /var/lib/relaybrain --download
+sudo relaybrain install embedder --estate /var/lib/relaybrain --weights /media/bge-m3-Q8_0.gguf
+sudo relaybrain install embedder --estate /var/lib/relaybrain --pin /root/runtime-pin.json --weights /media/w.gguf --parity-report /root/parity.json
 sudo relaybrain install embedder --estate /var/lib/relaybrain --keyword-only
-sudo relaybrain install embedder --estate /var/lib/relaybrain --pin /root/runtime-pin.json --weights /media/w.gguf
-sudo relaybrain install embedder --estate /var/lib/relaybrain --pin /root/runtime-pin.json --download
 ```
 
-With a runtime pin (`foundation/embedding_models.py`), a local file is accepted only when its size and sha256 are
-the pinned ones; a download first shows the size, source, digest and licence terms with their links and goes ahead
-only on a typed `yes`, and the acceptance is recorded in the install state. The weights land in `<estate>/models/`.
-Serving them behind `/v1/embeddings` and registering the provider are separate operator acts, not done here.
+When `--pin` is omitted, `relaybrain install embedder` uses the built-in default `bge-m3-Q8_0.gguf` pin
+(`foundation/embedding_models.py`: 1024 dimensions, `cls` pooling, MIT). A local `--weights` file is accepted only
+when its size and sha256 match the pin; `--download` shows the size, source, digest and licence terms with their
+links and proceeds only on a typed `yes` (or `--accept-licence`), recording the acceptance in the install state.
+The weights and `pin.json` land in `<estate>/models/`.
+
+With the default pin (or an explicit `--pin` accompanied by a verified `--parity-report`), the installer:
+
+1. Generates internal TLS credentials (`public/embedder-ca.pem`, `tls/embedder.pem`, `tls/embedder-key.pem`) and a
+   Bearer token (`secrets/embedder.pw`).
+2. Starts `relaybrain-embedder` (`llama-server --pooling cls` over TLS + Bearer) in `solo-compose`.
+3. Verifies `/v1/embeddings` over TLS + Bearer, registers the provider in `rb_provider.configs`, and creates and
+   activates the vector generation and partial HNSW index (`activate-embedder`).
+4. Updates `config/api.json` and `config/ingest.json` and recreates `relaybrain-api` and `relaybrain-ingest`
+   (`solo-compose`) or restarts `relaybrain-pg-source.service` (`host-units`), enabling end-to-end Search by Meaning
+   for both document chunks and notes.
+
+Passing `--keyword-only` disables embedding in `config/api.json` and `config/ingest.json` and keeps/restores
+lexical-only search with explicit `retrieval.status: "partial"` (`reason: "embedder_disabled"`) fallback metadata.
+
+Hardware selection uses `--accelerator {cpu,cuda,remote-api}` (`cpu` default) on both `solo-compose` and `host-units`,
+with optional `--embedder-port` (default `8081`), `--threads` (default `8`), `--gpu-device`, `--gpu-layers`,
+`--embedder-image`, and `--start-period-seconds` (`cuda` templates NVIDIA device reservations/runtime; `remote-api`
+points at an external TLS + Bearer endpoint). On `host-units` the step also renders the embedder's host unit into
+`<estate>/units/relaybrain-embedder.service` (`docker run` with `--pull never` as the estate's PUID:PGID, published
+on `127.0.0.1:<port>` with the estate's TLS files and Bearer key mounted read-only); installing and enabling that unit
+is the operator's act.
+
+### A hand-built host-units estate (`--adopt`)
+
+An estate that was built by hand rather than by `init` has no `install-state.json`, so the step above refuses it.
+`--adopt` runs the same embedder step on such an estate:
+
+```
+sudo relaybrain install embedder --estate /srv/relaybrain/estate --download --adopt --api-unit relaybrain-pg-source.service --ingest-unit relaybrain-pg-ingest.service --embedder-unit relaybrain-embedder.service --venv /srv/relaybrain/venv
+```
+
+It reads every fact it needs from the estate and verifies it first, refusing by name on anything it cannot verify:
+`config/api.json` and the ingest configuration (`--ingest-config`, relative to the estate, default
+`config/ingest.json`) must be regular files reached through no symbolic link, writable by their owner only and owned by
+one non-root account (that account becomes the PUID:PGID of every file the step writes); both must be schema 1, name
+the same deployment id and the same content store, and carry a database block; the drivers must be `lexical` (exactly
+one), `vector`, `keyword-only` or `kf` entries; no other embedder may already be configured. `--venv` must be the
+root-owned venv the units run from. An estate that has `install-state.json`, or is held by a restore, is refused.
+
+An adoption only turns the pinned embedder on: `--keyword-only` and a pin without a passing parity check are refused
+before any configuration changes. In order, it writes the weights, `pin.json`, the TLS files and the Bearer key,
+renders the unit, restarts `--embedder-unit` (when given; otherwise the embedder must already serve on `127.0.0.1:8081`
+with these files), activates the vector generation through the venv as the estate's owner against the named ingest
+configuration, keeps `config/api.json` and the ingest configuration as they were beside them
+(`*.pre-embedder`, written once: the way back), and only then writes `embedder` and `drivers` in `config/api.json` and
+`embedding` in the ingest configuration, and restarts `--api-unit` and `--ingest-unit`. Nothing else in either file is
+rewritten: the database, logins, governor and `kf` blocks stay as they are, and the vector driver goes in **beside** the
+existing drivers (`[lexical, kf]` becomes `[lexical, vector, kf]`). The adopted facts are recorded in
+`<estate>/embedder-adoption.json`; `install-state.json` is never written, so no other installer step runs on the
+estate. A re-run is idempotent. To go back, restore the two `*.pre-embedder` files and restart the two units (the
+vector generation stays in the store, unused).
 
 ## Doctor and uninstall
 
@@ -235,8 +305,8 @@ image's repository digest only with the containerd image store (the classic stor
 - The signed release manifest and its publisher trust (D1 §3.7): no such mechanism exists for RelayBrain yet. The
   helper itself is built by CI (the `clock-probe` job: a static `clock_probe-linux-amd64`, its sha256 in the job log
   and in `SHA256SUMS` in the run's artifact `clock-probe`).
-- The embedder runtime and provider registration.
 - The smoke search (needs the core's assertion key).
+- Helm deployment (deprecated/unsupported) and Code Map (post-RC).
 - The core side of registration (Services page, `setup.sh --with-knowledge-exporter`, the pinned dial): core D1-d.
 
 ## Digester weights and Solo-Compose document services (DD-8)
@@ -274,17 +344,36 @@ volume (`docker volume inspect` names its mountpoint on the host; the installer 
 Write a matched backup set (`db.dump` custom archive, WAL LSN, `cas-manifest.json` of committed `rb_content.objects` digests, and sharded CAS files; `staging/` is never included):
 
 ```sh
-relaybrain install backup --estate /var/lib/relaybrain-estate --backup-dir /var/backups/relaybrain-20261110
+sudo relaybrain install backup --estate /var/lib/relaybrain --backup-dir /var/backups/relaybrain-20261110
 ```
 
-Verify a matched backup set before touching live state, fence the deployment in **denied** posture (`restore-deny.lock` + stopped services + `rb_authority.deployments.denied = true`), restore PostgreSQL and sharded CAS, and run post-restore CAS reconciliation and integrity scrub:
+Verify a matched backup set before touching live state, fence the deployment in **denied** posture (`restore-deny.lock` + stopped services + `rb_authority.deployments.denied = true`), restore PostgreSQL and sharded CAS, and run post-restore CAS reconciliation and integrity scrub (optional `--pg-conninfo` and `--cas-dir` override target locations; `--resume` runs `resume` inline once reconciliation passes):
 
 ```sh
-relaybrain install restore --estate /var/lib/relaybrain-estate --backup-dir /var/backups/relaybrain-20261110
+sudo relaybrain install restore --estate /var/lib/relaybrain --backup-dir /var/backups/relaybrain-20261110
 ```
 
 Once a fresh lifecycle snapshot is available and post-restore CAS reconciliation is clean (`reconcile_clean: true` in `restore-receipt.json`), lift the denied posture and start the document, lifecycle, gateway, and API services:
 
 ```sh
-sudo relaybrain install resume --estate /var/lib/relaybrain-estate
+sudo relaybrain install resume --estate /var/lib/relaybrain
+```
+
+## CodeMap extension (`--with-codemap`, RM-6)
+
+The CodeMap extension is **off by default**. Enable it during `init` or idempotently post-init with `codemap-enable` (`--codemap-source-dir` points to the `relaybrain-codemap` source tree; `--codemap-allowed-hosts` and `--codemap-image-tag` configure remote hosts/image tags, and `host-units` also accepts `--codemap-qdrant-url` to point at an external Qdrant instance):
+
+```sh
+sudo relaybrain install init --estate /var/lib/relaybrain --source-dir /opt/src/relaybrain \
+  --clock-probe /opt/release/clock_probe-linux-amd64 --clock-probe-sha256 <sha256-from-SHA256SUMS> \
+  --with-codemap --codemap-source-dir /opt/src/relaybrain-codemap
+sudo relaybrain install codemap-enable --estate /var/lib/relaybrain --codemap-source-dir /opt/src/relaybrain-codemap
+```
+
+Manage sealed forge credentials (`0700` directory, `0400` regular non-symlink files, never passed on argv or printed to stdout; names match `^forge/[a-z0-9][a-z0-9._-]{0,62}$`):
+
+```sh
+sudo relaybrain install codemap credential add --estate /var/lib/relaybrain --name forge/estate-1 --from-file /run/secrets/forge-1.token
+sudo relaybrain install codemap credential list --estate /var/lib/relaybrain
+sudo relaybrain install codemap credential remove --estate /var/lib/relaybrain --name forge/estate-1
 ```

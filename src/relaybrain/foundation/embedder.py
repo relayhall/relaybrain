@@ -315,6 +315,8 @@ class Embedder:
     def embed_documents(self, texts: Sequence[str], titles: Sequence[str | None] | None = None) -> tuple:
         """Vectors for document inputs (the document template), in input order."""
         egress.decide(self._config, 'embed')
+        if self._probe_only:
+            raise egress.EgressRefused('probe-only')
         texts = self._inputs(texts)
         if titles is not None and len(titles) != len(texts):
             raise InputRefused(self.fingerprint)
@@ -324,6 +326,8 @@ class Embedder:
     def embed_query(self, text: str) -> tuple:
         """The vector of one query (the query template)."""
         egress.decide(self._config, 'query-embed')
+        if self._probe_only:
+            raise egress.EgressRefused('probe-only')
         (text,) = self._inputs([text])
         return self._embed([self._templates.render_query(text)], 'query-embed')[0]
 

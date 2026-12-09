@@ -1920,8 +1920,8 @@ class OverviewRecheckAndContractTests(VaultNotesBase):
         self.assertNotIn(gx_py_ref, mem_by_ref)
         self.assertNotIn(gx_tomb_ref, mem_by_ref)
         self.assertEqual(mem_by_ref[gx_only_ref]["category"], "kf:group")
-        self.assertEqual(mem_by_ref[gx_only_ref]["compartment"], {"id": self.gx, "label": GX_NAME})
-        self.assertEqual(mem_by_ref[gx_px_ref]["compartment"], {"id": self.gx, "label": GX_NAME})
+        self.assertEqual(mem_by_ref[gx_only_ref]["compartment"], {"id": self.gx, "label": GX_NAME, "kind": "group"})
+        self.assertEqual(mem_by_ref[gx_px_ref]["compartment"], {"id": self.gx, "label": GX_NAME, "kind": "group"})
         self.assertEqual(mem_by_ref[pub_ref]["category"], "kf:public")
         self.assertEqual(mem_by_ref[pub_ref]["compartment"]["id"], pub_cid)
 

@@ -16,6 +16,7 @@ from .protocols import Deployment, VerifiedClaims, AuthorityDenied, AuthorityUna
 from .lifecycle import _transaction, _one
 from .native_repository import run_transient_retried
 from .transaction_bridge import _Transaction
+from . import owner_only
 
 class AuditUnavailable(AuthorityUnavailable):
     """No content; audit outcome may be ambiguous, never recursively append."""
@@ -134,8 +135,9 @@ def _check_retry(row, request_hash, decision=None, result_hash=None):
         raise CustodyOnly(row["request_fingerprint"]!=request_hash
             or (decision is not None and (row["decision"]!=decision or row["result_fingerprint"]!=result_hash)))
 
-_DOC_HEAD_REF = _re.compile(r"^doc/[0-9a-f]{32}(?:\.text)?\Z")
-_DOC_CATEGORIES = ("relaybrain:document","relaybrain:document-text")
+_DOC_HEAD_REF = _re.compile(r"^doc/[0-9a-f]{32}(?:\.(?:text|transcript))?\Z")
+CODEMAP_REF_PREFIXES = ("codemap/", "codemap:")
+_DOC_CATEGORIES = ("relaybrain:document","relaybrain:document-text","relaybrain:document-transcript","relaybrain:large-media")
 
 def _head(c,deployment,reference,repository=None):
     if repository is not None:
@@ -157,7 +159,7 @@ def _head(c,deployment,reference,repository=None):
             ON c.deployment_id=h.deployment_id AND c.id=h.compartment_id
             JOIN rb_documents.documents d_orig
             ON d_orig.deployment_id=h.deployment_id
-            AND d_orig.ref=CASE WHEN h.ref COLLATE "C" ~ '^doc/[0-9a-f]{32}\\.text$'
+            AND d_orig.ref=CASE WHEN h.ref COLLATE "C" ~ '^doc/[0-9a-f]{32}\\.(text|transcript)$'
                 THEN substring(h.ref from 1 for 36) ELSE h.ref END
             JOIN rb_publication.heads h_orig
             ON h_orig.deployment_id=d_orig.deployment_id AND h_orig.ref=d_orig.ref
@@ -251,22 +253,32 @@ def finalize(connection, deployment, chain, attempt, prepared, *, assertion_curr
                 try:
                     if initialized is None or not initialized["initialized"]: raise AuthorityDenied()
                     scope=(repository.scope(c,attempt.claims,deployment) if repository is not None else resolve_current(attempt.claims,deployment,_Transaction(c)))
+                    codemap_scope=None
+                    if any(h.reference.startswith(CODEMAP_REF_PREFIXES) for h in prepared.heads):
+                        from types import SimpleNamespace
+                        codemap_scope=(repository.codemap_scope(c,attempt.claims,deployment) if repository is not None else SimpleNamespace(compartment_ids=(), owned_compartment_ids=()))
                     ext_map={h.reference:h for h in prepared.external_heads}
                     by_ref={}
                     for candidate in sorted(prepared.heads,key=lambda h:h.reference):
-                        if candidate.reference.startswith("kf:") or candidate.reference in ext_map:
+                        is_codemap = candidate.reference.startswith(CODEMAP_REF_PREFIXES)
+                        active_scope = codemap_scope if is_codemap else scope
+                        if is_codemap or candidate.reference.startswith("kf:") or candidate.reference in ext_map:
                             ext=ext_map.get(candidate.reference)
-                            owned=getattr(scope,"owned_compartment_ids",())
+                            owned=getattr(active_scope,"owned_compartment_ids",())
                             if ext is None or (ext.owner_only and candidate.compartment not in owned):
                                 current=None
                             else:
                                 current=ext.to_head()
                         else:
                             current=_head(c,deployment.id,candidate.reference,repository)
+                            # E1439 (1): an imported private object is released to its owner only.
+                            if current is not None and owner_only.is_hidden(
+                                    c,deployment.id,chain if repository is not None else None,current,scope):
+                                current=None
                         # Missing, erased, unreadable and filtered refs share one refusal.
                         # Check CURRENT scope/labels before exposing an authorized mismatch.
-                        if (current is None or current.compartment not in scope.compartment_ids
-                            or candidate.compartment not in scope.compartment_ids
+                        if (current is None or current.compartment not in active_scope.compartment_ids
+                            or candidate.compartment not in active_scope.compartment_ids
                             or (attempt.compartments and current.compartment not in attempt.compartments)
                             or (attempt.kinds and current.kind not in attempt.kinds)
                             or (attempt.categories and current.category not in attempt.categories)):
@@ -352,16 +364,23 @@ def confirm_current(connection, deployment, attempt, prepared, envelope, *, mono
         if checkpoint is None or not checkpoint["initialized"]:
             raise AuthorityUnavailable("confirmation lifecycle unavailable")
         scope=(repository.scope(c,attempt.claims,deployment) if repository is not None else resolve_current(attempt.claims,deployment,_Transaction(c)))
+        codemap_scope=None
+        if any(h.reference.startswith(CODEMAP_REF_PREFIXES) for h in prepared.heads):
+            from types import SimpleNamespace
+            codemap_scope=(repository.codemap_scope(c,attempt.claims,deployment) if repository is not None else SimpleNamespace(compartment_ids=(), owned_compartment_ids=()))
         ext_map={h.reference:h for h in prepared.external_heads}
-        owned=getattr(scope,"owned_compartment_ids",())
         for head in sorted(prepared.heads,key=lambda h:h.reference):
-            if head.compartment not in scope.compartment_ids:
+            is_codemap=head.reference.startswith(CODEMAP_REF_PREFIXES)
+            active_scope=codemap_scope if is_codemap else scope
+            owned=getattr(active_scope,"owned_compartment_ids",())
+            if head.compartment not in active_scope.compartment_ids:
                 raise AuthorityUnavailable("confirmation publication changed")
-            if head.reference.startswith("kf:") or head.reference in ext_map:
+            if is_codemap or head.reference.startswith("kf:") or head.reference in ext_map:
                 ext=ext_map.get(head.reference)
                 if ext is None or ext.to_head()!=head or (ext.owner_only and head.compartment not in owned):
                     raise AuthorityUnavailable("confirmation publication changed")
-            elif _head(c,deployment.id,head.reference,repository)!=head:
+            elif _head(c,deployment.id,head.reference,repository)!=head or owner_only.is_hidden(
+                    c,deployment.id,repository.chain if repository is not None else None,head,scope):
                 raise AuthorityUnavailable("confirmation publication changed")
         row=(repository.observation(c,attempt.claims.subject) if repository is not None else _one(c,"SELECT authority_expires_at,clock_timestamp() AS checked_at FROM rb_authority.deployments WHERE id=%s",(deployment.id,)))
         if row["checked_at"]>=row["authority_expires_at"]: raise AuthorityUnavailable("confirmation expired")

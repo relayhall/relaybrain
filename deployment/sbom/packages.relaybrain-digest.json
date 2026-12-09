@@ -1,0 +1,5379 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "container",
+      "bom-ref": "pkg:oci/relaybrain-digest",
+      "name": "relaybrain-digest",
+      "properties": [
+        {
+          "name": "relaybrain:image-name",
+          "value": "relaybrain-digest"
+        },
+        {
+          "name": "relaybrain:inventory-scope",
+          "value": "full-package-database"
+        },
+        {
+          "name": "relaybrain:inventory-image",
+          "value": "python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
+        },
+        {
+          "name": "relaybrain:inventory-base-digest",
+          "value": "935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
+        },
+        {
+          "name": "relaybrain:os",
+          "value": "debian 12"
+        },
+        {
+          "name": "relaybrain:package-ecosystem",
+          "value": "deb"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/adduser@3.134?arch=all",
+      "name": "adduser",
+      "version": "3.134",
+      "purl": "pkg:deb/debian/adduser@3.134?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "adduser"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/adduser/copyright inside the image; source package adduser"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/apt@2.6.2?arch=amd64",
+      "name": "apt",
+      "version": "2.6.2",
+      "purl": "pkg:deb/debian/apt@2.6.2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "apt"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/apt/copyright inside the image; source package apt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/base-files@12.4+deb12u15?arch=amd64",
+      "name": "base-files",
+      "version": "12.4+deb12u15",
+      "purl": "pkg:deb/debian/base-files@12.4+deb12u15?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "base-files"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/base-files/copyright inside the image; source package base-files"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/base-passwd@3.6.1?arch=amd64",
+      "name": "base-passwd",
+      "version": "3.6.1",
+      "purl": "pkg:deb/debian/base-passwd@3.6.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "base-passwd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/base-passwd/copyright inside the image; source package base-passwd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/bash@5.2.15-2+b13?arch=amd64",
+      "name": "bash",
+      "version": "5.2.15-2+b13",
+      "purl": "pkg:deb/debian/bash@5.2.15-2+b13?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "bash"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/bash/copyright inside the image; source package bash"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/bsdutils@1:2.38.1-5+deb12u3?arch=amd64",
+      "name": "bsdutils",
+      "version": "1:2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/bsdutils@1:2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/bsdutils/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/ca-certificates@20250419~deb12u2?arch=all",
+      "name": "ca-certificates",
+      "version": "20250419~deb12u2",
+      "purl": "pkg:deb/debian/ca-certificates@20250419~deb12u2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ca-certificates"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/ca-certificates/copyright inside the image; source package ca-certificates"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/coreutils@9.1-1?arch=amd64",
+      "name": "coreutils",
+      "version": "9.1-1",
+      "purl": "pkg:deb/debian/coreutils@9.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "coreutils"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/coreutils/copyright inside the image; source package coreutils"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/dash@0.5.12-2?arch=amd64",
+      "name": "dash",
+      "version": "0.5.12-2",
+      "purl": "pkg:deb/debian/dash@0.5.12-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "dash"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/dash/copyright inside the image; source package dash"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/debconf@1.5.82?arch=all",
+      "name": "debconf",
+      "version": "1.5.82",
+      "purl": "pkg:deb/debian/debconf@1.5.82?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "debconf"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/debconf/copyright inside the image; source package debconf"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/debian-archive-keyring@2023.3+deb12u2?arch=all",
+      "name": "debian-archive-keyring",
+      "version": "2023.3+deb12u2",
+      "purl": "pkg:deb/debian/debian-archive-keyring@2023.3+deb12u2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "debian-archive-keyring"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/debian-archive-keyring/copyright inside the image; source package debian-archive-keyring"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/debianutils@5.7-0.5~deb12u1?arch=amd64",
+      "name": "debianutils",
+      "version": "5.7-0.5~deb12u1",
+      "purl": "pkg:deb/debian/debianutils@5.7-0.5~deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "debianutils"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/debianutils/copyright inside the image; source package debianutils"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/diffutils@1:3.8-4?arch=amd64",
+      "name": "diffutils",
+      "version": "1:3.8-4",
+      "purl": "pkg:deb/debian/diffutils@1:3.8-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "diffutils"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/diffutils/copyright inside the image; source package diffutils"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/dpkg@1.21.23?arch=amd64",
+      "name": "dpkg",
+      "version": "1.21.23",
+      "purl": "pkg:deb/debian/dpkg@1.21.23?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "dpkg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/dpkg/copyright inside the image; source package dpkg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/e2fsprogs@1.47.0-2+b2?arch=amd64",
+      "name": "e2fsprogs",
+      "version": "1.47.0-2+b2",
+      "purl": "pkg:deb/debian/e2fsprogs@1.47.0-2+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "e2fsprogs"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/e2fsprogs/copyright inside the image; source package e2fsprogs"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/ffmpeg@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "ffmpeg",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/ffmpeg@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/ffmpeg/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/findutils@4.9.0-4?arch=amd64",
+      "name": "findutils",
+      "version": "4.9.0-4",
+      "purl": "pkg:deb/debian/findutils@4.9.0-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "findutils"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/findutils/copyright inside the image; source package findutils"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/fontconfig@2.14.1-4?arch=amd64",
+      "name": "fontconfig",
+      "version": "2.14.1-4",
+      "purl": "pkg:deb/debian/fontconfig@2.14.1-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "fontconfig"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/fontconfig/copyright inside the image; source package fontconfig"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/fontconfig-config@2.14.1-4?arch=amd64",
+      "name": "fontconfig-config",
+      "version": "2.14.1-4",
+      "purl": "pkg:deb/debian/fontconfig-config@2.14.1-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "fontconfig"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/fontconfig-config/copyright inside the image; source package fontconfig"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/fonts-dejavu-core@2.37-6?arch=all",
+      "name": "fonts-dejavu-core",
+      "version": "2.37-6",
+      "purl": "pkg:deb/debian/fonts-dejavu-core@2.37-6?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "fonts-dejavu"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/fonts-dejavu-core/copyright inside the image; source package fonts-dejavu"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/gcc-12-base@12.2.0-14+deb12u1?arch=amd64",
+      "name": "gcc-12-base",
+      "version": "12.2.0-14+deb12u1",
+      "purl": "pkg:deb/debian/gcc-12-base@12.2.0-14+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gcc-12"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/gcc-12-base/copyright inside the image; source package gcc-12"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/gpgv@2.2.40-1.1+deb12u2?arch=amd64",
+      "name": "gpgv",
+      "version": "2.2.40-1.1+deb12u2",
+      "purl": "pkg:deb/debian/gpgv@2.2.40-1.1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gnupg2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/gpgv/copyright inside the image; source package gnupg2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/grep@3.8-5?arch=amd64",
+      "name": "grep",
+      "version": "3.8-5",
+      "purl": "pkg:deb/debian/grep@3.8-5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "grep"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/grep/copyright inside the image; source package grep"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/gzip@1.12-1?arch=amd64",
+      "name": "gzip",
+      "version": "1.12-1",
+      "purl": "pkg:deb/debian/gzip@1.12-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gzip"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/gzip/copyright inside the image; source package gzip"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/hostname@3.23+nmu1?arch=amd64",
+      "name": "hostname",
+      "version": "3.23+nmu1",
+      "purl": "pkg:deb/debian/hostname@3.23+nmu1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "hostname"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/hostname/copyright inside the image; source package hostname"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/init-system-helpers@1.65.2+deb12u1?arch=all",
+      "name": "init-system-helpers",
+      "version": "1.65.2+deb12u1",
+      "purl": "pkg:deb/debian/init-system-helpers@1.65.2+deb12u1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "init-system-helpers"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/init-system-helpers/copyright inside the image; source package init-system-helpers"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libacl1@2.3.1-3?arch=amd64",
+      "name": "libacl1",
+      "version": "2.3.1-3",
+      "purl": "pkg:deb/debian/libacl1@2.3.1-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "acl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libacl1/copyright inside the image; source package acl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libaom3@3.6.0-1+deb12u3?arch=amd64",
+      "name": "libaom3",
+      "version": "3.6.0-1+deb12u3",
+      "purl": "pkg:deb/debian/libaom3@3.6.0-1+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "aom"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libaom3/copyright inside the image; source package aom"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libapt-pkg6.0@2.6.2?arch=amd64",
+      "name": "libapt-pkg6.0",
+      "version": "2.6.2",
+      "purl": "pkg:deb/debian/libapt-pkg6.0@2.6.2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "apt"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libapt-pkg6.0/copyright inside the image; source package apt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libarchive13@3.6.2-1+deb12u5?arch=amd64",
+      "name": "libarchive13",
+      "version": "3.6.2-1+deb12u5",
+      "purl": "pkg:deb/debian/libarchive13@3.6.2-1+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libarchive"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libarchive13/copyright inside the image; source package libarchive"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libasound2@1.2.8-1+b1?arch=amd64",
+      "name": "libasound2",
+      "version": "1.2.8-1+b1",
+      "purl": "pkg:deb/debian/libasound2@1.2.8-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "alsa-lib"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libasound2/copyright inside the image; source package alsa-lib"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libasound2-data@1.2.8-1?arch=all",
+      "name": "libasound2-data",
+      "version": "1.2.8-1",
+      "purl": "pkg:deb/debian/libasound2-data@1.2.8-1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "alsa-lib"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libasound2-data/copyright inside the image; source package alsa-lib"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libass9@1:0.17.1-1+deb12u1?arch=amd64",
+      "name": "libass9",
+      "version": "1:0.17.1-1+deb12u1",
+      "purl": "pkg:deb/debian/libass9@1:0.17.1-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libass"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libass9/copyright inside the image; source package libass"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libasyncns0@0.8-6+b3?arch=amd64",
+      "name": "libasyncns0",
+      "version": "0.8-6+b3",
+      "purl": "pkg:deb/debian/libasyncns0@0.8-6+b3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libasyncns"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libasyncns0/copyright inside the image; source package libasyncns"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libattr1@1:2.5.1-4?arch=amd64",
+      "name": "libattr1",
+      "version": "1:2.5.1-4",
+      "purl": "pkg:deb/debian/libattr1@1:2.5.1-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "attr"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libattr1/copyright inside the image; source package attr"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libaudit-common@1:3.0.9-1?arch=all",
+      "name": "libaudit-common",
+      "version": "1:3.0.9-1",
+      "purl": "pkg:deb/debian/libaudit-common@1:3.0.9-1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "audit"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libaudit-common/copyright inside the image; source package audit"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libaudit1@1:3.0.9-1?arch=amd64",
+      "name": "libaudit1",
+      "version": "1:3.0.9-1",
+      "purl": "pkg:deb/debian/libaudit1@1:3.0.9-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "audit"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libaudit1/copyright inside the image; source package audit"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libavc1394-0@0.5.4-5?arch=amd64",
+      "name": "libavc1394-0",
+      "version": "0.5.4-5",
+      "purl": "pkg:deb/debian/libavc1394-0@0.5.4-5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libavc1394"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libavc1394-0/copyright inside the image; source package libavc1394"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libavcodec59@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libavcodec59",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libavcodec59@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libavcodec59/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libavdevice59@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libavdevice59",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libavdevice59@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libavdevice59/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libavfilter8@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libavfilter8",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libavfilter8@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libavfilter8/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libavformat59@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libavformat59",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libavformat59@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libavformat59/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libavutil57@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libavutil57",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libavutil57@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libavutil57/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libblas3@3.11.0-2?arch=amd64",
+      "name": "libblas3",
+      "version": "3.11.0-2",
+      "purl": "pkg:deb/debian/libblas3@3.11.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lapack"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libblas3/copyright inside the image; source package lapack"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libblkid1@2.38.1-5+deb12u3?arch=amd64",
+      "name": "libblkid1",
+      "version": "2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/libblkid1@2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libblkid1/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libbluray2@1:1.3.4-1?arch=amd64",
+      "name": "libbluray2",
+      "version": "1:1.3.4-1",
+      "purl": "pkg:deb/debian/libbluray2@1:1.3.4-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libbluray"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libbluray2/copyright inside the image; source package libbluray"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?arch=amd64",
+      "name": "libbrotli1",
+      "version": "1.0.9-2+deb12u1",
+      "purl": "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "brotli"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libbrotli1/copyright inside the image; source package brotli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libbs2b0@3.1.0+dfsg-7?arch=amd64",
+      "name": "libbs2b0",
+      "version": "3.1.0+dfsg-7",
+      "purl": "pkg:deb/debian/libbs2b0@3.1.0+dfsg-7?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libbs2b"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libbs2b0/copyright inside the image; source package libbs2b"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libbsd0@0.11.7-2?arch=amd64",
+      "name": "libbsd0",
+      "version": "0.11.7-2",
+      "purl": "pkg:deb/debian/libbsd0@0.11.7-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libbsd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libbsd0/copyright inside the image; source package libbsd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libbz2-1.0@1.0.8-5+b1?arch=amd64",
+      "name": "libbz2-1.0",
+      "version": "1.0.8-5+b1",
+      "purl": "pkg:deb/debian/libbz2-1.0@1.0.8-5+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "bzip2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libbz2-1.0/copyright inside the image; source package bzip2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libc-bin@2.36-9+deb12u14?arch=amd64",
+      "name": "libc-bin",
+      "version": "2.36-9+deb12u14",
+      "purl": "pkg:deb/debian/libc-bin@2.36-9+deb12u14?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "glibc"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libc-bin/copyright inside the image; source package glibc"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libc6@2.36-9+deb12u14?arch=amd64",
+      "name": "libc6",
+      "version": "2.36-9+deb12u14",
+      "purl": "pkg:deb/debian/libc6@2.36-9+deb12u14?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "glibc"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libc6/copyright inside the image; source package glibc"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcaca0@0.99.beta20-3+deb12u1?arch=amd64",
+      "name": "libcaca0",
+      "version": "0.99.beta20-3+deb12u1",
+      "purl": "pkg:deb/debian/libcaca0@0.99.beta20-3+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libcaca"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcaca0/copyright inside the image; source package libcaca"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcairo-gobject2@1.16.0-7?arch=amd64",
+      "name": "libcairo-gobject2",
+      "version": "1.16.0-7",
+      "purl": "pkg:deb/debian/libcairo-gobject2@1.16.0-7?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "cairo"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcairo-gobject2/copyright inside the image; source package cairo"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcairo2@1.16.0-7?arch=amd64",
+      "name": "libcairo2",
+      "version": "1.16.0-7",
+      "purl": "pkg:deb/debian/libcairo2@1.16.0-7?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "cairo"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcairo2/copyright inside the image; source package cairo"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcap-ng0@0.8.3-1+b3?arch=amd64",
+      "name": "libcap-ng0",
+      "version": "0.8.3-1+b3",
+      "purl": "pkg:deb/debian/libcap-ng0@0.8.3-1+b3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libcap-ng"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcap-ng0/copyright inside the image; source package libcap-ng"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcap2@1:2.66-4+deb12u3+b1?arch=amd64",
+      "name": "libcap2",
+      "version": "1:2.66-4+deb12u3+b1",
+      "purl": "pkg:deb/debian/libcap2@1:2.66-4+deb12u3+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libcap2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcap2/copyright inside the image; source package libcap2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcdio-cdda2@10.2+2.0.1-1?arch=amd64",
+      "name": "libcdio-cdda2",
+      "version": "10.2+2.0.1-1",
+      "purl": "pkg:deb/debian/libcdio-cdda2@10.2+2.0.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libcdio-paranoia"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcdio-cdda2/copyright inside the image; source package libcdio-paranoia"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcdio-paranoia2@10.2+2.0.1-1?arch=amd64",
+      "name": "libcdio-paranoia2",
+      "version": "10.2+2.0.1-1",
+      "purl": "pkg:deb/debian/libcdio-paranoia2@10.2+2.0.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libcdio-paranoia"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcdio-paranoia2/copyright inside the image; source package libcdio-paranoia"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcdio19@2.1.0-4?arch=amd64",
+      "name": "libcdio19",
+      "version": "2.1.0-4",
+      "purl": "pkg:deb/debian/libcdio19@2.1.0-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libcdio"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcdio19/copyright inside the image; source package libcdio"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libchromaprint1@1.5.1-2+b1?arch=amd64",
+      "name": "libchromaprint1",
+      "version": "1.5.1-2+b1",
+      "purl": "pkg:deb/debian/libchromaprint1@1.5.1-2+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "chromaprint"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libchromaprint1/copyright inside the image; source package chromaprint"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcjson1@1.7.15-1+deb12u4?arch=amd64",
+      "name": "libcjson1",
+      "version": "1.7.15-1+deb12u4",
+      "purl": "pkg:deb/debian/libcjson1@1.7.15-1+deb12u4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "cjson"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcjson1/copyright inside the image; source package cjson"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcodec2-1.0@1.0.5-1?arch=amd64",
+      "name": "libcodec2-1.0",
+      "version": "1.0.5-1",
+      "purl": "pkg:deb/debian/libcodec2-1.0@1.0.5-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "codec2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcodec2-1.0/copyright inside the image; source package codec2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcom-err2@1.47.0-2+b2?arch=amd64",
+      "name": "libcom-err2",
+      "version": "1.47.0-2+b2",
+      "purl": "pkg:deb/debian/libcom-err2@1.47.0-2+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "e2fsprogs"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcom-err2/copyright inside the image; source package e2fsprogs"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcrypt1@1:4.4.33-2?arch=amd64",
+      "name": "libcrypt1",
+      "version": "1:4.4.33-2",
+      "purl": "pkg:deb/debian/libcrypt1@1:4.4.33-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcrypt"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcrypt1/copyright inside the image; source package libxcrypt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libcurl4@7.88.1-10+deb12u15?arch=amd64",
+      "name": "libcurl4",
+      "version": "7.88.1-10+deb12u15",
+      "purl": "pkg:deb/debian/libcurl4@7.88.1-10+deb12u15?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "curl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libcurl4/copyright inside the image; source package curl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdatrie1@0.2.13-2+b1?arch=amd64",
+      "name": "libdatrie1",
+      "version": "0.2.13-2+b1",
+      "purl": "pkg:deb/debian/libdatrie1@0.2.13-2+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdatrie"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdatrie1/copyright inside the image; source package libdatrie"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdav1d6@1.0.0-2+deb12u1?arch=amd64",
+      "name": "libdav1d6",
+      "version": "1.0.0-2+deb12u1",
+      "purl": "pkg:deb/debian/libdav1d6@1.0.0-2+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "dav1d"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdav1d6/copyright inside the image; source package dav1d"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdb5.3@5.3.28+dfsg2-1?arch=amd64",
+      "name": "libdb5.3",
+      "version": "5.3.28+dfsg2-1",
+      "purl": "pkg:deb/debian/libdb5.3@5.3.28+dfsg2-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "db5.3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdb5.3/copyright inside the image; source package db5.3"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdbus-1-3@1.14.10-1~deb12u1?arch=amd64",
+      "name": "libdbus-1-3",
+      "version": "1.14.10-1~deb12u1",
+      "purl": "pkg:deb/debian/libdbus-1-3@1.14.10-1~deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "dbus"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdbus-1-3/copyright inside the image; source package dbus"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdc1394-25@2.2.6-4?arch=amd64",
+      "name": "libdc1394-25",
+      "version": "2.2.6-4",
+      "purl": "pkg:deb/debian/libdc1394-25@2.2.6-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdc1394"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdc1394-25/copyright inside the image; source package libdc1394"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdebconfclient0@0.270?arch=amd64",
+      "name": "libdebconfclient0",
+      "version": "0.270",
+      "purl": "pkg:deb/debian/libdebconfclient0@0.270?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "cdebconf"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdebconfclient0/copyright inside the image; source package cdebconf"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdecor-0-0@0.1.1-2?arch=amd64",
+      "name": "libdecor-0-0",
+      "version": "0.1.1-2",
+      "purl": "pkg:deb/debian/libdecor-0-0@0.1.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdecor-0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdecor-0-0/copyright inside the image; source package libdecor-0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdeflate0@1.14-1?arch=amd64",
+      "name": "libdeflate0",
+      "version": "1.14-1",
+      "purl": "pkg:deb/debian/libdeflate0@1.14-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdeflate"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdeflate0/copyright inside the image; source package libdeflate"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdrm-amdgpu1@2.4.114-1+b1?arch=amd64",
+      "name": "libdrm-amdgpu1",
+      "version": "2.4.114-1+b1",
+      "purl": "pkg:deb/debian/libdrm-amdgpu1@2.4.114-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdrm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdrm-amdgpu1/copyright inside the image; source package libdrm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdrm-common@2.4.114-1?arch=all",
+      "name": "libdrm-common",
+      "version": "2.4.114-1",
+      "purl": "pkg:deb/debian/libdrm-common@2.4.114-1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdrm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdrm-common/copyright inside the image; source package libdrm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdrm-intel1@2.4.114-1+b1?arch=amd64",
+      "name": "libdrm-intel1",
+      "version": "2.4.114-1+b1",
+      "purl": "pkg:deb/debian/libdrm-intel1@2.4.114-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdrm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdrm-intel1/copyright inside the image; source package libdrm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdrm-nouveau2@2.4.114-1+b1?arch=amd64",
+      "name": "libdrm-nouveau2",
+      "version": "2.4.114-1+b1",
+      "purl": "pkg:deb/debian/libdrm-nouveau2@2.4.114-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdrm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdrm-nouveau2/copyright inside the image; source package libdrm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdrm-radeon1@2.4.114-1+b1?arch=amd64",
+      "name": "libdrm-radeon1",
+      "version": "2.4.114-1+b1",
+      "purl": "pkg:deb/debian/libdrm-radeon1@2.4.114-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdrm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdrm-radeon1/copyright inside the image; source package libdrm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libdrm2@2.4.114-1+b1?arch=amd64",
+      "name": "libdrm2",
+      "version": "2.4.114-1+b1",
+      "purl": "pkg:deb/debian/libdrm2@2.4.114-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libdrm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libdrm2/copyright inside the image; source package libdrm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libedit2@3.1-20221030-2?arch=amd64",
+      "name": "libedit2",
+      "version": "3.1-20221030-2",
+      "purl": "pkg:deb/debian/libedit2@3.1-20221030-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libedit"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libedit2/copyright inside the image; source package libedit"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libelf1@0.188-2.1?arch=amd64",
+      "name": "libelf1",
+      "version": "0.188-2.1",
+      "purl": "pkg:deb/debian/libelf1@0.188-2.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "elfutils"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libelf1/copyright inside the image; source package elfutils"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libepoxy0@1.5.10-1?arch=amd64",
+      "name": "libepoxy0",
+      "version": "1.5.10-1",
+      "purl": "pkg:deb/debian/libepoxy0@1.5.10-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libepoxy"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libepoxy0/copyright inside the image; source package libepoxy"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libexpat1@2.5.0-1+deb12u5?arch=amd64",
+      "name": "libexpat1",
+      "version": "2.5.0-1+deb12u5",
+      "purl": "pkg:deb/debian/libexpat1@2.5.0-1+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "expat"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libexpat1/copyright inside the image; source package expat"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libext2fs2@1.47.0-2+b2?arch=amd64",
+      "name": "libext2fs2",
+      "version": "1.47.0-2+b2",
+      "purl": "pkg:deb/debian/libext2fs2@1.47.0-2+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "e2fsprogs"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libext2fs2/copyright inside the image; source package e2fsprogs"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libffi8@3.4.4-1?arch=amd64",
+      "name": "libffi8",
+      "version": "3.4.4-1",
+      "purl": "pkg:deb/debian/libffi8@3.4.4-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libffi"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libffi8/copyright inside the image; source package libffi"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libflac12@1.4.2+ds-2?arch=amd64",
+      "name": "libflac12",
+      "version": "1.4.2+ds-2",
+      "purl": "pkg:deb/debian/libflac12@1.4.2+ds-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "flac"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libflac12/copyright inside the image; source package flac"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libflite1@2.2-5?arch=amd64",
+      "name": "libflite1",
+      "version": "2.2-5",
+      "purl": "pkg:deb/debian/libflite1@2.2-5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "flite"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libflite1/copyright inside the image; source package flite"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libfontconfig1@2.14.1-4?arch=amd64",
+      "name": "libfontconfig1",
+      "version": "2.14.1-4",
+      "purl": "pkg:deb/debian/libfontconfig1@2.14.1-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "fontconfig"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libfontconfig1/copyright inside the image; source package fontconfig"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libfreetype6@2.12.1+dfsg-5+deb12u4?arch=amd64",
+      "name": "libfreetype6",
+      "version": "2.12.1+dfsg-5+deb12u4",
+      "purl": "pkg:deb/debian/libfreetype6@2.12.1+dfsg-5+deb12u4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "freetype"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libfreetype6/copyright inside the image; source package freetype"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libfribidi0@1.0.8-2.1?arch=amd64",
+      "name": "libfribidi0",
+      "version": "1.0.8-2.1",
+      "purl": "pkg:deb/debian/libfribidi0@1.0.8-2.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "fribidi"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libfribidi0/copyright inside the image; source package fribidi"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgbm1@22.3.6-1+deb12u2?arch=amd64",
+      "name": "libgbm1",
+      "version": "22.3.6-1+deb12u2",
+      "purl": "pkg:deb/debian/libgbm1@22.3.6-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "mesa"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgbm1/copyright inside the image; source package mesa"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgcc-s1@12.2.0-14+deb12u1?arch=amd64",
+      "name": "libgcc-s1",
+      "version": "12.2.0-14+deb12u1",
+      "purl": "pkg:deb/debian/libgcc-s1@12.2.0-14+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gcc-12"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgcc-s1/copyright inside the image; source package gcc-12"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgcrypt20@1.10.1-3+deb12u1?arch=amd64",
+      "name": "libgcrypt20",
+      "version": "1.10.1-3+deb12u1",
+      "purl": "pkg:deb/debian/libgcrypt20@1.10.1-3+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libgcrypt20"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgcrypt20/copyright inside the image; source package libgcrypt20"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgdbm6@1.23-3?arch=amd64",
+      "name": "libgdbm6",
+      "version": "1.23-3",
+      "purl": "pkg:deb/debian/libgdbm6@1.23-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gdbm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgdbm6/copyright inside the image; source package gdbm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgdk-pixbuf-2.0-0@2.42.10+dfsg-1+deb12u4?arch=amd64",
+      "name": "libgdk-pixbuf-2.0-0",
+      "version": "2.42.10+dfsg-1+deb12u4",
+      "purl": "pkg:deb/debian/libgdk-pixbuf-2.0-0@2.42.10+dfsg-1+deb12u4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gdk-pixbuf"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgdk-pixbuf-2.0-0/copyright inside the image; source package gdk-pixbuf"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgdk-pixbuf2.0-common@2.42.10+dfsg-1+deb12u4?arch=all",
+      "name": "libgdk-pixbuf2.0-common",
+      "version": "2.42.10+dfsg-1+deb12u4",
+      "purl": "pkg:deb/debian/libgdk-pixbuf2.0-common@2.42.10+dfsg-1+deb12u4?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gdk-pixbuf"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgdk-pixbuf2.0-common/copyright inside the image; source package gdk-pixbuf"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgfortran5@12.2.0-14+deb12u1?arch=amd64",
+      "name": "libgfortran5",
+      "version": "12.2.0-14+deb12u1",
+      "purl": "pkg:deb/debian/libgfortran5@12.2.0-14+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gcc-12"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgfortran5/copyright inside the image; source package gcc-12"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgif7@5.2.1-2.5+deb12u1?arch=amd64",
+      "name": "libgif7",
+      "version": "5.2.1-2.5+deb12u1",
+      "purl": "pkg:deb/debian/libgif7@5.2.1-2.5+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "giflib"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgif7/copyright inside the image; source package giflib"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgl1@1.6.0-1?arch=amd64",
+      "name": "libgl1",
+      "version": "1.6.0-1",
+      "purl": "pkg:deb/debian/libgl1@1.6.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libglvnd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgl1/copyright inside the image; source package libglvnd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgl1-mesa-dri@22.3.6-1+deb12u2?arch=amd64",
+      "name": "libgl1-mesa-dri",
+      "version": "22.3.6-1+deb12u2",
+      "purl": "pkg:deb/debian/libgl1-mesa-dri@22.3.6-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "mesa"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgl1-mesa-dri/copyright inside the image; source package mesa"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libglapi-mesa@22.3.6-1+deb12u2?arch=amd64",
+      "name": "libglapi-mesa",
+      "version": "22.3.6-1+deb12u2",
+      "purl": "pkg:deb/debian/libglapi-mesa@22.3.6-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "mesa"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libglapi-mesa/copyright inside the image; source package mesa"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libglib2.0-0@2.74.6-2+deb12u9?arch=amd64",
+      "name": "libglib2.0-0",
+      "version": "2.74.6-2+deb12u9",
+      "purl": "pkg:deb/debian/libglib2.0-0@2.74.6-2+deb12u9?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "glib2.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libglib2.0-0/copyright inside the image; source package glib2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libglvnd0@1.6.0-1?arch=amd64",
+      "name": "libglvnd0",
+      "version": "1.6.0-1",
+      "purl": "pkg:deb/debian/libglvnd0@1.6.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libglvnd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libglvnd0/copyright inside the image; source package libglvnd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libglx-mesa0@22.3.6-1+deb12u2?arch=amd64",
+      "name": "libglx-mesa0",
+      "version": "22.3.6-1+deb12u2",
+      "purl": "pkg:deb/debian/libglx-mesa0@22.3.6-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "mesa"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libglx-mesa0/copyright inside the image; source package mesa"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libglx0@1.6.0-1?arch=amd64",
+      "name": "libglx0",
+      "version": "1.6.0-1",
+      "purl": "pkg:deb/debian/libglx0@1.6.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libglvnd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libglx0/copyright inside the image; source package libglvnd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgme0@0.6.3-6?arch=amd64",
+      "name": "libgme0",
+      "version": "0.6.3-6",
+      "purl": "pkg:deb/debian/libgme0@0.6.3-6?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "game-music-emu"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgme0/copyright inside the image; source package game-music-emu"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgmp10@2:6.2.1+dfsg1-1.1?arch=amd64",
+      "name": "libgmp10",
+      "version": "2:6.2.1+dfsg1-1.1",
+      "purl": "pkg:deb/debian/libgmp10@2:6.2.1+dfsg1-1.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gmp"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgmp10/copyright inside the image; source package gmp"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgnutls30@3.7.9-2+deb12u7?arch=amd64",
+      "name": "libgnutls30",
+      "version": "3.7.9-2+deb12u7",
+      "purl": "pkg:deb/debian/libgnutls30@3.7.9-2+deb12u7?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gnutls28"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgnutls30/copyright inside the image; source package gnutls28"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgomp1@12.2.0-14+deb12u1?arch=amd64",
+      "name": "libgomp1",
+      "version": "12.2.0-14+deb12u1",
+      "purl": "pkg:deb/debian/libgomp1@12.2.0-14+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gcc-12"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgomp1/copyright inside the image; source package gcc-12"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgpg-error0@1.46-1?arch=amd64",
+      "name": "libgpg-error0",
+      "version": "1.46-1",
+      "purl": "pkg:deb/debian/libgpg-error0@1.46-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libgpg-error"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgpg-error0/copyright inside the image; source package libgpg-error"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgraphite2-3@1.3.14-1+deb12u1?arch=amd64",
+      "name": "libgraphite2-3",
+      "version": "1.3.14-1+deb12u1",
+      "purl": "pkg:deb/debian/libgraphite2-3@1.3.14-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "graphite2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgraphite2-3/copyright inside the image; source package graphite2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgsm1@1.0.22-1?arch=amd64",
+      "name": "libgsm1",
+      "version": "1.0.22-1",
+      "purl": "pkg:deb/debian/libgsm1@1.0.22-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libgsm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgsm1/copyright inside the image; source package libgsm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libgssapi-krb5-2@1.20.1-2+deb12u5?arch=amd64",
+      "name": "libgssapi-krb5-2",
+      "version": "1.20.1-2+deb12u5",
+      "purl": "pkg:deb/debian/libgssapi-krb5-2@1.20.1-2+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "krb5"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libgssapi-krb5-2/copyright inside the image; source package krb5"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libharfbuzz0b@6.0.0+dfsg-3?arch=amd64",
+      "name": "libharfbuzz0b",
+      "version": "6.0.0+dfsg-3",
+      "purl": "pkg:deb/debian/libharfbuzz0b@6.0.0+dfsg-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "harfbuzz"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libharfbuzz0b/copyright inside the image; source package harfbuzz"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libhogweed6@3.8.1-2?arch=amd64",
+      "name": "libhogweed6",
+      "version": "3.8.1-2",
+      "purl": "pkg:deb/debian/libhogweed6@3.8.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "nettle"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libhogweed6/copyright inside the image; source package nettle"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libhwy1@1.0.3-3+deb12u1?arch=amd64",
+      "name": "libhwy1",
+      "version": "1.0.3-3+deb12u1",
+      "purl": "pkg:deb/debian/libhwy1@1.0.3-3+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "highway"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libhwy1/copyright inside the image; source package highway"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libicu72@72.1-3+deb12u1?arch=amd64",
+      "name": "libicu72",
+      "version": "72.1-3+deb12u1",
+      "purl": "pkg:deb/debian/libicu72@72.1-3+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "icu"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libicu72/copyright inside the image; source package icu"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libidn2-0@2.3.3-1+b1?arch=amd64",
+      "name": "libidn2-0",
+      "version": "2.3.3-1+b1",
+      "purl": "pkg:deb/debian/libidn2-0@2.3.3-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libidn2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libidn2-0/copyright inside the image; source package libidn2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libiec61883-0@1.2.0-6+b1?arch=amd64",
+      "name": "libiec61883-0",
+      "version": "1.2.0-6+b1",
+      "purl": "pkg:deb/debian/libiec61883-0@1.2.0-6+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libiec61883"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libiec61883-0/copyright inside the image; source package libiec61883"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libjack-jackd2-0@1.9.21~dfsg-3?arch=amd64",
+      "name": "libjack-jackd2-0",
+      "version": "1.9.21~dfsg-3",
+      "purl": "pkg:deb/debian/libjack-jackd2-0@1.9.21~dfsg-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "jackd2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libjack-jackd2-0/copyright inside the image; source package jackd2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libjbig0@2.1-6.1?arch=amd64",
+      "name": "libjbig0",
+      "version": "2.1-6.1",
+      "purl": "pkg:deb/debian/libjbig0@2.1-6.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "jbigkit"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libjbig0/copyright inside the image; source package jbigkit"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libjpeg62-turbo@1:2.1.5-2?arch=amd64",
+      "name": "libjpeg62-turbo",
+      "version": "1:2.1.5-2",
+      "purl": "pkg:deb/debian/libjpeg62-turbo@1:2.1.5-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libjpeg-turbo"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libjpeg62-turbo/copyright inside the image; source package libjpeg-turbo"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libjxl0.7@0.7.0-10+deb12u1?arch=amd64",
+      "name": "libjxl0.7",
+      "version": "0.7.0-10+deb12u1",
+      "purl": "pkg:deb/debian/libjxl0.7@0.7.0-10+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "jpeg-xl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libjxl0.7/copyright inside the image; source package jpeg-xl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libk5crypto3@1.20.1-2+deb12u5?arch=amd64",
+      "name": "libk5crypto3",
+      "version": "1.20.1-2+deb12u5",
+      "purl": "pkg:deb/debian/libk5crypto3@1.20.1-2+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "krb5"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libk5crypto3/copyright inside the image; source package krb5"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libkeyutils1@1.6.3-2?arch=amd64",
+      "name": "libkeyutils1",
+      "version": "1.6.3-2",
+      "purl": "pkg:deb/debian/libkeyutils1@1.6.3-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "keyutils"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libkeyutils1/copyright inside the image; source package keyutils"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libkrb5-3@1.20.1-2+deb12u5?arch=amd64",
+      "name": "libkrb5-3",
+      "version": "1.20.1-2+deb12u5",
+      "purl": "pkg:deb/debian/libkrb5-3@1.20.1-2+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "krb5"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libkrb5-3/copyright inside the image; source package krb5"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libkrb5support0@1.20.1-2+deb12u5?arch=amd64",
+      "name": "libkrb5support0",
+      "version": "1.20.1-2+deb12u5",
+      "purl": "pkg:deb/debian/libkrb5support0@1.20.1-2+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "krb5"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libkrb5support0/copyright inside the image; source package krb5"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblapack3@3.11.0-2?arch=amd64",
+      "name": "liblapack3",
+      "version": "3.11.0-2",
+      "purl": "pkg:deb/debian/liblapack3@3.11.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lapack"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/liblapack3/copyright inside the image; source package lapack"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblcms2-2@2.14-2+deb12u1?arch=amd64",
+      "name": "liblcms2-2",
+      "version": "2.14-2+deb12u1",
+      "purl": "pkg:deb/debian/liblcms2-2@2.14-2+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lcms2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/liblcms2-2/copyright inside the image; source package lcms2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libldap-2.5-0@2.5.13+dfsg-5?arch=amd64",
+      "name": "libldap-2.5-0",
+      "version": "2.5.13+dfsg-5",
+      "purl": "pkg:deb/debian/libldap-2.5-0@2.5.13+dfsg-5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "openldap"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libldap-2.5-0/copyright inside the image; source package openldap"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblept5@1.82.0-3+b3?arch=amd64",
+      "name": "liblept5",
+      "version": "1.82.0-3+b3",
+      "purl": "pkg:deb/debian/liblept5@1.82.0-3+b3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "leptonlib"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/liblept5/copyright inside the image; source package leptonlib"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblerc4@4.0.0+ds-2?arch=amd64",
+      "name": "liblerc4",
+      "version": "4.0.0+ds-2",
+      "purl": "pkg:deb/debian/liblerc4@4.0.0+ds-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lerc"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/liblerc4/copyright inside the image; source package lerc"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblilv-0-0@0.24.14-1?arch=amd64",
+      "name": "liblilv-0-0",
+      "version": "0.24.14-1",
+      "purl": "pkg:deb/debian/liblilv-0-0@0.24.14-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lilv"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/liblilv-0-0/copyright inside the image; source package lilv"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libllvm15@1:15.0.6-4+b1?arch=amd64",
+      "name": "libllvm15",
+      "version": "1:15.0.6-4+b1",
+      "purl": "pkg:deb/debian/libllvm15@1:15.0.6-4+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "llvm-toolchain-15"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libllvm15/copyright inside the image; source package llvm-toolchain-15"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblz4-1@1.9.4-1?arch=amd64",
+      "name": "liblz4-1",
+      "version": "1.9.4-1",
+      "purl": "pkg:deb/debian/liblz4-1@1.9.4-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lz4"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/liblz4-1/copyright inside the image; source package lz4"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/liblzma5@5.4.1-1+deb12u2?arch=amd64",
+      "name": "liblzma5",
+      "version": "5.4.1-1+deb12u2",
+      "purl": "pkg:deb/debian/liblzma5@5.4.1-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "xz-utils"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/liblzma5/copyright inside the image; source package xz-utils"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libmbedcrypto7@2.28.3-1?arch=amd64",
+      "name": "libmbedcrypto7",
+      "version": "2.28.3-1",
+      "purl": "pkg:deb/debian/libmbedcrypto7@2.28.3-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "mbedtls"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libmbedcrypto7/copyright inside the image; source package mbedtls"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libmd0@1.0.4-2?arch=amd64",
+      "name": "libmd0",
+      "version": "1.0.4-2",
+      "purl": "pkg:deb/debian/libmd0@1.0.4-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libmd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libmd0/copyright inside the image; source package libmd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libmfx1@22.5.4-1?arch=amd64",
+      "name": "libmfx1",
+      "version": "22.5.4-1",
+      "purl": "pkg:deb/debian/libmfx1@22.5.4-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "intel-mediasdk"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libmfx1/copyright inside the image; source package intel-mediasdk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libmount1@2.38.1-5+deb12u3?arch=amd64",
+      "name": "libmount1",
+      "version": "2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/libmount1@2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libmount1/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libmp3lame0@3.100-6?arch=amd64",
+      "name": "libmp3lame0",
+      "version": "3.100-6",
+      "purl": "pkg:deb/debian/libmp3lame0@3.100-6?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lame"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libmp3lame0/copyright inside the image; source package lame"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libmpg123-0@1.31.2-1+deb12u1?arch=amd64",
+      "name": "libmpg123-0",
+      "version": "1.31.2-1+deb12u1",
+      "purl": "pkg:deb/debian/libmpg123-0@1.31.2-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "mpg123"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libmpg123-0/copyright inside the image; source package mpg123"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libmysofa1@1.3.1~dfsg0-1?arch=amd64",
+      "name": "libmysofa1",
+      "version": "1.3.1~dfsg0-1",
+      "purl": "pkg:deb/debian/libmysofa1@1.3.1~dfsg0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libmysofa"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libmysofa1/copyright inside the image; source package libmysofa"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libncursesw6@6.4-4?arch=amd64",
+      "name": "libncursesw6",
+      "version": "6.4-4",
+      "purl": "pkg:deb/debian/libncursesw6@6.4-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ncurses"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libncursesw6/copyright inside the image; source package ncurses"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libnettle8@3.8.1-2?arch=amd64",
+      "name": "libnettle8",
+      "version": "3.8.1-2",
+      "purl": "pkg:deb/debian/libnettle8@3.8.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "nettle"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libnettle8/copyright inside the image; source package nettle"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libnghttp2-14@1.52.0-1+deb12u3?arch=amd64",
+      "name": "libnghttp2-14",
+      "version": "1.52.0-1+deb12u3",
+      "purl": "pkg:deb/debian/libnghttp2-14@1.52.0-1+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "nghttp2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libnghttp2-14/copyright inside the image; source package nghttp2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libnorm1@1.5.9+dfsg-2?arch=amd64",
+      "name": "libnorm1",
+      "version": "1.5.9+dfsg-2",
+      "purl": "pkg:deb/debian/libnorm1@1.5.9+dfsg-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "norm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libnorm1/copyright inside the image; source package norm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libnsl2@1.3.0-2?arch=amd64",
+      "name": "libnsl2",
+      "version": "1.3.0-2",
+      "purl": "pkg:deb/debian/libnsl2@1.3.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libnsl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libnsl2/copyright inside the image; source package libnsl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libnuma1@2.0.16-1?arch=amd64",
+      "name": "libnuma1",
+      "version": "2.0.16-1",
+      "purl": "pkg:deb/debian/libnuma1@2.0.16-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "numactl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libnuma1/copyright inside the image; source package numactl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libogg0@1.3.5-3?arch=amd64",
+      "name": "libogg0",
+      "version": "1.3.5-3",
+      "purl": "pkg:deb/debian/libogg0@1.3.5-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libogg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libogg0/copyright inside the image; source package libogg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libopenal-data@1:1.19.1-2?arch=all",
+      "name": "libopenal-data",
+      "version": "1:1.19.1-2",
+      "purl": "pkg:deb/debian/libopenal-data@1:1.19.1-2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "openal-soft"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libopenal-data/copyright inside the image; source package openal-soft"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libopenal1@1:1.19.1-2?arch=amd64",
+      "name": "libopenal1",
+      "version": "1:1.19.1-2",
+      "purl": "pkg:deb/debian/libopenal1@1:1.19.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "openal-soft"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libopenal1/copyright inside the image; source package openal-soft"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libopenjp2-7@2.5.0-2+deb12u3?arch=amd64",
+      "name": "libopenjp2-7",
+      "version": "2.5.0-2+deb12u3",
+      "purl": "pkg:deb/debian/libopenjp2-7@2.5.0-2+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "openjpeg2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libopenjp2-7/copyright inside the image; source package openjpeg2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libopenmpt0@0.6.9-1?arch=amd64",
+      "name": "libopenmpt0",
+      "version": "0.6.9-1",
+      "purl": "pkg:deb/debian/libopenmpt0@0.6.9-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libopenmpt"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libopenmpt0/copyright inside the image; source package libopenmpt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libopus0@1.3.1-3?arch=amd64",
+      "name": "libopus0",
+      "version": "1.3.1-3",
+      "purl": "pkg:deb/debian/libopus0@1.3.1-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "opus"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libopus0/copyright inside the image; source package opus"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libp11-kit0@0.24.1-2?arch=amd64",
+      "name": "libp11-kit0",
+      "version": "0.24.1-2",
+      "purl": "pkg:deb/debian/libp11-kit0@0.24.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "p11-kit"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libp11-kit0/copyright inside the image; source package p11-kit"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpam-modules@1.5.2-6+deb12u2?arch=amd64",
+      "name": "libpam-modules",
+      "version": "1.5.2-6+deb12u2",
+      "purl": "pkg:deb/debian/libpam-modules@1.5.2-6+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pam"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpam-modules/copyright inside the image; source package pam"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpam-modules-bin@1.5.2-6+deb12u2?arch=amd64",
+      "name": "libpam-modules-bin",
+      "version": "1.5.2-6+deb12u2",
+      "purl": "pkg:deb/debian/libpam-modules-bin@1.5.2-6+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pam"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpam-modules-bin/copyright inside the image; source package pam"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpam-runtime@1.5.2-6+deb12u2?arch=all",
+      "name": "libpam-runtime",
+      "version": "1.5.2-6+deb12u2",
+      "purl": "pkg:deb/debian/libpam-runtime@1.5.2-6+deb12u2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pam"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpam-runtime/copyright inside the image; source package pam"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpam0g@1.5.2-6+deb12u2?arch=amd64",
+      "name": "libpam0g",
+      "version": "1.5.2-6+deb12u2",
+      "purl": "pkg:deb/debian/libpam0g@1.5.2-6+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pam"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpam0g/copyright inside the image; source package pam"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpango-1.0-0@1.50.12+ds-1?arch=amd64",
+      "name": "libpango-1.0-0",
+      "version": "1.50.12+ds-1",
+      "purl": "pkg:deb/debian/libpango-1.0-0@1.50.12+ds-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pango1.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpango-1.0-0/copyright inside the image; source package pango1.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpangocairo-1.0-0@1.50.12+ds-1?arch=amd64",
+      "name": "libpangocairo-1.0-0",
+      "version": "1.50.12+ds-1",
+      "purl": "pkg:deb/debian/libpangocairo-1.0-0@1.50.12+ds-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pango1.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpangocairo-1.0-0/copyright inside the image; source package pango1.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpangoft2-1.0-0@1.50.12+ds-1?arch=amd64",
+      "name": "libpangoft2-1.0-0",
+      "version": "1.50.12+ds-1",
+      "purl": "pkg:deb/debian/libpangoft2-1.0-0@1.50.12+ds-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pango1.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpangoft2-1.0-0/copyright inside the image; source package pango1.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpciaccess0@0.17-2?arch=amd64",
+      "name": "libpciaccess0",
+      "version": "0.17-2",
+      "purl": "pkg:deb/debian/libpciaccess0@0.17-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libpciaccess"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpciaccess0/copyright inside the image; source package libpciaccess"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpcre2-8-0@10.42-1+deb12u2?arch=amd64",
+      "name": "libpcre2-8-0",
+      "version": "10.42-1+deb12u2",
+      "purl": "pkg:deb/debian/libpcre2-8-0@10.42-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pcre2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpcre2-8-0/copyright inside the image; source package pcre2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpgm-5.3-0@5.3.128~dfsg-2?arch=amd64",
+      "name": "libpgm-5.3-0",
+      "version": "5.3.128~dfsg-2",
+      "purl": "pkg:deb/debian/libpgm-5.3-0@5.3.128~dfsg-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libpgm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpgm-5.3-0/copyright inside the image; source package libpgm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpixman-1-0@0.42.2-1?arch=amd64",
+      "name": "libpixman-1-0",
+      "version": "0.42.2-1",
+      "purl": "pkg:deb/debian/libpixman-1-0@0.42.2-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pixman"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpixman-1-0/copyright inside the image; source package pixman"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libplacebo208@4.208.0-3?arch=amd64",
+      "name": "libplacebo208",
+      "version": "4.208.0-3",
+      "purl": "pkg:deb/debian/libplacebo208@4.208.0-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libplacebo"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libplacebo208/copyright inside the image; source package libplacebo"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpng16-16@1.6.39-2+deb12u6?arch=amd64",
+      "name": "libpng16-16",
+      "version": "1.6.39-2+deb12u6",
+      "purl": "pkg:deb/debian/libpng16-16@1.6.39-2+deb12u6?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libpng1.6"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpng16-16/copyright inside the image; source package libpng1.6"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpocketsphinx3@0.8+5prealpha+1-15?arch=amd64",
+      "name": "libpocketsphinx3",
+      "version": "0.8+5prealpha+1-15",
+      "purl": "pkg:deb/debian/libpocketsphinx3@0.8+5prealpha+1-15?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pocketsphinx"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpocketsphinx3/copyright inside the image; source package pocketsphinx"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpostproc56@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libpostproc56",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libpostproc56@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpostproc56/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpsl5@0.21.2-1?arch=amd64",
+      "name": "libpsl5",
+      "version": "0.21.2-1",
+      "purl": "pkg:deb/debian/libpsl5@0.21.2-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libpsl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpsl5/copyright inside the image; source package libpsl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libpulse0@16.1+dfsg1-2+b1?arch=amd64",
+      "name": "libpulse0",
+      "version": "16.1+dfsg1-2+b1",
+      "purl": "pkg:deb/debian/libpulse0@16.1+dfsg1-2+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "pulseaudio"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libpulse0/copyright inside the image; source package pulseaudio"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libquadmath0@12.2.0-14+deb12u1?arch=amd64",
+      "name": "libquadmath0",
+      "version": "12.2.0-14+deb12u1",
+      "purl": "pkg:deb/debian/libquadmath0@12.2.0-14+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gcc-12"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libquadmath0/copyright inside the image; source package gcc-12"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/librabbitmq4@0.11.0-1+deb12u3?arch=amd64",
+      "name": "librabbitmq4",
+      "version": "0.11.0-1+deb12u3",
+      "purl": "pkg:deb/debian/librabbitmq4@0.11.0-1+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "librabbitmq"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/librabbitmq4/copyright inside the image; source package librabbitmq"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/librav1e0@0.5.1-6?arch=amd64",
+      "name": "librav1e0",
+      "version": "0.5.1-6",
+      "purl": "pkg:deb/debian/librav1e0@0.5.1-6?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "rust-rav1e"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/librav1e0/copyright inside the image; source package rust-rav1e"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libraw1394-11@2.1.2-2?arch=amd64",
+      "name": "libraw1394-11",
+      "version": "2.1.2-2",
+      "purl": "pkg:deb/debian/libraw1394-11@2.1.2-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libraw1394"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libraw1394-11/copyright inside the image; source package libraw1394"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libreadline8@8.2-1.3?arch=amd64",
+      "name": "libreadline8",
+      "version": "8.2-1.3",
+      "purl": "pkg:deb/debian/libreadline8@8.2-1.3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "readline"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libreadline8/copyright inside the image; source package readline"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/librist4@0.2.7+dfsg-1?arch=amd64",
+      "name": "librist4",
+      "version": "0.2.7+dfsg-1",
+      "purl": "pkg:deb/debian/librist4@0.2.7+dfsg-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "librist"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/librist4/copyright inside the image; source package librist"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/librsvg2-2@2.54.7+dfsg-1~deb12u2?arch=amd64",
+      "name": "librsvg2-2",
+      "version": "2.54.7+dfsg-1~deb12u2",
+      "purl": "pkg:deb/debian/librsvg2-2@2.54.7+dfsg-1~deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "librsvg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/librsvg2-2/copyright inside the image; source package librsvg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/librtmp1@2.4+20151223.gitfa8646d.1-2+b2?arch=amd64",
+      "name": "librtmp1",
+      "version": "2.4+20151223.gitfa8646d.1-2+b2",
+      "purl": "pkg:deb/debian/librtmp1@2.4+20151223.gitfa8646d.1-2+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "rtmpdump"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/librtmp1/copyright inside the image; source package rtmpdump"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/librubberband2@3.1.2+dfsg0-1?arch=amd64",
+      "name": "librubberband2",
+      "version": "3.1.2+dfsg0-1",
+      "purl": "pkg:deb/debian/librubberband2@3.1.2+dfsg0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "rubberband"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/librubberband2/copyright inside the image; source package rubberband"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsamplerate0@0.2.2-3?arch=amd64",
+      "name": "libsamplerate0",
+      "version": "0.2.2-3",
+      "purl": "pkg:deb/debian/libsamplerate0@0.2.2-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsamplerate"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsamplerate0/copyright inside the image; source package libsamplerate"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsasl2-2@2.1.28+dfsg-10+deb12u1?arch=amd64",
+      "name": "libsasl2-2",
+      "version": "2.1.28+dfsg-10+deb12u1",
+      "purl": "pkg:deb/debian/libsasl2-2@2.1.28+dfsg-10+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "cyrus-sasl2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsasl2-2/copyright inside the image; source package cyrus-sasl2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsasl2-modules-db@2.1.28+dfsg-10+deb12u1?arch=amd64",
+      "name": "libsasl2-modules-db",
+      "version": "2.1.28+dfsg-10+deb12u1",
+      "purl": "pkg:deb/debian/libsasl2-modules-db@2.1.28+dfsg-10+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "cyrus-sasl2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsasl2-modules-db/copyright inside the image; source package cyrus-sasl2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsdl2-2.0-0@2.26.5+dfsg-1?arch=amd64",
+      "name": "libsdl2-2.0-0",
+      "version": "2.26.5+dfsg-1",
+      "purl": "pkg:deb/debian/libsdl2-2.0-0@2.26.5+dfsg-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsdl2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsdl2-2.0-0/copyright inside the image; source package libsdl2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libseccomp2@2.5.4-1+deb12u1?arch=amd64",
+      "name": "libseccomp2",
+      "version": "2.5.4-1+deb12u1",
+      "purl": "pkg:deb/debian/libseccomp2@2.5.4-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libseccomp"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libseccomp2/copyright inside the image; source package libseccomp"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libselinux1@3.4-1+b6?arch=amd64",
+      "name": "libselinux1",
+      "version": "3.4-1+b6",
+      "purl": "pkg:deb/debian/libselinux1@3.4-1+b6?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libselinux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libselinux1/copyright inside the image; source package libselinux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsemanage-common@3.4-1?arch=all",
+      "name": "libsemanage-common",
+      "version": "3.4-1",
+      "purl": "pkg:deb/debian/libsemanage-common@3.4-1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsemanage"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsemanage-common/copyright inside the image; source package libsemanage"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsemanage2@3.4-1+b5?arch=amd64",
+      "name": "libsemanage2",
+      "version": "3.4-1+b5",
+      "purl": "pkg:deb/debian/libsemanage2@3.4-1+b5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsemanage"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsemanage2/copyright inside the image; source package libsemanage"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsensors-config@1:3.6.0-7.1?arch=all",
+      "name": "libsensors-config",
+      "version": "1:3.6.0-7.1",
+      "purl": "pkg:deb/debian/libsensors-config@1:3.6.0-7.1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lm-sensors"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsensors-config/copyright inside the image; source package lm-sensors"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsensors5@1:3.6.0-7.1?arch=amd64",
+      "name": "libsensors5",
+      "version": "1:3.6.0-7.1",
+      "purl": "pkg:deb/debian/libsensors5@1:3.6.0-7.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "lm-sensors"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsensors5/copyright inside the image; source package lm-sensors"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsepol2@3.4-2.1?arch=amd64",
+      "name": "libsepol2",
+      "version": "3.4-2.1",
+      "purl": "pkg:deb/debian/libsepol2@3.4-2.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsepol"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsepol2/copyright inside the image; source package libsepol"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libserd-0-0@0.30.16-1?arch=amd64",
+      "name": "libserd-0-0",
+      "version": "0.30.16-1",
+      "purl": "pkg:deb/debian/libserd-0-0@0.30.16-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "serd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libserd-0-0/copyright inside the image; source package serd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libshine3@3.1.1-2?arch=amd64",
+      "name": "libshine3",
+      "version": "3.1.1-2",
+      "purl": "pkg:deb/debian/libshine3@3.1.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "shine"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libshine3/copyright inside the image; source package shine"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libslang2@2.3.3-3?arch=amd64",
+      "name": "libslang2",
+      "version": "2.3.3-3",
+      "purl": "pkg:deb/debian/libslang2@2.3.3-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "slang2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libslang2/copyright inside the image; source package slang2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsmartcols1@2.38.1-5+deb12u3?arch=amd64",
+      "name": "libsmartcols1",
+      "version": "2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/libsmartcols1@2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsmartcols1/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsnappy1v5@1.1.9-3?arch=amd64",
+      "name": "libsnappy1v5",
+      "version": "1.1.9-3",
+      "purl": "pkg:deb/debian/libsnappy1v5@1.1.9-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "snappy"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsnappy1v5/copyright inside the image; source package snappy"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsndfile1@1.2.0-1+deb12u1?arch=amd64",
+      "name": "libsndfile1",
+      "version": "1.2.0-1+deb12u1",
+      "purl": "pkg:deb/debian/libsndfile1@1.2.0-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsndfile"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsndfile1/copyright inside the image; source package libsndfile"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsndio7.0@1.9.0-0.3+b2?arch=amd64",
+      "name": "libsndio7.0",
+      "version": "1.9.0-0.3+b2",
+      "purl": "pkg:deb/debian/libsndio7.0@1.9.0-0.3+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "sndio"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsndio7.0/copyright inside the image; source package sndio"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsodium23@1.0.18-1+deb12u1?arch=amd64",
+      "name": "libsodium23",
+      "version": "1.0.18-1+deb12u1",
+      "purl": "pkg:deb/debian/libsodium23@1.0.18-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsodium"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsodium23/copyright inside the image; source package libsodium"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsord-0-0@0.16.14+git221008-1?arch=amd64",
+      "name": "libsord-0-0",
+      "version": "0.16.14+git221008-1",
+      "purl": "pkg:deb/debian/libsord-0-0@0.16.14+git221008-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "sord"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsord-0-0/copyright inside the image; source package sord"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsoxr0@0.1.3-4?arch=amd64",
+      "name": "libsoxr0",
+      "version": "0.1.3-4",
+      "purl": "pkg:deb/debian/libsoxr0@0.1.3-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libsoxr"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsoxr0/copyright inside the image; source package libsoxr"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libspeex1@1.2.1-2?arch=amd64",
+      "name": "libspeex1",
+      "version": "1.2.1-2",
+      "purl": "pkg:deb/debian/libspeex1@1.2.1-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "speex"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libspeex1/copyright inside the image; source package speex"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsphinxbase3@0.8+5prealpha+1-16?arch=amd64",
+      "name": "libsphinxbase3",
+      "version": "0.8+5prealpha+1-16",
+      "purl": "pkg:deb/debian/libsphinxbase3@0.8+5prealpha+1-16?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "sphinxbase"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsphinxbase3/copyright inside the image; source package sphinxbase"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsqlite3-0@3.40.1-2+deb12u2?arch=amd64",
+      "name": "libsqlite3-0",
+      "version": "3.40.1-2+deb12u2",
+      "purl": "pkg:deb/debian/libsqlite3-0@3.40.1-2+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "sqlite3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsqlite3-0/copyright inside the image; source package sqlite3"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsratom-0-0@0.6.14-1?arch=amd64",
+      "name": "libsratom-0-0",
+      "version": "0.6.14-1",
+      "purl": "pkg:deb/debian/libsratom-0-0@0.6.14-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "sratom"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsratom-0-0/copyright inside the image; source package sratom"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsrt1.5-gnutls@1.5.1-1+deb12u2?arch=amd64",
+      "name": "libsrt1.5-gnutls",
+      "version": "1.5.1-1+deb12u2",
+      "purl": "pkg:deb/debian/libsrt1.5-gnutls@1.5.1-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "srt"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsrt1.5-gnutls/copyright inside the image; source package srt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libss2@1.47.0-2+b2?arch=amd64",
+      "name": "libss2",
+      "version": "1.47.0-2+b2",
+      "purl": "pkg:deb/debian/libss2@1.47.0-2+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "e2fsprogs"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libss2/copyright inside the image; source package e2fsprogs"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libssh-gcrypt-4@0.10.6-0+deb12u3?arch=amd64",
+      "name": "libssh-gcrypt-4",
+      "version": "0.10.6-0+deb12u3",
+      "purl": "pkg:deb/debian/libssh-gcrypt-4@0.10.6-0+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libssh"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libssh-gcrypt-4/copyright inside the image; source package libssh"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libssh2-1@1.10.0-3+deb12u1?arch=amd64",
+      "name": "libssh2-1",
+      "version": "1.10.0-3+deb12u1",
+      "purl": "pkg:deb/debian/libssh2-1@1.10.0-3+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libssh2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libssh2-1/copyright inside the image; source package libssh2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libssl3@3.0.22-1~deb12u2?arch=amd64",
+      "name": "libssl3",
+      "version": "3.0.22-1~deb12u2",
+      "purl": "pkg:deb/debian/libssl3@3.0.22-1~deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "openssl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libssl3/copyright inside the image; source package openssl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libstdc++6@12.2.0-14+deb12u1?arch=amd64",
+      "name": "libstdc++6",
+      "version": "12.2.0-14+deb12u1",
+      "purl": "pkg:deb/debian/libstdc++6@12.2.0-14+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "gcc-12"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libstdc++6/copyright inside the image; source package gcc-12"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsvtav1enc1@1.4.1+dfsg-1?arch=amd64",
+      "name": "libsvtav1enc1",
+      "version": "1.4.1+dfsg-1",
+      "purl": "pkg:deb/debian/libsvtav1enc1@1.4.1+dfsg-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "svt-av1"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsvtav1enc1/copyright inside the image; source package svt-av1"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libswresample4@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libswresample4",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libswresample4@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libswresample4/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libswscale6@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "libswscale6",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/libswscale6@7:5.1.9-0+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ffmpeg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libswscale6/copyright inside the image; source package ffmpeg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libsystemd0@252.39-1~deb12u2?arch=amd64",
+      "name": "libsystemd0",
+      "version": "252.39-1~deb12u2",
+      "purl": "pkg:deb/debian/libsystemd0@252.39-1~deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "systemd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libsystemd0/copyright inside the image; source package systemd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtasn1-6@4.19.0-2+deb12u1?arch=amd64",
+      "name": "libtasn1-6",
+      "version": "4.19.0-2+deb12u1",
+      "purl": "pkg:deb/debian/libtasn1-6@4.19.0-2+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libtasn1-6"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtasn1-6/copyright inside the image; source package libtasn1-6"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtesseract5@5.3.0-2?arch=amd64",
+      "name": "libtesseract5",
+      "version": "5.3.0-2",
+      "purl": "pkg:deb/debian/libtesseract5@5.3.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tesseract"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtesseract5/copyright inside the image; source package tesseract"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libthai-data@0.1.29-1?arch=all",
+      "name": "libthai-data",
+      "version": "0.1.29-1",
+      "purl": "pkg:deb/debian/libthai-data@0.1.29-1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libthai"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libthai-data/copyright inside the image; source package libthai"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libthai0@0.1.29-1?arch=amd64",
+      "name": "libthai0",
+      "version": "0.1.29-1",
+      "purl": "pkg:deb/debian/libthai0@0.1.29-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libthai"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libthai0/copyright inside the image; source package libthai"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtheora0@1.1.1+dfsg.1-16.1+deb12u1?arch=amd64",
+      "name": "libtheora0",
+      "version": "1.1.1+dfsg.1-16.1+deb12u1",
+      "purl": "pkg:deb/debian/libtheora0@1.1.1+dfsg.1-16.1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libtheora"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtheora0/copyright inside the image; source package libtheora"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtiff6@4.5.0-6+deb12u5?arch=amd64",
+      "name": "libtiff6",
+      "version": "4.5.0-6+deb12u5",
+      "purl": "pkg:deb/debian/libtiff6@4.5.0-6+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tiff"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtiff6/copyright inside the image; source package tiff"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtinfo6@6.4-4?arch=amd64",
+      "name": "libtinfo6",
+      "version": "6.4-4",
+      "purl": "pkg:deb/debian/libtinfo6@6.4-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ncurses"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtinfo6/copyright inside the image; source package ncurses"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtirpc-common@1.3.3+ds-1?arch=all",
+      "name": "libtirpc-common",
+      "version": "1.3.3+ds-1",
+      "purl": "pkg:deb/debian/libtirpc-common@1.3.3+ds-1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libtirpc"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtirpc-common/copyright inside the image; source package libtirpc"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtirpc3@1.3.3+ds-1?arch=amd64",
+      "name": "libtirpc3",
+      "version": "1.3.3+ds-1",
+      "purl": "pkg:deb/debian/libtirpc3@1.3.3+ds-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libtirpc"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtirpc3/copyright inside the image; source package libtirpc"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libtwolame0@0.4.0-2?arch=amd64",
+      "name": "libtwolame0",
+      "version": "0.4.0-2",
+      "purl": "pkg:deb/debian/libtwolame0@0.4.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "twolame"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libtwolame0/copyright inside the image; source package twolame"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libudev1@252.39-1~deb12u2?arch=amd64",
+      "name": "libudev1",
+      "version": "252.39-1~deb12u2",
+      "purl": "pkg:deb/debian/libudev1@252.39-1~deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "systemd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libudev1/copyright inside the image; source package systemd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libudfread0@1.1.2-1?arch=amd64",
+      "name": "libudfread0",
+      "version": "1.1.2-1",
+      "purl": "pkg:deb/debian/libudfread0@1.1.2-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libudfread"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libudfread0/copyright inside the image; source package libudfread"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libunistring2@1.0-2?arch=amd64",
+      "name": "libunistring2",
+      "version": "1.0-2",
+      "purl": "pkg:deb/debian/libunistring2@1.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libunistring"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libunistring2/copyright inside the image; source package libunistring"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libusb-1.0-0@2:1.0.26-1?arch=amd64",
+      "name": "libusb-1.0-0",
+      "version": "2:1.0.26-1",
+      "purl": "pkg:deb/debian/libusb-1.0-0@2:1.0.26-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libusb-1.0"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libusb-1.0-0/copyright inside the image; source package libusb-1.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libuuid1@2.38.1-5+deb12u3?arch=amd64",
+      "name": "libuuid1",
+      "version": "2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/libuuid1@2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libuuid1/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libva-drm2@2.17.0-1?arch=amd64",
+      "name": "libva-drm2",
+      "version": "2.17.0-1",
+      "purl": "pkg:deb/debian/libva-drm2@2.17.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libva"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libva-drm2/copyright inside the image; source package libva"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libva-x11-2@2.17.0-1?arch=amd64",
+      "name": "libva-x11-2",
+      "version": "2.17.0-1",
+      "purl": "pkg:deb/debian/libva-x11-2@2.17.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libva"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libva-x11-2/copyright inside the image; source package libva"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libva2@2.17.0-1?arch=amd64",
+      "name": "libva2",
+      "version": "2.17.0-1",
+      "purl": "pkg:deb/debian/libva2@2.17.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libva"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libva2/copyright inside the image; source package libva"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libvdpau1@1.5-2?arch=amd64",
+      "name": "libvdpau1",
+      "version": "1.5-2",
+      "purl": "pkg:deb/debian/libvdpau1@1.5-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libvdpau"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libvdpau1/copyright inside the image; source package libvdpau"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libvidstab1.1@1.1.0-2+b1?arch=amd64",
+      "name": "libvidstab1.1",
+      "version": "1.1.0-2+b1",
+      "purl": "pkg:deb/debian/libvidstab1.1@1.1.0-2+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libvidstab"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libvidstab1.1/copyright inside the image; source package libvidstab"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libvorbis0a@1.3.7-1?arch=amd64",
+      "name": "libvorbis0a",
+      "version": "1.3.7-1",
+      "purl": "pkg:deb/debian/libvorbis0a@1.3.7-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libvorbis"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libvorbis0a/copyright inside the image; source package libvorbis"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libvorbisenc2@1.3.7-1?arch=amd64",
+      "name": "libvorbisenc2",
+      "version": "1.3.7-1",
+      "purl": "pkg:deb/debian/libvorbisenc2@1.3.7-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libvorbis"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libvorbisenc2/copyright inside the image; source package libvorbis"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libvorbisfile3@1.3.7-1?arch=amd64",
+      "name": "libvorbisfile3",
+      "version": "1.3.7-1",
+      "purl": "pkg:deb/debian/libvorbisfile3@1.3.7-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libvorbis"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libvorbisfile3/copyright inside the image; source package libvorbis"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libvpx7@1.12.0-1+deb12u5?arch=amd64",
+      "name": "libvpx7",
+      "version": "1.12.0-1+deb12u5",
+      "purl": "pkg:deb/debian/libvpx7@1.12.0-1+deb12u5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libvpx"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libvpx7/copyright inside the image; source package libvpx"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libvulkan1@1.3.239.0-1?arch=amd64",
+      "name": "libvulkan1",
+      "version": "1.3.239.0-1",
+      "purl": "pkg:deb/debian/libvulkan1@1.3.239.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "vulkan-loader"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libvulkan1/copyright inside the image; source package vulkan-loader"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libwayland-client0@1.21.0-1?arch=amd64",
+      "name": "libwayland-client0",
+      "version": "1.21.0-1",
+      "purl": "pkg:deb/debian/libwayland-client0@1.21.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "wayland"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libwayland-client0/copyright inside the image; source package wayland"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libwayland-cursor0@1.21.0-1?arch=amd64",
+      "name": "libwayland-cursor0",
+      "version": "1.21.0-1",
+      "purl": "pkg:deb/debian/libwayland-cursor0@1.21.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "wayland"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libwayland-cursor0/copyright inside the image; source package wayland"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libwayland-egl1@1.21.0-1?arch=amd64",
+      "name": "libwayland-egl1",
+      "version": "1.21.0-1",
+      "purl": "pkg:deb/debian/libwayland-egl1@1.21.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "wayland"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libwayland-egl1/copyright inside the image; source package wayland"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libwayland-server0@1.21.0-1?arch=amd64",
+      "name": "libwayland-server0",
+      "version": "1.21.0-1",
+      "purl": "pkg:deb/debian/libwayland-server0@1.21.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "wayland"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libwayland-server0/copyright inside the image; source package wayland"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libwebp7@1.2.4-0.2+deb12u1?arch=amd64",
+      "name": "libwebp7",
+      "version": "1.2.4-0.2+deb12u1",
+      "purl": "pkg:deb/debian/libwebp7@1.2.4-0.2+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libwebp"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libwebp7/copyright inside the image; source package libwebp"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libwebpmux3@1.2.4-0.2+deb12u1?arch=amd64",
+      "name": "libwebpmux3",
+      "version": "1.2.4-0.2+deb12u1",
+      "purl": "pkg:deb/debian/libwebpmux3@1.2.4-0.2+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libwebp"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libwebpmux3/copyright inside the image; source package libwebp"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libx11-6@2:1.8.4-2+deb12u2?arch=amd64",
+      "name": "libx11-6",
+      "version": "2:1.8.4-2+deb12u2",
+      "purl": "pkg:deb/debian/libx11-6@2:1.8.4-2+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libx11"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libx11-6/copyright inside the image; source package libx11"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libx11-data@2:1.8.4-2+deb12u2?arch=all",
+      "name": "libx11-data",
+      "version": "2:1.8.4-2+deb12u2",
+      "purl": "pkg:deb/debian/libx11-data@2:1.8.4-2+deb12u2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libx11"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libx11-data/copyright inside the image; source package libx11"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libx11-xcb1@2:1.8.4-2+deb12u2?arch=amd64",
+      "name": "libx11-xcb1",
+      "version": "2:1.8.4-2+deb12u2",
+      "purl": "pkg:deb/debian/libx11-xcb1@2:1.8.4-2+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libx11"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libx11-xcb1/copyright inside the image; source package libx11"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libx264-164@2:0.164.3095+gitbaee400-3?arch=amd64",
+      "name": "libx264-164",
+      "version": "2:0.164.3095+gitbaee400-3",
+      "purl": "pkg:deb/debian/libx264-164@2:0.164.3095+gitbaee400-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "x264"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libx264-164/copyright inside the image; source package x264"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libx265-199@3.5-2+b1?arch=amd64",
+      "name": "libx265-199",
+      "version": "3.5-2+b1",
+      "purl": "pkg:deb/debian/libx265-199@3.5-2+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "x265"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libx265-199/copyright inside the image; source package x265"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxau6@1:1.0.9-1?arch=amd64",
+      "name": "libxau6",
+      "version": "1:1.0.9-1",
+      "purl": "pkg:deb/debian/libxau6@1:1.0.9-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxau"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxau6/copyright inside the image; source package libxau"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-dri2-0@1.15-1?arch=amd64",
+      "name": "libxcb-dri2-0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-dri2-0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-dri2-0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-dri3-0@1.15-1?arch=amd64",
+      "name": "libxcb-dri3-0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-dri3-0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-dri3-0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-glx0@1.15-1?arch=amd64",
+      "name": "libxcb-glx0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-glx0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-glx0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-present0@1.15-1?arch=amd64",
+      "name": "libxcb-present0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-present0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-present0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-randr0@1.15-1?arch=amd64",
+      "name": "libxcb-randr0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-randr0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-randr0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-render0@1.15-1?arch=amd64",
+      "name": "libxcb-render0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-render0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-render0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-shape0@1.15-1?arch=amd64",
+      "name": "libxcb-shape0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-shape0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-shape0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-shm0@1.15-1?arch=amd64",
+      "name": "libxcb-shm0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-shm0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-shm0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-sync1@1.15-1?arch=amd64",
+      "name": "libxcb-sync1",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-sync1@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-sync1/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb-xfixes0@1.15-1?arch=amd64",
+      "name": "libxcb-xfixes0",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb-xfixes0@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb-xfixes0/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcb1@1.15-1?arch=amd64",
+      "name": "libxcb1",
+      "version": "1.15-1",
+      "purl": "pkg:deb/debian/libxcb1@1.15-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcb"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcb1/copyright inside the image; source package libxcb"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxcursor1@1:1.2.1-1?arch=amd64",
+      "name": "libxcursor1",
+      "version": "1:1.2.1-1",
+      "purl": "pkg:deb/debian/libxcursor1@1:1.2.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxcursor"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxcursor1/copyright inside the image; source package libxcursor"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxdmcp6@1:1.1.2-3?arch=amd64",
+      "name": "libxdmcp6",
+      "version": "1:1.1.2-3",
+      "purl": "pkg:deb/debian/libxdmcp6@1:1.1.2-3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxdmcp"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxdmcp6/copyright inside the image; source package libxdmcp"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxext6@2:1.3.4-1+b1?arch=amd64",
+      "name": "libxext6",
+      "version": "2:1.3.4-1+b1",
+      "purl": "pkg:deb/debian/libxext6@2:1.3.4-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxext"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxext6/copyright inside the image; source package libxext"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxfixes3@1:6.0.0-2?arch=amd64",
+      "name": "libxfixes3",
+      "version": "1:6.0.0-2",
+      "purl": "pkg:deb/debian/libxfixes3@1:6.0.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxfixes"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxfixes3/copyright inside the image; source package libxfixes"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxi6@2:1.8-1+b1?arch=amd64",
+      "name": "libxi6",
+      "version": "2:1.8-1+b1",
+      "purl": "pkg:deb/debian/libxi6@2:1.8-1+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxi"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxi6/copyright inside the image; source package libxi"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxkbcommon0@1.5.0-1?arch=amd64",
+      "name": "libxkbcommon0",
+      "version": "1.5.0-1",
+      "purl": "pkg:deb/debian/libxkbcommon0@1.5.0-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxkbcommon"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxkbcommon0/copyright inside the image; source package libxkbcommon"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxml2@2.9.14+dfsg-1.3~deb12u6?arch=amd64",
+      "name": "libxml2",
+      "version": "2.9.14+dfsg-1.3~deb12u6",
+      "purl": "pkg:deb/debian/libxml2@2.9.14+dfsg-1.3~deb12u6?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxml2"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxml2/copyright inside the image; source package libxml2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxrandr2@2:1.5.2-2+b1?arch=amd64",
+      "name": "libxrandr2",
+      "version": "2:1.5.2-2+b1",
+      "purl": "pkg:deb/debian/libxrandr2@2:1.5.2-2+b1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxrandr"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxrandr2/copyright inside the image; source package libxrandr"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxrender1@1:0.9.10-1.1?arch=amd64",
+      "name": "libxrender1",
+      "version": "1:0.9.10-1.1",
+      "purl": "pkg:deb/debian/libxrender1@1:0.9.10-1.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxrender"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxrender1/copyright inside the image; source package libxrender"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxshmfence1@1.3-1?arch=amd64",
+      "name": "libxshmfence1",
+      "version": "1.3-1",
+      "purl": "pkg:deb/debian/libxshmfence1@1.3-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxshmfence"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxshmfence1/copyright inside the image; source package libxshmfence"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxss1@1:1.2.3-1?arch=amd64",
+      "name": "libxss1",
+      "version": "1:1.2.3-1",
+      "purl": "pkg:deb/debian/libxss1@1:1.2.3-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxss"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxss1/copyright inside the image; source package libxss"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxv1@2:1.0.11-1.1?arch=amd64",
+      "name": "libxv1",
+      "version": "2:1.0.11-1.1",
+      "purl": "pkg:deb/debian/libxv1@2:1.0.11-1.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxv"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxv1/copyright inside the image; source package libxv"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxvidcore4@2:1.3.7-1?arch=amd64",
+      "name": "libxvidcore4",
+      "version": "2:1.3.7-1",
+      "purl": "pkg:deb/debian/libxvidcore4@2:1.3.7-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "xvidcore"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxvidcore4/copyright inside the image; source package xvidcore"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxxf86vm1@1:1.1.4-1+b2?arch=amd64",
+      "name": "libxxf86vm1",
+      "version": "1:1.1.4-1+b2",
+      "purl": "pkg:deb/debian/libxxf86vm1@1:1.1.4-1+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libxxf86vm"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxxf86vm1/copyright inside the image; source package libxxf86vm"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libxxhash0@0.8.1-1?arch=amd64",
+      "name": "libxxhash0",
+      "version": "0.8.1-1",
+      "purl": "pkg:deb/debian/libxxhash0@0.8.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "xxhash"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libxxhash0/copyright inside the image; source package xxhash"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libz3-4@4.8.12-3.1?arch=amd64",
+      "name": "libz3-4",
+      "version": "4.8.12-3.1",
+      "purl": "pkg:deb/debian/libz3-4@4.8.12-3.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "z3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libz3-4/copyright inside the image; source package z3"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libzimg2@3.0.4+ds1-1?arch=amd64",
+      "name": "libzimg2",
+      "version": "3.0.4+ds1-1",
+      "purl": "pkg:deb/debian/libzimg2@3.0.4+ds1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "zimg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libzimg2/copyright inside the image; source package zimg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libzmq5@4.3.4-6?arch=amd64",
+      "name": "libzmq5",
+      "version": "4.3.4-6",
+      "purl": "pkg:deb/debian/libzmq5@4.3.4-6?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "zeromq3"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libzmq5/copyright inside the image; source package zeromq3"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libzstd1@1.5.4+dfsg2-5?arch=amd64",
+      "name": "libzstd1",
+      "version": "1.5.4+dfsg2-5",
+      "purl": "pkg:deb/debian/libzstd1@1.5.4+dfsg2-5?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "libzstd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libzstd1/copyright inside the image; source package libzstd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libzvbi-common@0.2.41-1+deb12u1?arch=all",
+      "name": "libzvbi-common",
+      "version": "0.2.41-1+deb12u1",
+      "purl": "pkg:deb/debian/libzvbi-common@0.2.41-1+deb12u1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "zvbi"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libzvbi-common/copyright inside the image; source package zvbi"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/libzvbi0@0.2.41-1+deb12u1?arch=amd64",
+      "name": "libzvbi0",
+      "version": "0.2.41-1+deb12u1",
+      "purl": "pkg:deb/debian/libzvbi0@0.2.41-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "zvbi"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/libzvbi0/copyright inside the image; source package zvbi"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/login@1:4.13+dfsg1-1+deb12u2?arch=amd64",
+      "name": "login",
+      "version": "1:4.13+dfsg1-1+deb12u2",
+      "purl": "pkg:deb/debian/login@1:4.13+dfsg1-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "shadow"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/login/copyright inside the image; source package shadow"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/logsave@1.47.0-2+b2?arch=amd64",
+      "name": "logsave",
+      "version": "1.47.0-2+b2",
+      "purl": "pkg:deb/debian/logsave@1.47.0-2+b2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "e2fsprogs"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/logsave/copyright inside the image; source package e2fsprogs"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/mawk@1.3.4.20200120-3.1?arch=amd64",
+      "name": "mawk",
+      "version": "1.3.4.20200120-3.1",
+      "purl": "pkg:deb/debian/mawk@1.3.4.20200120-3.1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "mawk"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/mawk/copyright inside the image; source package mawk"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/mount@2.38.1-5+deb12u3?arch=amd64",
+      "name": "mount",
+      "version": "2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/mount@2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/mount/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/ncurses-base@6.4-4?arch=all",
+      "name": "ncurses-base",
+      "version": "6.4-4",
+      "purl": "pkg:deb/debian/ncurses-base@6.4-4?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ncurses"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/ncurses-base/copyright inside the image; source package ncurses"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/ncurses-bin@6.4-4?arch=amd64",
+      "name": "ncurses-bin",
+      "version": "6.4-4",
+      "purl": "pkg:deb/debian/ncurses-bin@6.4-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ncurses"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/ncurses-bin/copyright inside the image; source package ncurses"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/netbase@6.4?arch=all",
+      "name": "netbase",
+      "version": "6.4",
+      "purl": "pkg:deb/debian/netbase@6.4?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "netbase"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/netbase/copyright inside the image; source package netbase"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/ocl-icd-libopencl1@2.3.1-1?arch=amd64",
+      "name": "ocl-icd-libopencl1",
+      "version": "2.3.1-1",
+      "purl": "pkg:deb/debian/ocl-icd-libopencl1@2.3.1-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "ocl-icd"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/ocl-icd-libopencl1/copyright inside the image; source package ocl-icd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/openssl@3.0.22-1~deb12u2?arch=amd64",
+      "name": "openssl",
+      "version": "3.0.22-1~deb12u2",
+      "purl": "pkg:deb/debian/openssl@3.0.22-1~deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "openssl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/openssl/copyright inside the image; source package openssl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/passwd@1:4.13+dfsg1-1+deb12u2?arch=amd64",
+      "name": "passwd",
+      "version": "1:4.13+dfsg1-1+deb12u2",
+      "purl": "pkg:deb/debian/passwd@1:4.13+dfsg1-1+deb12u2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "shadow"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/passwd/copyright inside the image; source package shadow"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/perl-base@5.36.0-7+deb12u4?arch=amd64",
+      "name": "perl-base",
+      "version": "5.36.0-7+deb12u4",
+      "purl": "pkg:deb/debian/perl-base@5.36.0-7+deb12u4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "perl"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/perl-base/copyright inside the image; source package perl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/readline-common@8.2-1.3?arch=all",
+      "name": "readline-common",
+      "version": "8.2-1.3",
+      "purl": "pkg:deb/debian/readline-common@8.2-1.3?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "readline"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/readline-common/copyright inside the image; source package readline"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/sed@4.9-1+deb12u1?arch=amd64",
+      "name": "sed",
+      "version": "4.9-1+deb12u1",
+      "purl": "pkg:deb/debian/sed@4.9-1+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "sed"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/sed/copyright inside the image; source package sed"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/shared-mime-info@2.2-1?arch=amd64",
+      "name": "shared-mime-info",
+      "version": "2.2-1",
+      "purl": "pkg:deb/debian/shared-mime-info@2.2-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "shared-mime-info"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/shared-mime-info/copyright inside the image; source package shared-mime-info"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/sysvinit-utils@3.06-4?arch=amd64",
+      "name": "sysvinit-utils",
+      "version": "3.06-4",
+      "purl": "pkg:deb/debian/sysvinit-utils@3.06-4?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "sysvinit"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/sysvinit-utils/copyright inside the image; source package sysvinit"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/tar@1.34+dfsg-1.2+deb12u1?arch=amd64",
+      "name": "tar",
+      "version": "1.34+dfsg-1.2+deb12u1",
+      "purl": "pkg:deb/debian/tar@1.34+dfsg-1.2+deb12u1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tar"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/tar/copyright inside the image; source package tar"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/tesseract-ocr@5.3.0-2?arch=amd64",
+      "name": "tesseract-ocr",
+      "version": "5.3.0-2",
+      "purl": "pkg:deb/debian/tesseract-ocr@5.3.0-2?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tesseract"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/tesseract-ocr/copyright inside the image; source package tesseract"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/tesseract-ocr-eng@1:4.1.0-2?arch=all",
+      "name": "tesseract-ocr-eng",
+      "version": "1:4.1.0-2",
+      "purl": "pkg:deb/debian/tesseract-ocr-eng@1:4.1.0-2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tesseract-lang"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/tesseract-ocr-eng/copyright inside the image; source package tesseract-lang"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/tesseract-ocr-osd@1:4.1.0-2?arch=all",
+      "name": "tesseract-ocr-osd",
+      "version": "1:4.1.0-2",
+      "purl": "pkg:deb/debian/tesseract-ocr-osd@1:4.1.0-2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tesseract-lang"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/tesseract-ocr-osd/copyright inside the image; source package tesseract-lang"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/tesseract-ocr-pol@1:4.1.0-2?arch=all",
+      "name": "tesseract-ocr-pol",
+      "version": "1:4.1.0-2",
+      "purl": "pkg:deb/debian/tesseract-ocr-pol@1:4.1.0-2?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tesseract-lang"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/tesseract-ocr-pol/copyright inside the image; source package tesseract-lang"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/tzdata@2026f-0+deb12u1?arch=all",
+      "name": "tzdata",
+      "version": "2026f-0+deb12u1",
+      "purl": "pkg:deb/debian/tzdata@2026f-0+deb12u1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "tzdata"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/tzdata/copyright inside the image; source package tzdata"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/usr-is-merged@37~deb12u1?arch=all",
+      "name": "usr-is-merged",
+      "version": "37~deb12u1",
+      "purl": "pkg:deb/debian/usr-is-merged@37~deb12u1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "usrmerge"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/usr-is-merged/copyright inside the image; source package usrmerge"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/util-linux@2.38.1-5+deb12u3?arch=amd64",
+      "name": "util-linux",
+      "version": "2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/util-linux@2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/util-linux/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/util-linux-extra@2.38.1-5+deb12u3?arch=amd64",
+      "name": "util-linux-extra",
+      "version": "2.38.1-5+deb12u3",
+      "purl": "pkg:deb/debian/util-linux-extra@2.38.1-5+deb12u3?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "util-linux"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/util-linux-extra/copyright inside the image; source package util-linux"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/x11-common@1:7.7+23?arch=all",
+      "name": "x11-common",
+      "version": "1:7.7+23",
+      "purl": "pkg:deb/debian/x11-common@1:7.7+23?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "xorg"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/x11-common/copyright inside the image; source package xorg"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/xkb-data@2.35.1-1?arch=all",
+      "name": "xkb-data",
+      "version": "2.35.1-1",
+      "purl": "pkg:deb/debian/xkb-data@2.35.1-1?arch=all",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "xkeyboard-config"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/xkb-data/copyright inside the image; source package xkeyboard-config"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64",
+      "name": "zlib1g",
+      "version": "1:1.2.13.dfsg-1",
+      "purl": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1?arch=amd64",
+      "properties": [
+        {
+          "name": "relaybrain:source-package",
+          "value": "zlib"
+        },
+        {
+          "name": "relaybrain:licence-review",
+          "value": "Debian package; licence text is /usr/share/doc/zlib1g/copyright inside the image; source package zlib"
+        }
+      ]
+    }
+  ]
+}

@@ -25,3 +25,24 @@ GRANT EXECUTE ON FUNCTION rb_documents.admit_derived_head(uuid, text, uuid) TO r
 GRANT USAGE ON SCHEMA rb_documents TO relaybrain_erasure;
 GRANT EXECUTE ON FUNCTION rb_documents.committed_digests() TO relaybrain_erasure;
 GRANT EXECUTE ON FUNCTION rb_documents.orphan_referenced(text), rb_documents.record_cas_event(text, text, bigint, text, jsonb) TO relaybrain_erasure;
+
+DO $b7$
+BEGIN
+ IF to_regclass('rb_documents.quota_policies') IS NOT NULL THEN
+  GRANT SELECT,INSERT ON rb_documents.large_media_chunks TO relaybrain_governor;
+  GRANT SELECT ON rb_documents.quota_policies,rb_documents.project_quotas TO relaybrain_governor;
+  GRANT EXECUTE ON FUNCTION rb_documents.account_lifetime_used_bytes(uuid,text),rb_documents.project_used_bytes(uuid,text) TO relaybrain_governor;
+  GRANT EXECUTE ON FUNCTION
+   rb_documents.check_and_record_transcription_seconds(uuid,text,integer,integer),
+   rb_documents.check_and_record_external_spend(uuid,text,bigint,bigint),
+   rb_documents.record_digestion_metadata(uuid,text,text,text,text,text,text)
+  TO relaybrain_ingest;
+ END IF;
+END $b7$;
+
+DO $b8$
+BEGIN
+ IF to_regprocedure('rb_documents.large_media_manifest(uuid,text)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION rb_documents.large_media_manifest(uuid,text) TO relaybrain_governor, relaybrain_ingest;
+ END IF;
+END $b8$;

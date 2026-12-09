@@ -225,7 +225,7 @@ class DdlAndRegistryTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(m.sql).hexdigest(), m.sha256); self.assertEqual(m.sha256, REGISTRY[10][1])
         loaded = json.loads((SQL_DIR / 'registry.json').read_text(encoding='utf-8'))
         self.assertEqual({int(k): (v['file'], v['sha256']) for k, v in loaded.items()}, dict(REGISTRY))
-        self.assertEqual(sorted(REGISTRY), list(range(1, 29)))  # 0014-0020 registered (erasure, rollback verifier, bound vector search, notes, chunk keyword rows, governor state, note neighbourhood), 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments
+        self.assertEqual(sorted(REGISTRY), list(range(1, 38)))  # 0014-0020 registered (erasure, rollback verifier, bound vector search, notes, chunk keyword rows, governor state, note neighbourhood), 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments, 0030 provider kinds & digestion settings (ATT-B5)
         for version, (name, expected) in REGISTRY.items():
             self.assertEqual(hashlib.sha256((SQL_DIR / name).read_bytes()).hexdigest(), expected, name)
         flipped = bytearray(m.sql); flipped[0] ^= 0x01
@@ -234,7 +234,7 @@ class DdlAndRegistryTests(unittest.TestCase):
             def read_bytes(self): return bytes(flipped)
         with patch.object(migrations, 'files', lambda package: Res()):
             with self.assertRaisesRegex(ValueError, '^migration integrity failure$'): registered_migration(10)
-        with self.assertRaises(ValueError): registered_migration(29)
+        with self.assertRaises(ValueError): registered_migration(38)
 
     def test_no_grant_in_0010(self):  # selection test 12 (contract :48)
         sql = (SQL_DIR / '0010_provider_configs.sql').read_text(encoding='utf-8')

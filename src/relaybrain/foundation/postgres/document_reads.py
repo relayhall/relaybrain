@@ -11,7 +11,7 @@ reference). References that do not name a document pass unchanged, and with none
 """
 import re
 
-DOCUMENT_REF = re.compile(r"^doc/[0-9a-f]{32}(?:\.text)?\Z")
+DOCUMENT_REF = re.compile(r"^doc/[0-9a-f]{32}(?:\.(?:text|transcript))?\Z")
 READABLE_SQL = "SELECT r FROM rb_documents.native_readable_refs(%s,%s,%s) AS r"
 
 

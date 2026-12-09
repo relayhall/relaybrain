@@ -61,7 +61,7 @@ PLACEHOLDER_HOSTS = frozenset({"embed.local", "pg.internal", "host.docker.intern
 # Public vendor domains the tree cites on purpose (licence texts, package indexes, schema and spec URLs). A name
 # passes when it IS one of these or ends in "." + one of these.
 VENDOR_DOMAINS = frozenset({
-    "apache.org", "cyclonedx.org", "fsf.org", "ghcr.io", "github.com", "githubusercontent.com", "gnu.org", "google.dev",
+    "alpinelinux.org", "apache.org", "cyclonedx.org", "debian.org", "fsf.org", "ghcr.io", "github.com", "githubusercontent.com", "gnu.org", "google.dev",
     "json-schema.org", "k8s.io", "kernel.org", "man7.org", "ntp.org", "openxmlformats.org", "opensource.org", "pypi.org",
     "python.org", "w3.org", "x.org",
 })

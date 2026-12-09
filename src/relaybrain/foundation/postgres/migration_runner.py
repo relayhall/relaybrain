@@ -356,20 +356,66 @@ class Runner:
 
     # ---- operations ---------------------------------------------------------------------------
 
-    def status(self):
-        """Ledger, pending versions and whether the live schema equals the ledger version's snapshot. No lock, no writes."""
+    @staticmethod
+    def _without_fixture_ledger(live):
+        def _is_fixture(section, row):
+            if row.get("schema") != "public":
+                return False
+            if section in ("relations", "types"):
+                return row.get("name") == "rb_fixture_migrations"
+            if section in ("columns", "triggers", "policies"):
+                return row.get("relation") == "rb_fixture_migrations"
+            if section == "constraints":
+                return row.get("owner_object") == "rb_fixture_migrations"
+            if section == "indexes":
+                return " ON public.rb_fixture_migrations " in row.get("definition", "")
+            return False
+
+        sections = {
+            name: [r for r in rows if not _is_fixture(name, r)]
+            for name, rows in live["sections"].items()
+        }
+        section_digests = {name: schema_snapshot.digest_of(rows) for name, rows in sections.items()}
+        return dict(live, sections=sections, section_digests=section_digests,
+                    digest=schema_snapshot.digest_of(section_digests))
+
+    def status(self, *, as_version=None):
+        """Ledger, pending versions and whether the live schema equals the ledger (or --as-version) snapshot. No lock, no writes."""
         registry_versions(self.registry)
+        if as_version is not None and (type(as_version) is not int or as_version not in self.registry):
+            raise MigrationRefused("status: unregistered --as-version")
+        fixture_check = None
         with self.connection.transaction():
             cursor = self._cursor()
             ledger = self._ledger(cursor)
-            current = check_ledger(ledger or [], self.registry)
+            if as_version is not None:
+                if ledger:
+                    raise MigrationRefused("status --as-version: the ledger already records applied migrations")
+                current = as_version
+            else:
+                current = check_ledger(ledger or [], self.registry)
             live = self._live(cursor)
             fixture = self._fixture_present(cursor) is not None
+            if as_version is not None and fixture:
+                try:
+                    self._fixture_ledger(cursor, as_version)
+                    fixture_check = (True, None)
+                except MigrationRefused as error:
+                    fixture_check = (False, str(error))
         hold = self._hold()
         pending = [v for v in sorted(self.registry) if v > current and (hold is None or v < hold)]
         held = [v for v in sorted(self.registry) if v > current and hold is not None and v > hold]
         result = {"ledger": ledger is not None, "version": current, "pending": [self.registry[v][0] for v in pending],
                   "live_digest": live["digest"], "fixture_ledger": fixture}
+        if as_version is not None:
+            result["as_version"] = as_version
+            if fixture_check is not None:
+                result["fixture_matches"] = fixture_check[0]
+                if fixture_check[0]:
+                    live = self._without_fixture_ledger(live)
+                    result["live_digest"] = live["digest"]
+                else:
+                    result["fixture_error"] = fixture_check[1]
         if held:
             result["held"] = [self.registry[v][0] for v in held]
             result["held_by_reserved"] = migrations.RESERVED[hold]
@@ -522,6 +568,7 @@ def main(argv=None):
     parser.add_argument("--password-file", help="file holding the migration owner's password (0600, owned by the caller)")
     parser.add_argument("--target", type=int, help="upgrade: highest version to apply (default: the registry's highest)")
     parser.add_argument("--through", type=int, help="adopt: the version the installed base is at")
+    parser.add_argument("--as-version", type=int, help="status: compare an unledgered base read-only against snapshot N before adopt")
     parser.add_argument("--sqlite-path", help="archive-sqlite-control: path to legacy SQLite control.db")
     parser.add_argument("--deployment", help="archive-sqlite-control: target deployment UUID")
     parser.add_argument("--mode", choices=("prefix", "retire"), default="prefix", help="archive-sqlite-control: archive segment mode")
@@ -536,9 +583,11 @@ def main(argv=None):
         print(json.dumps({"ok": False, "error": f"connection failed: {type(error).__name__}"}))
         return 3
     try:
+        if args.as_version is not None and args.command != "status":
+            raise MigrationRefused("--as-version is only for status")
         runner = Runner(connection, lock_timeout=args.lock_timeout)
         if args.command == "status":
-            result = runner.status()
+            result = runner.status(as_version=args.as_version)
         elif args.command == "verify":
             result = runner.verify()
         elif args.command == "adopt":

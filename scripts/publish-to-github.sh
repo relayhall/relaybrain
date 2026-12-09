@@ -302,7 +302,7 @@ fi
 EXPORTED_TREE=$(git -C "$PUBLIC" rev-parse 'HEAD^{tree}')
 
 # Identity & history invariant check: zero private/lane commits
-if git -C "$PUBLIC" log --format='%an <%ae> | %cn <%ce>' | grep -vxF "$BOT_NAME <$BOT_EMAIL> | $BOT_NAME <$BOT_EMAIL>"; then
+if git -C "$PUBLIC" log ${BASE_COMMIT:+"$BASE_COMMIT..HEAD"} --format='%an <%ae> | %cn <%ce>' | grep -vxF "$BOT_NAME <$BOT_EMAIL> | $BOT_NAME <$BOT_EMAIL>"; then
   echo "Unexpected author/committer identity in exported public repo" >&2
   exit 2
 fi

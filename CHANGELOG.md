@@ -1,5 +1,100 @@
 # Changelog
 
+## Unreleased — Stand-alone RelayBrain Cutover & Migration 0034 Owner-Only Privacy (cards 029705b4, adb54bc9, 7defaf46)
+
+- **S1/S2 (`embedder --adopt` & G1 document posture):** Added `relaybrain install embedder --adopt` for hand-built host-unit estates (`src/relaybrain/installer.py`), and enforced the split store's document posture when `governor.target = "native"` (personal binary uploads admitted with post-commit digestion; non-personal binary uploads refused under G1).
+- **S3/S6 (search-quality gate & clean-install drill):** Added `scripts/search_quality_gate.py` (`freeze`, `run --side fabric|native`, `compare` through the core door, keeping bodies/questions local) and `scripts/s6_clean_install_drill.py` (`docs/installer.md`).
+- **S4 + D-74 (vault importer, parity check & migration `0033`):** Added `relaybrain-import-vault` (`vault_import.py`), machine-checked parity (`vault_parity.py`: `counts`, `content`, `links`, `attachments`, advisory `search`), and `0033_vault_import_map.sql` (`rb_import.ref_map`, sessions, provenance triggers). Under `D-74`, Pass 2 (`link_body`) skips self-edges (`target_ref == own_ref`) before rewriting `[[...]]` so self-wikilinks stay literal without emitting self-rows in `rb_notes.links`.
+- **Act B pieces (`N1`, `N5`, reverse sync):** Added `foundation/postgres/import_alias.py` (native alias `get` for old `kf:` refs once no `kf` driver serves), `vault_reverse.py` (Act B rollback export), `ref-map-export`, and the parity `access` (`N5`) element.
+- **E1439 (1) / Migration `0034` / `N3`–`N5` owner-only release note (`V-210 R6`):** Added `0034_import_owner_only.sql` (`rb_import.owner_only_refs`, `rb_import.owner_only_compartments`, owned by `relaybrain_native_owner` with `EXECUTE` granted solely to `relaybrain_native` via `deployment/target-roles/provision-import.sql`) and `foundation/postgres/owner_only.py`. Every native read path (`N3`/`N4`/`N5`: `get`, alias `get`, `search`, `links`, `backlinks`, `list`, `edges`, `neighbourhood`, `stats`, and parity `access`) keeps imported personal objects strictly owner-only — even under personal consent grants — while native objects written in the same compartment remain consent-readable. **Upgrade order (`V-210 R2`):** apply `0033` + `0034`, re-run `provision-import.sql`, then start the new service code (if started before `0034` + `provision-import.sql`, all non-owner reads fail closed with `503`).
+- **N8 (publication pack):** Completed `NOTICE`, `deployment/source-offer`, SBOM/image package lists, and `scripts/verify_n8_publication_pack.py` (`zero unreviewed residue`), with `.relaybrain-public-allowlist` parity verified against `git ls-files`.
+- **Cutover follow-ups (`D-75`, `D-76`, `E1529`, `E1471`, `E1540`):** Added `--embedder-port` (`installer.py`), corrected `vault_parity.py` delta read-back handling, added selective-term lexical fallback plus weighted RRF / snapshot collapsing / MOC filtering (`lexical.py`, `native.py`), escaped bracket/backslash wikilink labels across `vault_import.py`/`governor.py`/`vault_parity.py`, and improved snippet extraction.
+- **Overview v2, Graph paging & CodeMap OFF-by-default foundations (`0035`â€“`0037`, `RM-2`/`RM-4`/`RM-6`, `E1188`):** Added `0035_overview_stats_v3.sql`, `0036_graph_cluster_paging.sql`, `0037_codemap_erasure_registry.sql`, `codemap-qdrant` SBOM/inventory (`images-manifest.json`), `--with-codemap` / `codemap-enable` installer plumbing (`CODEMAP_ENABLE_PERMITTED = True` while strictly OFF by default), and `E1188` ON-path UDS/HMAC/Guardian integration (`codemap_client.py`, `runtime_pg.py`, `final_access.py`).
+- **Universal OCR/Vision templates (`E1516` Phase 1) & machinery/parity hardening (`2085696`, `9b761f09`, `N3`):** Packaged ingest hardware templates in the wheel, added `check_venv_lock.py --self-version`, read-only `migration_runner.py status --as-version`, `embedder.py` `probe_only` egress enforcement, CI/live race hardening (`test_a2_boot_live`, `test_startup_readiness_live`), and `embedder_parity.py` duplicate-text / `top_k > 100` guards.
+
+## Unreleased — S0b: compartment kind and Project on released knowledge items (card 029705b4)
+
+- Contract change (additive, independent review): every released compartment object (search hits and `superseded`
+  pointers, get answers, notes-door and neighbourhood nodes, and document status) carries `compartment.kind`
+  (`personal`, `project`, `group`, `base`) and, for `project`, `compartment.project` = the Project's stable id (a Project
+  without a canonical UUID id gets no placement at all, never kind alone), read from the deployment's
+  compartment catalog (`relaybrain/compartment_fields.py`, `native.wire_catalog`). `selector-v2.schema.json`
+  `$defs.compartment` declares both. Feeds the core's Project-coverage allow-list (design v0.2 section 3 G2/C1,
+  slice S0a). Guardian unchanged. `docs/native-read.md` states the rule.
+- `tests/test_s0b_compartment_fields.py`: the field rule per kind and edge, the schema, the native catalog read in
+  both modes, and a cross-check through the real Service, Control and Fabric driver for every compartment kind.
+  Existing tests that compared released compartment objects exactly now expect the two fields.
+
+## Unreleased — E1249: the digester reads Polish scans
+
+- `Dockerfile.digest` pins `tesseract-ocr-pol` 1:4.1.0-2 beside `tesseract-ocr-eng` and sets
+  `RB_DIGEST_OCR_LANGS=eng+pol`; the unset default is now `eng+pol` as well.
+- The supervisor's start-up pack check requires `eng` and `pol` whatever `RB_DIGEST_OCR_LANGS` names
+  (`parsers.OCR_REQUIRED_PACKS`): with Tesseract installed and either pack missing it refuses to start, naming it.
+  Without Tesseract and with no explicit setting it still starts (PDF text layers and DOCX need no OCR).
+- `tests/test_digest_polish_ocr_live.py` (`RB_TEST_DIGEST_IMAGE`): the shipped image under the shipped compose
+  overlay digests committed fixtures (`tests/fixtures/digest/`: a text-layer PDF, a Polish DOCX, an English PNG, a
+  scanned Polish PNG and PDF) through the supervisor and its sandboxed workers; the Polish words come back with
+  their diacritics. `scripts/split_digester_mutation_proof.py`: 20 mutants (D19 pol dropped from the required
+  packs, D20 the required packs not added to the setting).
+- SBOM (`deployment/digester/sbom.digest.json`, mirrored), NOTICE and the publication-pack check list
+  `tesseract-ocr-pol`.
+- `deployment/digester/UNIT-PLAN.md`: the container-under-systemd unit plan (E1249), DEV install, PROD first-time
+  install rehearsal and read-backs.
+
+## Unreleased — E1236: the digester under the split store
+
+- The split store (`governor.target = "kf"`, `governor.documents.store = "native"`) now starts with a
+  `governor.digester` block, so PDF, DOCX and images are probed by the DD-3 digester and digested by DD-4 after
+  commit. The `documents.digester_*`, `cas_root` and `staging_dir` overrides stay refused under the split. Binary
+  documents are personal-only under the split (propose and commit), because the commit-time private-marker scan reads
+  text. Without a digester nothing changes: binary types answer `media_type_unsupported`.
+- `governor.digester.layout` (`docling` | `text`, default `docling`) is what `descriptor_write()` declares as
+  `digestion.layout` (it was always `docling`), so a weight-free deployment can declare `text` (design 7.1, 12.1).
+- `RB_DIGEST_OCR_LANGS` sets the Tesseract languages (`eng+pol`; default `eng`, as before), passed to every worker;
+  the supervisor refuses a malformed value (design 7.2).
+- OCR fails loudly: the supervisor refuses to start when a configured Tesseract language pack is missing (it
+  names the language), and an OCR run that fails makes the digest a `parse-error` (detail `ocr_failed`), so the
+  document ends `absent:parse-error` instead of `done` without the pages OCR could not read.
+- Known gap until a later slice: the post-commit scan of derived text (`digest_prescan.secret_rule`) is narrower
+  than the preview probe (`parsers.prescan_text_secrets`): it has no AWS access-key-id or GitHub-token rule. Both
+  rules join the post-commit scan before `documents.accounts` opens beyond personal targets.
+- `scripts/calibrate_extracted_prescan.py`: the design 7.5 pre-scan calibration on text the real parsers extract
+  (docs/digester.md). `scripts/split_digester_mutation_proof.py`: 18 mutants, each red.
+
+## Unreleased — Item 7 (E1126 Q2) installer: the running API sees every config write
+
+- `relaybrain install init` writes the `keyword-only` driver entry (`[{"type": "lexical"}, {"type": "keyword-only"}]`)
+  into `config/api.json`, so the API answers a meaning search with the explicit keyword fallback from its first start.
+- `config/api.json` is a single-file bind mount replaced atomically (new inode): a running `relaybrain-api` kept the
+  stale inode after `embedder --keyword-only` (E1126 round 2, Step 5). Every installer step that writes `api.json`
+  once `soak-lifecycle` has started the API (`embedder` in every mode, `digester` in every mode) now recreates it
+  afterwards (`solo-compose`: `up --force-recreate relaybrain-api`; `host-units`: `systemctl try-restart
+  relaybrain-pg-source.service`). Nothing is recreated before `soak-lifecycle` or in the post-restore denied posture.
+- `relaybrain install embedder` (CLI) now receives the installer's runner, so it can start `relaybrain-embedder` and
+  recreate the API (it was called without one, which made both silently impossible).
+- No Core change: Core keeps no mode selector (`V2_QUERY_KEYS` unchanged).
+
+## Unreleased — E1126 clean-room acceptance fixes
+
+- Native notes reach keyword search: `relaybrain-ingest` now consumes the governor's `notes/index` outbox rows
+  (`ingest.NoteIndexWorker`, run each poll by `runtime_pg_ingest.main` as `relaybrain_ingest`). Pending rows are adopted
+  into `rb_jobs.jobs`, claimed, and every live note head whose current revision has no `rb_lexical.lexical_chunks` row
+  is read from CAS (sha256 verified), cut by the pipeline parser/chunker and written through the S2 keyword statement;
+  a periodic sweep (60 s) also indexes notes committed before this release. No migration, no new grant.
+  (`rb_lexical.entries`, 0008's per-head projection, keeps no runtime writer; `lexical_chunks` is the keyword index.)
+- Keyword-only installs say so: `relaybrain install embedder --keyword-only` (and a pending-parity embedder) now write
+  the driver list `[{"type": "lexical"}, {"type": "keyword-only"}]`; the `keyword-only` semantic leg makes
+  `/knowledge/search` answer `retrieval.status: "partial"` (`store-unavailable`) with
+  `fallback: {"mode": "keyword", "reason": "embedder_disabled"}` (E1121) instead of a bare complete answer. A build
+  without that entry answers exactly as before; KF/PROD configurations are untouched.
+- `relaybrain install verify` retries `/healthz` for up to 30 s (1 s apart; a transport error re-raises only on the
+  last attempt), so the transient 502 right after `soak-lifecycle` restarts `relaybrain-api` no longer fails verify.
+- `POST /knowledge/stats` `stats_version: 2` wire shape pinned as the Core contract (`tests/test_stats_door.py`
+  `StatsV2ContractTests`): estate `{protocol_version, stats_version, audience, nativeStore, digestion}`, own
+  `{..., indexComplete, indexUpdatedAt, readable{..., byTier: note-type map}, digestion}`. The v1 answer (E1122 PROD
+  config) is byte-identical. Live proof: `tests/test_notes_index_live.py` (new).
+
 ## [v0.1.0-beta.1] — 2026-11-28
 
 First public beta release (`0.1.0b1`), paired with RelayHall `v1.0.0-beta.189`.

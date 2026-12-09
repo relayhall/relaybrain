@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "deployment": {
+    "id": "00000000-0000-4000-8000-000000000001"
+  },
+  "database": {
+    "hostaddr": "127.0.0.1",
+    "port": 5432,
+    "dbname": "relaybrain",
+    "sslmode": "verify-full",
+    "sslrootcert": "/srv/relaybrain/tls/pg-ca.pem"
+  },
+  "login": {
+    "user": "relaybrain_ingest",
+    "password_file": "/srv/relaybrain/secrets/ingest.pw"
+  },
+  "cas": "/srv/relaybrain/docstore/cas",
+  "digester": {
+    "socket": "/run/relaybrain-digest/digest.sock",
+    "uid": 0
+  },
+  "documents": {
+    "ocr": true,
+    "ocr_provider": "tesseract",
+    "vision_enabled": false,
+    "vision_provider": "off"
+  },
+  "embedding": {
+    "model": "bge-m3",
+    "ca_file": "/srv/relaybrain/tls/embedder-ca.pem",
+    "secret_files": {
+      "secret-ref:embedder-local": "/srv/relaybrain/secrets/embedder.pw"
+    }
+  }
+}
