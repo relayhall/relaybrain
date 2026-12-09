@@ -53,6 +53,7 @@ FLOOR = {'min_cosine': 0.99, 'mean_cosine': 0.995, 'topk_agreement': 0.9}
 # measured at k >= 10 over strictly more documents than k (with k documents or fewer every ranking agrees, a reversed one
 # included), on an eval set of at least 100 queries and 1,000 documents, at every load level of LEVELS.
 MIN_TOP_K = 10
+MAX_TOP_K = 100
 MIN_QUERIES = 100
 MIN_DOCUMENTS = 1000
 DEFAULT_TOP_K = MIN_TOP_K
@@ -144,7 +145,7 @@ def _lines(raw: bytes, what, error) -> list:
 
 
 def parse_eval_set(raw: bytes) -> EvalSet:
-    items, seen = [], set()
+    items, seen, seen_texts = [], set(), {'query': set(), 'document': set()}
     for row in _lines(raw, 'eval set', EvalSetInvalid):
         if type(row) is not dict or not {'id', 'kind', 'text'} <= set(row) <= {'id', 'kind', 'text', 'title'}:
             raise EvalSetInvalid('eval item: id, kind, text[, title]')
@@ -157,7 +158,10 @@ def parse_eval_set(raw: bytes) -> EvalSet:
             raise EvalSetInvalid('eval item text shape')
         if title is not None and (kind != 'document' or type(title) is not str or not 1 <= len(title) <= TITLE_CHARS_MAX):
             raise EvalSetInvalid('eval item title: documents only, a short string')
+        if text in seen_texts[kind]:
+            raise EvalSetInvalid('eval item text: unique within ' + kind)
         seen.add(ident)
+        seen_texts[kind].add(text)
         items.append(EvalItem(ident, kind, text, title))
     if len(items) > EVAL_ITEMS_MAX:
         raise EvalSetInvalid('eval set: too many items')
@@ -369,6 +373,8 @@ def verify_report(report: object) -> list:
             problems.append('top-k-below-floor')
         if documents <= top_k:
             problems.append('documents-not-above-top-k')
+        elif top_k > MAX_TOP_K:
+            problems.append('top-k-above-ceiling')
         if figures['top_k'] != top_k or figures['items'] != queries + documents:
             problems.append('figures-not-of-eval-set')
         if queries < MIN_QUERIES:

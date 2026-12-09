@@ -35,3 +35,12 @@ This document summarises the operational trust boundaries, privilege surfaces, a
   - Erasure executes exclusively through the `0014_erasure` journalled executor extended by `0017_notes` and `0022_documents` (`rb_erasure.affected_tables()`, `step_order()`, `plan_of()`, `close()`).
   - Erasing a document clears content-derived columns (`original_filename`, `probe_verdicts`, `page_count`, `enriched_by`), marks `erased = true`, and erases its derived-text head, chunks, lexical rows, and vector projections in one deterministic order while preserving cryptographic commitments and tombstones. Quarantined derived text is never written to CAS or database rows.
   - **Non-disclosing dedupe receipt**: When an underlying CAS digest is still referenced by another live head in another Compartment, `0014` retains the shared CAS object until the last referencing head is erased. The requester's receipt states only that the record and its derived representations are erased and that *"no copy remains reachable through this record"*, never disclosing whether identical bytes exist in another Compartment. The administrator order view records `"bytes retained: referenced elsewhere"` without naming the referencing Compartment or record.
+
+## 5. Optional ClamAV Scanner & Separate Signature Updater (`E1261`, `ATT-B10`)
+
+- **Boundary**: When enabled (`clamav.enabled: true`), uploaded document files are scanned before commit at `PUT /knowledge/write/document/propose` by an external `clamd` daemon (GPL-2.0 separate program exception on record, never linked into RelayBrain).
+- **Controls**:
+  - **No network or store access on scanner**: `relaybrain-clamav` runs under its own UID (`64200`), all capabilities dropped, `network_mode: none` (`PrivateNetwork=yes`), and no RelayBrain store, staging, or credential mounts; the signature database is mounted read-only.
+  - **Single `SCM_RIGHTS` read-only descriptor**: Governor verifies the scanner UID via `SO_PEERCRED` and passes one `O_RDONLY | O_NOFOLLOW` file descriptor via `zFILDES\0` + `SCM_RIGHTS`. Files exceeding `stream_max_bytes` record `not scanned: too large`.
+  - **Fail closed**: If the scanner is enabled and unreachable, times out, returns an error, or fails `SO_PEERCRED`, the proposal is refused (`503 unavailable`) and never falls back open; a `FOUND` hit refuses `422 active_content` and removes staging bytes.
+  - **Separate updater**: `relaybrain-clamav-updater` (UID `64201`) updates `/var/lib/clamav` with zero access to uploads, staging, CAS, credentials, or the scanner socket.

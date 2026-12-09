@@ -569,6 +569,44 @@ class DD4PostCommitDigestionUnitTests(unittest.TestCase):
         self.assertNotIn(ref + ".text", conn.heads)
         self.assertEqual(conn.lexical_chunks, [])
 
+    def test_aws_access_key_and_low_entropy_github_token_quarantine_derived_and_text_original(self):
+        for label, secret_text in (
+            ("aws-derived", "Extracted PDF page\nAWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n"),
+            ("gh-low-entropy-derived", "Token\nghp_" + "a" * 36 + "\n"),
+        ):
+            with self.subTest(label=label):
+                conn = SqlEmulatedConnection(self.cas_root)
+                ref = conn.seed_document()
+                secret_sha = hashlib.sha256(secret_text.encode("utf-8")).hexdigest()
+                client = StubDigesterClient([
+                    parsers.Derived(text=secret_text, pages=1, word_count=4, enriched_by="pypdfium2@5.14.0")
+                ])
+                worker = self._worker(conn, client)
+                worker.cycle()
+                doc = conn.documents[ref]
+                self.assertEqual(doc["digestion_state"], "quarantined")
+                self.assertTrue(doc["review_paused"])
+                self.assertEqual(doc["quarantine_sha256"], secret_sha)
+                self.assertIsNone(doc["derived_ref"])
+                self.assertEqual(conn.lexical_chunks, [])
+
+        for label, payload_text in (
+            ("aws-text-orig", "AWS_ACCESS_KEY_ID=ASIAIOSFODNN7EXAMPLE\n"),
+            ("gh-low-entropy-text-orig", "gho_" + "b" * 36 + "\n"),
+        ):
+            with self.subTest(label=label):
+                conn = SqlEmulatedConnection(self.cas_root)
+                raw = payload_text.encode("utf-8")
+                orig_sha = hashlib.sha256(raw).hexdigest()
+                ref = conn.seed_document(payload=raw, media_type="text/plain")
+                worker = self._worker(conn, StubDigesterClient([]))
+                worker.cycle()
+                doc = conn.documents[ref]
+                self.assertEqual(doc["digestion_state"], "quarantined")
+                self.assertTrue(doc["review_paused"])
+                self.assertEqual(doc["quarantine_sha256"], orig_sha)
+                self.assertEqual(conn.lexical_chunks, [])
+
     def test_release_rerun_publishes_when_sha256_matches_released_sha256_and_requarantines_on_mismatch(self):
         conn = SqlEmulatedConnection(self.cas_root)
         secret_text_1 = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n"
@@ -644,6 +682,20 @@ class DD4PostCommitDigestionUnitTests(unittest.TestCase):
         worker.cycle()
         self.assertNotIn(ref + ".text", conn.heads)
         self.assertFalse(cas_files.cas_path(self.cas_root, sha).exists())
+
+    def test_an_ocr_failure_ends_the_document_failed_with_its_reason_not_done(self):
+        conn = SqlEmulatedConnection(self.cas_root)
+        ref = conn.seed_document()
+        worker = ingest.DocumentDigestWorker(
+            conn,
+            conn.deployment_id,
+            cas_root=self.cas_root,
+            digester_client=StubDigesterClient([parsers.Absent("parse-error", detail="ocr_failed")]),
+            free_bytes_fn=lambda _p: 10 * 1024 * 1024 * 1024,
+        )
+        res = worker.cycle()
+        self.assertEqual(res["outcomes"], [(ref, "absent:parse-error")])
+        self.assertNotIn(ref + ".text", conn.heads)
 
     def test_three_transient_busy_failures_transition_job_and_document_to_absent_dead(self):
         conn = SqlEmulatedConnection(self.cas_root)
@@ -997,7 +1049,7 @@ class Registered0023Test(unittest.TestCase):
     def test_23_is_registered_after_22_and_nothing_is_reserved(self):
         from relaybrain.foundation.postgres import migrations
         self.assertEqual(dict(migrations.RESERVED), {})   # 0024 (E854) registered at its approved bytes (P-2718)
-        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 29)))
+        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 38)))
         self.assertEqual(migrations.REGISTRY[23], ("0023_documents_ingest_door.sql", self.APPROVED[self.MIGRATION][0]))
         self.assertEqual(migrations.registered_migration(23).sql, self.MIGRATION.read_bytes())
         registry = json.loads((self.SQL_DIR / "registry.json").read_text("utf-8"))

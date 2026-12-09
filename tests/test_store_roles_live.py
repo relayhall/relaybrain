@@ -34,7 +34,7 @@ import uuid
 from pathlib import Path
 
 from support import pg_live
-from relaybrain.foundation.postgres import cas, chunks, generations, jobs, projections, provider_registry, publication, revisions, vector_artifacts
+from relaybrain.foundation.postgres import cas, chunks, digestion_settings, generations, jobs, projections, provider_registry, publication, revisions, vector_artifacts
 from relaybrain.foundation.postgres import migration_runner as mr
 from relaybrain.foundation.postgres.transaction_bridge import SETUP, _Transaction
 
@@ -46,7 +46,7 @@ PROVISION_ROLES = ("relaybrain_migration_owner", "relaybrain_capability_owner", 
 STORE_LOGINS = ("relaybrain_ingest", "relaybrain_store_reader")
 STORE_SCHEMAS = ("rb_content", "rb_jobs", "rb_provider", "rb_model", "rb_erasure", "rb_notes", "rb_lexical", "rb_governor", "rb_documents", "rb_archive")
 CAPABILITY_ROLES = ("relaybrain_erasure", "relaybrain_vector_owner", "relaybrain_governor", "relaybrain_governor_reader", "relaybrain_archive_auditor")
-STORE_MODULES = (cas, jobs, provider_registry, generations, revisions, chunks, vector_artifacts, projections, publication)
+STORE_MODULES = (cas, jobs, provider_registry, digestion_settings, generations, revisions, chunks, vector_artifacts, projections, publication)
 PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
 # The reviewed contract: table -> {login: (table privileges, column-limited UPDATE columns)}.
@@ -58,6 +58,17 @@ EXPECTED = {
     "rb_jobs.jobs": {"relaybrain_ingest": (RW, ("attempts", "lease_epoch", "lease_owner", "lease_until", "next_attempt_at", "state")),
                      "relaybrain_store_reader": ((), ())},
     "rb_provider.configs": {"relaybrain_ingest": (RW, ()), "relaybrain_store_reader": (R, ())},
+    "rb_provider.digestion_settings": {
+        "relaybrain_ingest": (RW, (
+            "embeddings_egress_rule", "embeddings_endpoint", "embeddings_mode", "embeddings_provider",
+            "embeddings_provider_name", "embeddings_secret_ref", "ocr_enabled", "ocr_languages",
+            "transcription_egress_rule", "transcription_enabled", "transcription_endpoint",
+            "transcription_max_minutes_per_day", "transcription_max_minutes_per_file", "transcription_model",
+            "transcription_provider", "transcription_provider_name", "transcription_secret_ref",
+            "updated_at", "updated_by",
+        )),
+        "relaybrain_store_reader": (R, ()),
+    },
     "rb_model.processing_generations": {"relaybrain_ingest": (RW, ("status",)), "relaybrain_store_reader": (R, ())},
     "rb_model.generation_heads": {"relaybrain_ingest": (RW, ("generation_id", "publication_epoch")), "relaybrain_store_reader": (R, ())},
     "rb_model.rollback_preparations": {"relaybrain_ingest": (RW, ()), "relaybrain_store_reader": ((), ())},
@@ -93,6 +104,10 @@ EXPECTED = {
     "rb_archive.legacy_sqlite_write_proposals": {"relaybrain_ingest": ((), ()), "relaybrain_store_reader": ((), ())},
     # 0021 (DD-1): the documents table is written by relaybrain_governor only; neither store login holds direct table privileges on it.
     "rb_documents.documents": {"relaybrain_ingest": ((), ()), "relaybrain_store_reader": ((), ())},
+    "rb_documents.large_media_chunks": {"relaybrain_ingest": ((), ()), "relaybrain_store_reader": ((), ())},
+    "rb_documents.quota_policies": {"relaybrain_ingest": ((), ()), "relaybrain_store_reader": ((), ())},
+    "rb_documents.project_quotas": {"relaybrain_ingest": ((), ()), "relaybrain_store_reader": ((), ())},
+    "rb_documents.account_daily_usage": {"relaybrain_ingest": ((), ()), "relaybrain_store_reader": ((), ())},
 }
 # Outside the store schemas: login -> {table: readable columns}; nothing else in any rb_* schema. The reader's N2 head
 # and Compartment columns were revoked with 0016: the bound search reads them.
@@ -110,8 +125,12 @@ OUTSIDE_WRITES = {
     "relaybrain_store_reader": {},
 }
 EXECUTABLE = {"relaybrain_ingest": ["rb_documents.admit_derived_head(uuid,text,uuid)",
+                                    "rb_documents.check_and_record_external_spend(uuid,text,bigint,bigint)",
+                                    "rb_documents.check_and_record_transcription_seconds(uuid,text,integer,integer)",
                                     # 0023 (provision-documents-ingest.sql): post-commit digestion, no table privilege
                                     "rb_documents.ingest_candidates(uuid,text)",
+                                    "rb_documents.large_media_manifest(uuid,text)",
+                                    "rb_documents.record_digestion_metadata(uuid,text,text,text,text,text,text)",
                                     "rb_documents.record_digestion(uuid,text,text,boolean,text,integer,text,text,text,integer)",
                                     "rb_model.ensure_projection_index(uuid,uuid)", "rb_model.verify_rollback(uuid,uuid)",
                                     "rb_publication.ingest_compartment(uuid,text)"],

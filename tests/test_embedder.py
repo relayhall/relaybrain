@@ -661,6 +661,18 @@ class Probe(EmbedderCase):
                                     context=self.good_context, probe_only=True)
         self.assertEqual(server.accepted, 0)
 
+    def test_an_active_provider_with_probe_only_still_refuses_embedding_calls(self):
+        server = self.serve()
+        config = self.config(server, activation='fixture')
+        digest = self.tx.add(config)
+        e = Embedder.for_registered(self.tx, DEPLOYMENT, digest, templates=self.TEMPLATES, resolve_secret=lambda r: self.token,
+                                    context=self.good_context, probe_only=True)
+        for call in (lambda: e.embed_documents(['a']), lambda: e.embed_query('a')):
+            with self.assertRaisesRegex(EgressRefused, '^probe-only$'):
+                call()
+        self.assertEqual(server.requests, [])
+        self.assertEqual(e.probe(egress.probe_disclosure(config)), 8)
+
 
 class Concurrency(EmbedderCase):
     def test_parallel_batches_overlap_but_never_exceed_the_configured_concurrency(self):

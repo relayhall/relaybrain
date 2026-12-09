@@ -50,7 +50,7 @@ class AuthorityTests(unittest.TestCase):
  def test_fixed_resource_registry(self):
   m=registered_migration(1);self.assertEqual(hashlib.sha256(m.sql).hexdigest(),m.sha256);self.assertEqual(m.sha256,'580634960107effee71bee155f2ef3ef68a752360de0cf3a49966f1205d4d70a')
   self.assertEqual(registered_migration(5).sql,(Path(__file__).resolve().parents[1]/'deployment/lifecycle-capabilities/capabilities.sql').read_bytes())
-  for invalid in [True,0,29,'1']:  # 14-26 are registered (0014 erasure, 0015 rollback verifier, 0016 bound vector search, 0017 notes, 0018 chunk keyword rows, 0019 governor state, 0020 note neighbourhood, 0021 proposal byte length, 0022 documents, 0023 documents ingest door, 0024 governor basis kind, 0025-0026 group/public compartments)
+  for invalid in [True,0,38,'1']:  # 14-26 are registered (0014 erasure, 0015 rollback verifier, 0016 bound vector search, 0017 notes, 0018 chunk keyword rows, 0019 governor state, 0020 note neighbourhood, 0021 proposal byte length, 0022 documents, 0023 documents ingest door, 0024 governor basis kind, 0025-0026 group/public compartments)
    with self.assertRaises(ValueError):registered_migration(invalid)
   with self.assertRaises(TypeError):REGISTRY[2]=('bad','bad')
  def test_import_isolation(self):

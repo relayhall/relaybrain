@@ -54,7 +54,7 @@ class DocumentsDatabase(pg_live.OperatorDatabase):
     """The operator's build of the registered migrations through 0021, then 0022_documents and its provisioning (on the
     registered path the runner also applies 0023_documents_ingest_door, and provision-documents-ingest.sql follows)."""
 
-    PROVISIONING = tuple(n for n in pg_live.STORE_PROVISIONING if n not in pg_live.DOCUMENTS_PROVISIONING + ("provision-cutover.sql",))
+    PROVISIONING = tuple(n for n in pg_live.STORE_PROVISIONING if n not in pg_live.DOCUMENTS_PROVISIONING + ("provision-cutover.sql", "provision-native-notes-stats.sql"))
 
     def __init__(self, prefix):
         from relaybrain.foundation.postgres import migrations
@@ -88,6 +88,7 @@ class DocumentsDatabase(pg_live.OperatorDatabase):
         if self.via_runner:       # the runner applied 0023..0027 after 0022: ingest & cutover provisioning too
             self.superuser_script("provision-documents-ingest.sql")
             self.superuser_script("provision-cutover.sql")
+            self.superuser_script("provision-native-notes-stats.sql")
         if self.via_runner:
             with pg_live.login_retry(lambda: self.login("relaybrain_migration_owner")) as owner:
                 self.verified = migration_runner.Runner(owner).verify()
@@ -272,9 +273,9 @@ class DocumentsLive(unittest.TestCase):
                 (self.db.upgraded["applied"], self.db.upgraded["previous"], self.db.upgraded["version"]),
                 (["0022_documents.sql", "0023_documents_ingest_door.sql", "0024_governor_basis_kind.sql",
                   "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql",
-                  "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql"], 21, 28),
+                  "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"], 21, 37),
             )
-            self.assertEqual(self.db.verified, {"version": 28, "verified": True})
+            self.assertEqual(self.db.verified, {"version": 37, "verified": True})
 
         # Replaying 0022 is refused (its own message still says 0021: the approved bytes)
         with self.su.transaction(force_rollback=True):

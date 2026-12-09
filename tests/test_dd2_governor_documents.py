@@ -279,6 +279,19 @@ class FakePgDocumentStore:
             d = self.documents.get(ref)
             return dict(d) if d is not None else None
 
+    def documents_by_sha256(self, content_sha256):
+        with self.lock:
+            rows = [
+                dict(d)
+                for d in self.documents.values()
+                if d.get("content_sha256") == content_sha256
+                and not d.get("tombstoned")
+                and not d.get("erased")
+                and not d.get("erasure_open")
+            ]
+            rows.sort(key=lambda r: (-(r.get("created_at") or 0), str(r.get("ref") or "")))
+            return rows
+
     def commit_document_create(
         self,
         p,
@@ -306,7 +319,7 @@ class FakePgDocumentStore:
         with self.lock:
             prow = self.document_proposals.get(p["proposal_id"])
             if prow is None or prow["state"] != "open" or prow["expires_epoch"] <= now:
-                raise governor.Refusal("proposal_expired", status=409)
+                raise governor.Refusal("proposal_expired")
             if self.store_compartment(*target_key) != str(store_cid):
                 raise governor.Refusal("target_not_writable")
             if sum(int(d["byte_length"]) for d in self.documents.values() if d["owner_account"] == p["account"] and d["created_at"] >= day) + int(p["byte_length"]) > daily_bytes_limit:
@@ -351,7 +364,7 @@ class FakePgDocumentStore:
         with self.lock:
             prow = self.document_proposals.get(p["proposal_id"])
             if prow is None or prow["state"] != "open" or prow["expires_epoch"] <= now:
-                raise governor.Refusal("proposal_expired", status=409)
+                raise governor.Refusal("proposal_expired")
             doc = self.documents.get(ref)
             if doc is None or doc["tombstoned"] or doc["erased"]:
                 raise governor.Refusal("revision_conflict")
@@ -370,7 +383,7 @@ class FakePgDocumentStore:
         with self.lock:
             prow = self.document_proposals.get(p["proposal_id"])
             if prow is None or prow["state"] != "open" or prow["expires_epoch"] <= now:
-                raise governor.Refusal("proposal_expired", status=409)
+                raise governor.Refusal("proposal_expired")
             doc = self.documents.get(ref)
             if doc is None or doc["tombstoned"] or doc["erased"] or not doc.get("quarantine_sha256"):
                 raise governor.Refusal("revision_conflict")
@@ -485,12 +498,12 @@ class GatewayConfigDocumentLocationTests(unittest.TestCase):
         self.assertIn("proxy_pass http://source:8765/knowledge/write/document/propose;", doc_block)
 
         for post_path in ("/knowledge/write/propose", "/knowledge/write/preview", "/knowledge/write/commit",
-                          "/knowledge/document/status"):
+                          "/knowledge/document/status", "/knowledge/documents/resolve"):
             self.assertIn(post_path, blocks)
             self.assertIn("limit_except POST { deny all; }", blocks[post_path])
-            # NM D-2 (batch 1): the three write locations carry 1m for 256 KiB note bodies; the status read none
+            # NM D-2 (batch 1): the three write locations carry 1m for 256 KiB note bodies; the status/resolve reads none
             self.assertEqual(re.findall(r"client_max_body_size [^;]*;", blocks[post_path]),
-                             [] if post_path == "/knowledge/document/status" else ["client_max_body_size 1m;"])
+                             [] if post_path in ("/knowledge/document/status", "/knowledge/documents/resolve") else ["client_max_body_size 1m;"])
 
         spec = importlib.util.spec_from_file_location("preflight_governor", GOV_DEPLOY / "preflight_governor.py")
         pf = importlib.util.module_from_spec(spec)
@@ -565,6 +578,8 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
             store_cids[("project", proj)] = str(uuid.uuid4())
         self.fake_native = FakePgDocumentStore(self.c, self.gov.deployment, self.cas_root, store_cids)
         self.gov.native = self.fake_native
+        self.gov.doc_store = self.fake_native
+        self.gov.doc_state = self.gov.state
         self.gov.shared_cid = self.fake_native.base_ids["shared"]
         self.gov.public_cid = self.fake_native.base_ids["public"]
         self.gov.configure_documents(
@@ -669,7 +684,8 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
                 "target_mismatch",
                 self.doc_wa("propose", dsh=dsh, dln=dln),
                 _b64json({
-                    "media_type": "application/pdf",
+                    # a text type: a binary one to a project target meets the personal-only rule first (S2, G1)
+                    "media_type": "text/plain",
                     "target": {"kind": "compartment", "id": p_cid},
                     "attached_to": {"ref": "note/" + "1" * 32, "compartment": q_cid},
                 }),
@@ -684,6 +700,15 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
                 _b64json({"media_type": "image/svg+xml"}),
                 415,
                 "media_type_unsupported",
+                None,
+            ),
+            # 6b. Missing media_type
+            (
+                "media_type_missing",
+                self.doc_wa("propose", dsh=dsh, dln=dln),
+                _b64json({}),
+                400,
+                "content_invalid",
                 None,
             ),
             # 7. Declared length dln > documents.max_bytes
@@ -853,11 +878,11 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
         self.assertEqual((row["sub"], row["account"]), ("sub-A", gf.A))
         row["sub"] = "sub-A-other-principal"
         r = self.call("preview", {"protocol_version": 1, "assertion": self.doc_wa("preview", sub="sub-A"),
-                                  "proposal_id": prop["proposal_id"]}, status=409)
+                                  "proposal_id": prop["proposal_id"]}, status=410)
         self.assertEqual(r["code"], "proposal_expired")
         r = self.call("commit", {"protocol_version": 1, "assertion": self.doc_wa("commit", sub="sub-A"),
                                  "proposal_id": prop["proposal_id"], "preview_digest": prop["preview_digest"]},
-                      status=409)
+                      status=410)
         self.assertEqual(r["code"], "proposal_expired")
         self.assertEqual(self.fake_native.documents, {})
         row["sub"] = "sub-A"
@@ -1117,6 +1142,7 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
 
     def test_kf_governor_without_native_store_refuses_document_propose_and_status(self):
         self.gov.native = None
+        self.gov.doc_store = None
         pdf = _make_pdf("KF refusal test", pages=1)
         r_put = self.put_doc_propose(pdf, {"media_type": "application/pdf"})
         self.assertEqual((r_put.status_code, r_put.json()["code"]), (415, "media_type_unsupported"))
@@ -1165,6 +1191,11 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
             self.assertTrue(self.gov.janitor_running())
             pdf = _make_pdf("Shared project doc", pages=1)
             q_cid = self.cid("project", gf.Q)
+            # The subject here is the status of a STORED non-personal binary document (one written before S2, or
+            # released after L8). Since S2 (stand-alone design v0.2 G1) the door refuses to write one, so the write-side
+            # rule is lifted for staging only; it has its own tests (test_governor_split test_s2_*, test_t12*).
+            lift = patch.object(self.gov, "_doc_binary_admitted", lambda target, media_type: None)
+            lift.start()
             r_prop = live_client.put(
                 "/knowledge/write/document/propose",
                 content=pdf,
@@ -1188,6 +1219,7 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
                 headers={"Authorization": "Bearer " + self.secret},
             )
             self.assertEqual(r_comm.status_code, 200)
+            lift.stop()
             ref = r_comm.json()["ref"]
 
             def mint_read(sub, **extra):
@@ -1263,6 +1295,136 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
                 self.assertEqual(outsider.status_code, 403)
         self.assertFalse(self.gov.janitor_running())
 
+
+    def test_document_status_metadata_and_documents_resolve_no_oracle(self):
+        pdf = _make_pdf("Resolve contract doc", pages=1)
+        sha = hashlib.sha256(pdf).hexdigest()
+        p_cid = self.cid("personal", gf.A)
+        q_cid = self.cid("project", gf.Q)
+        pr_p = self.put_doc_propose(
+            pdf,
+            {"media_type": "application/pdf", "target": {"kind": "compartment", "id": p_cid}, "original_filename": "secret-plan.pdf"},
+            sub="sub-A",
+        )
+        self.assertEqual(pr_p.status_code, 200, pr_p.text)
+        prop_p = pr_p.json()
+        cm_p = self.client.post(
+            "/knowledge/write/commit",
+            json={
+                "protocol_version": 1,
+                "assertion": self.doc_wa("commit", sub="sub-A"),
+                "proposal_id": prop_p["proposal_id"],
+                "preview_digest": prop_p["preview_digest"],
+            },
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual(cm_p.status_code, 200, cm_p.text)
+        ref_personal = cm_p.json()["ref"]
+
+        def mint_read(sub, **extra):
+            now = int(time.time())
+            return jwt.encode(
+                {
+                    "iss": self.g.issuer,
+                    "aud": self.g.audience,
+                    "sub": sub,
+                    "jti": str(uuid.uuid4()),
+                    "act": "relayhall-core",
+                    "grp": [],
+                    "iat": now,
+                    "nbf": now - 10,
+                    "exp": now + 30,
+                    **extra,
+                },
+                self.key,
+                algorithm="EdDSA",
+                headers={"kid": "test", "typ": "rh-knowledge-assertion+jwt"},
+            )
+
+        # status returns original_filename, media_type, byte_length, sha256 to reader
+        st = self.client.post(
+            "/knowledge/document/status",
+            json={"protocol_version": 2, "assertion": mint_read("sub-A"), "ref": ref_personal},
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual(st.status_code, 200, st.text)
+        st_body = st.json()
+        self.assertEqual(st_body["original_filename"], "secret-plan.pdf")
+        self.assertEqual(st_body["media_type"], "application/pdf")
+        self.assertEqual(st_body["byte_length"], len(pdf))
+        self.assertEqual(st_body["sha256"], sha)
+
+        # resolve for sub-A finds personal live copy
+        res_a = self.client.post(
+            "/knowledge/documents/resolve",
+            json={"protocol_version": 2, "assertion": mint_read("sub-A"), "sha256": sha},
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual(res_a.status_code, 200, res_a.text)
+        self.assertEqual(res_a.json()["ref"], ref_personal)
+        self.assertEqual(res_a.json()["compartment_id"], p_cid)
+        self.assertEqual(res_a.json()["original_filename"], "secret-plan.pdf")
+
+        # sub-B cannot read personal copy -> identical 404 not_found as absent sha256 (no oracle)
+        res_absent = self.client.post(
+            "/knowledge/documents/resolve",
+            json={"protocol_version": 2, "assertion": mint_read("sub-B"), "sha256": "0" * 64},
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        res_b = self.client.post(
+            "/knowledge/documents/resolve",
+            json={"protocol_version": 2, "assertion": mint_read("sub-B"), "sha256": sha},
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual((res_b.status_code, res_b.content), (res_absent.status_code, res_absent.content))
+        self.assertEqual(res_b.status_code, 404)
+
+        # Same hash also uploaded into shared project Q -> sub-B resolves ONLY project Q copy. A stored non-personal
+        # binary document is the subject; S2 refuses to write one, so the write-side rule is lifted for staging only.
+        lift = patch.object(self.gov, "_doc_binary_admitted", lambda target, media_type: None)
+        lift.start()
+        self.addCleanup(lift.stop)
+        pr_q = self.put_doc_propose(
+            pdf,
+            {"media_type": "application/pdf", "target": {"kind": "compartment", "id": q_cid}, "original_filename": "project-plan.pdf"},
+            sub="sub-A",
+            task=gf.Q,
+        )
+        self.assertEqual(pr_q.status_code, 200, pr_q.text)
+        prop_q = pr_q.json()
+        cm_q = self.client.post(
+            "/knowledge/write/commit",
+            json={
+                "protocol_version": 1,
+                "assertion": self.doc_wa("commit", sub="sub-A", task=gf.Q),
+                "proposal_id": prop_q["proposal_id"],
+                "preview_digest": prop_q["preview_digest"],
+            },
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual(cm_q.status_code, 200, cm_q.text)
+        ref_q = cm_q.json()["ref"]
+        res_b2 = self.client.post(
+            "/knowledge/documents/resolve",
+            json={"protocol_version": 2, "assertion": mint_read("sub-B"), "sha256": sha},
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual(res_b2.status_code, 200, res_b2.text)
+        self.assertEqual(res_b2.json()["ref"], ref_q)
+        self.assertEqual(res_b2.json()["compartment_id"], q_cid)
+
+        # Tombstone / erase ref_q -> sub-B returns identical 404 as absent sha256
+        with self.fake_native.lock:
+            self.fake_native.documents[ref_q]["erased"] = True
+            self.fake_native.documents[ref_q]["tombstoned"] = True
+            self.fake_native.documents[ref_q]["original_filename"] = None
+        res_b_erased = self.client.post(
+            "/knowledge/documents/resolve",
+            json={"protocol_version": 2, "assertion": mint_read("sub-B"), "sha256": sha},
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual((res_b_erased.status_code, res_b_erased.content), (res_absent.status_code, res_absent.content))
+
     def test_http_service_get_returns_429_when_byte_read_gate_exceeded(self):
         now = int(time.time())
         read_tok = jwt.encode(
@@ -1330,14 +1492,21 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
             }],
         )
         self.fake_native.store_cids[("group", grp_id)] = str(uuid.uuid4())
-        payload = _make_pdf("Group & Public PDF content", pages=1)
+        # S2 (stand-alone design v0.2 G1): a binary document to the public area or a group is refused at the door
+        pdf = _make_pdf("Group & Public PDF content", pages=1)
+        for target in ({"kind": "public"}, {"kind": "group", "id": grp_id}):
+            r_bin = self.put_doc_propose(pdf, {"media_type": "application/pdf", "original_filename": "x.pdf",
+                                               "target": target})
+            self.assertEqual((r_bin.status_code, r_bin.json()["code"]), (403, "target_not_writable"), target)
+        # the public and group flows below carry a text document, which the door admits there (scanned at commit)
+        payload = b"Group & Public text content\n"
 
         # 1. Public streaming document propose -> preview -> commit (and unlisted writer refusal)
         for sub in ("sub-B", "sub-C"):
             for bad_target in ({"kind": "public"}, {"kind": "compartment", "id": self.gov.public_cid}):
                 r_unlisted = self.put_doc_propose(
                     payload,
-                    {"media_type": "application/pdf", "original_filename": "public-guide.pdf", "target": bad_target},
+                    {"media_type": "text/plain", "original_filename": "public-guide.txt", "target": bad_target},
                     sub=sub,
                 )
                 self.assertEqual(r_unlisted.status_code, 403)
@@ -1345,7 +1514,7 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
 
         r_pub = self.put_doc_propose(
             payload,
-            {"media_type": "application/pdf", "original_filename": "public-guide.pdf", "target": {"kind": "public"}},
+            {"media_type": "text/plain", "original_filename": "public-guide.txt", "target": {"kind": "public"}},
         )
         self.assertEqual(r_pub.status_code, 200, r_pub.text)
         pub_prop = r_pub.json()
@@ -1359,7 +1528,7 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
         # Task-context refusal on streaming propose to public
         r_pub_tsk = self.put_doc_propose(
             payload,
-            {"media_type": "application/pdf", "original_filename": "public-guide.pdf", "target": {"kind": "public"}},
+            {"media_type": "text/plain", "original_filename": "public-guide.txt", "target": {"kind": "public"}},
             task=gf.P,
         )
         self.assertEqual(r_pub_tsk.status_code, 403)
@@ -1410,7 +1579,7 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
         # 2. Group streaming document propose -> preview -> commit
         r_grp = self.put_doc_propose(
             payload,
-            {"media_type": "application/pdf", "original_filename": "group-spec.pdf", "target": {"kind": "group", "id": grp_id}},
+            {"media_type": "text/plain", "original_filename": "group-spec.txt", "target": {"kind": "group", "id": grp_id}},
         )
         self.assertEqual(r_grp.status_code, 200, r_grp.text)
         grp_prop = r_grp.json()
@@ -1437,6 +1606,49 @@ class GovernorDocumentDoorUnitTests(gf.GovernorWorld, unittest.TestCase):
             self.fake_native.documents[grp_done["ref"]]["compartment_id"],
             self.fake_native.store_cids[("group", grp_id)],
         )
+
+
+    # ---- S0b (design v0.2 section 3 G2/C1, V-169): document status states its compartment placement ----------
+    def _s0b_status(self, ref, sub="sub-A"):
+        now = int(time.time())
+        token = jwt.encode({"iss": self.g.issuer, "aud": self.g.audience, "sub": sub, "jti": str(uuid.uuid4()),
+                            "act": "relayhall-core", "grp": [], "iat": now, "nbf": now - 10, "exp": now + 30},
+                           self.key, algorithm="EdDSA", headers={"kid": "test", "typ": "rh-knowledge-assertion+jwt"})
+        r = self.client.post("/knowledge/document/status", json={"protocol_version": 2, "assertion": token, "ref": ref},
+                             headers={"Authorization": "Bearer " + self.secret})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def _s0b_commit(self, pdf, cid, task=None):
+        meta = {"media_type": "application/pdf", "target": {"kind": "compartment", "id": cid}}
+        extra = {"assertion": self.doc_wa("propose", sub="sub-A", payload=pdf, task=task)} if task else {}
+        pr = self.put_doc_propose(pdf, meta, sub="sub-A", **extra)
+        self.assertEqual(pr.status_code, 200, pr.text)
+        prop = pr.json()
+        cm = self.client.post("/knowledge/write/commit", json={
+            "protocol_version": 1, "assertion": self.doc_wa("commit", sub="sub-A", **({"task": task} if task else {})),
+            "proposal_id": prop["proposal_id"], "preview_digest": prop["preview_digest"]},
+            headers={"Authorization": "Bearer " + self.secret})
+        self.assertEqual(cm.status_code, 200, cm.text)
+        return cm.json()["ref"]
+
+    def test_s0b_document_status_carries_the_catalog_placement(self):
+        p_cid, q_cid = self.cid("personal", gf.A), self.cid("project", gf.Q)
+        ref_p = self._s0b_commit(_make_pdf("S0b personal", pages=1), p_cid)
+        # Subject is the status of a STORED non-personal document; lift S2 binary write-side rule for staging only.
+        with patch.object(self.gov, "_doc_binary_admitted", lambda target, media_type: None):
+            ref_q = self._s0b_commit(_make_pdf("S0b project", pages=1), q_cid, task=gf.Q)
+        for ref, cid, kind in ((ref_p, p_cid, "personal"), (ref_q, q_cid, "project")):
+            body = self._s0b_status(ref)
+            with self.c.connect() as db:   # the control's own table, read independently of the code under test
+                t_kind, t_sid, t_label = db.execute("SELECT kind, stable_id, label FROM compartments WHERE id=?",
+                                                    (cid,)).fetchone()
+            self.assertEqual(t_kind, kind)
+            want = {"id": cid, "label": (t_label or "")[:128], "kind": kind}
+            if kind == "project":
+                want["project"] = t_sid.lower()
+            self.assertEqual(body["compartment"], want, ref)
+        self.assertEqual(self._s0b_status(ref_q)["compartment"]["project"], gf.Q.lower())
 
 
 class ByteReadGateAndHydrateCostTests(unittest.TestCase):
@@ -1662,6 +1874,8 @@ class GovernorRealDigesterWiringTests(gf.GovernorWorld, unittest.TestCase):
                 },
             )
             g.native = self.fake_native
+            g.doc_store = self.fake_native
+            g.doc_state = g.state
             g.shared_cid = self.fake_native.base_ids["shared"]
             g.public_cid = self.fake_native.base_ids["public"]
             return g

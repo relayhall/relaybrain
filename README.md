@@ -2,7 +2,7 @@
 
 Governed knowledge source and document engine for RelayHall. Native HTTP v2 search/get and channel-protected FastMCP share one Guardian, persisted stable bindings, current ACLs and hash-verified cited CAS revisions. RelayHall Service registry remains the sole outer source registry.
 
-See docs/native-read.md for configuration, automatic signed lifecycle reconciliation, the FTS driver and the loopback-only synthetic qdrant-fixture driver, deployment and validation limits. No ingestion or production ownership migration is implemented. Standalone human bearer access is not exposed. Production requires explicit acceptance.
+See docs/native-read.md for configuration, automatic signed lifecycle reconciliation, the FTS and vector drivers, deployment and validation limits, docs/ingest-pipeline.md and docs/digester.md for governed document digestion, and docs/vault-import.md plus docs/search-quality-gate.md for offline vault migration, parity, and cutover tooling. Standalone human bearer access is not exposed. Production requires explicit acceptance.
 
 Run tests with PYTHONPATH=src python -m unittest discover -s tests. Install locked dependencies using pip install --require-hashes -r requirements-ci.txt. Build wheel without build isolation and audit with scripts/audit_licenses.py and scripts/build_sbom.py; scripts/check_venv_lock.py compares an installed environment with the lock.
 
@@ -113,9 +113,9 @@ HNSW index per generation (`vector(<dims>)`, halfvec above 2,000 dimensions). Th
 `rb_model.search_projections` (0016), which applies the Compartment scope in the same SQL statement as the
 distance search (direct mode, the same statements run by the driver itself, only with `direct=True`, for tests
 and measurement): an exact scan over the authorized rows when they are few, an
-HNSW iterative scan over a fixed candidate budget otherwise. It is not wired into the native Source yet: the
-embedder adapter exists (N3a, below), the runtime and model choice (N3b) and the wiring are not done. See
-docs/vector-projections.md.
+HNSW iterative scan over a fixed candidate budget otherwise. End-to-end Search by Meaning is wired through
+`relaybrain install embedder` (default `bge-m3-Q8_0.gguf` semantic vector search over TLS + Bearer, with optional
+`--keyword-only` fallback mode). See docs/vector-projections.md and docs/installer.md.
 
 ## Embedder adapter and re-embedding (N3a)
 
@@ -124,8 +124,9 @@ a provider configuration registered in `rb_provider.configs` (no call without a 
 templates in the fingerprint, certificate and host name verified, no redirect followed, a named error per failure class and
 a bounded retry. `foundation/postgres/reembedding.py` runs the sequence of the generations: an operator creates a generation,
 new content is written to it next to the active one, the existing content is caught up in resumable bounded batches, and
-one transaction flips the pointer; rollback goes through the verifier of 0015. No model, weights or runtime are chosen or
-downloaded. See docs/embedder-adapter.md.
+one transaction flips the pointer; rollback goes through the verifier of 0015. The default runtime model pin
+(`bge-m3-Q8_0.gguf`, 1024-d, `cls` pooling, MIT) lives in `foundation/embedding_models.py` and is activated by
+`relaybrain install embedder` (see docs/embedder-adapter.md and docs/installer.md).
 
 ## Ingest pipeline (N5)
 
@@ -134,8 +135,9 @@ document or a tombstone, fail closed (shared visibility, a mapped project, no pr
 upstream change once and publishes claimed jobs under their fence. `foundation/parser.py` and `foundation/chunker.py`
 cut UTF-8 text into byte ranges of the original; `foundation/postgres/publication.py` writes a document in one transaction
 (head, revision, CAS bytes, `rb_lexical.lexical_chunks` of 0018, chunk rows and projections), with the vectors embedded
-before it with no transaction open and checked against that transaction's write targets. Not yet a running unit (N6).
-See docs/ingest-pipeline.md.
+before it with no transaction open and checked against that transaction's write targets. In `--profile solo-compose`,
+`relaybrain-ingest` runs alongside `relaybrain-api` and `relaybrain-digest` and embeds both documents and notes when
+the embedder is active. See docs/ingest-pipeline.md.
 
 ## Erasure (N2b)
 
@@ -202,7 +204,9 @@ The clock helper comes from RelayBrain CI: the `clock-probe` job of each run bui
 binary (`clock_probe-linux-amd64`; arm64 only where the runner has a cross compiler), prints its sha256 in the job log
 and publishes the binaries with `SHA256SUMS` as the run's artifact `clock-probe`. Take the binary from the artifact of
 the release commit's run and give the digest from that run's log or `SHA256SUMS` as `--clock-probe-sha256`, out of
-band. The release manifest is not signed: no publisher-trust rule exists for RelayBrain artifacts yet (D1 §3.7). See
+band. The release manifest is not signed: no publisher-trust rule exists for RelayBrain artifacts yet (D1 §3.7). Run `sudo relaybrain install embedder --estate /var/lib/relaybrain --download` (or `--weights <path>`) to activate
+end-to-end Search by Meaning with the default `bge-m3-Q8_0.gguf` model, or pass `--keyword-only` for lexical-only
+search with explicit fallback metadata. Helm deployment is deprecated/unsupported; Code Map is post-RC. See
 docs/installer.md for every step, `embedder`, `doctor`, `uninstall` and the air-gapped install.
 
 ## Solo-Compose Document Volume and CAS Backups (DD-8)
@@ -228,7 +232,7 @@ RelayBrain enforces a fail-closed dependency policy (`dependency-policy.json` fo
   - `deployment/sbom/sbom.wheel.json` — `relaybrain` wheel and 16 reviewed bundled native libraries (`psycopg_binary.libs/*` and `cryptography`).
   - `deployment/sbom/sbom.relaybrain.json` — `relaybrain` container image (`deployment/solo-compose/Dockerfile`) + Debian bookworm-slim runtime packages.
   - `deployment/sbom/sbom.clockd.json` — `relaybrain-clockd` host service and static C helper `scripts/clock_probe.c`.
-  - `deployment/digester/sbom.digest.json` (mirrored at `deployment/sbom/sbom.digest.json`) — `relaybrain-digest` container image (`Dockerfile.digest`) covering `requirements-digest.txt` wheels, `pypdfium2`/`pillow`/`lxml` bundled native libraries, and `tesseract-ocr` / `tesseract-ocr-eng` (`Apache-2.0`).
+  - `deployment/digester/sbom.digest.json` (mirrored at `deployment/sbom/sbom.digest.json`) — `relaybrain-digest` container image (`Dockerfile.digest`) covering `requirements-digest.txt` wheels, `pypdfium2`/`pillow`/`lxml` bundled native libraries, and `tesseract-ocr` / `tesseract-ocr-eng` / `tesseract-ocr-pol` (`Apache-2.0`).
   - `deployment/sbom/sbom.pgvector.json` — digest-pinned `pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a`.
 - **Written Source Offer (`NOTICE`, `docs/source-offer.md`, `deployment/sbom/source-offer.json`)**:
   - Complete `LGPL-3.0-only` source offer with exact sdist filenames and SHA-256 digests for `psycopg 3.3.6`, `psycopg-pool 3.3.3`, and `psycopg-binary 3.3.6` (`psycopg_c-3.3.6.tar.gz`), plus `LGPL-2.1` pointers for unmodified `libxcrypt`, `keyutils`, and `libiconv` shared libraries and `MPL-2.0` pointers.

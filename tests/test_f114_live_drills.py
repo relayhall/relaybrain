@@ -125,14 +125,25 @@ class F114LiveDrills(unittest.TestCase):
 
     # ---- harness -------------------------------------------------------------------------------
 
+    def _conn(self, index):
+        conn = self.pool[index]
+        if conn.closed:
+            conn = self.db.connect()
+            self.pool[index] = conn
+        return conn
+
     @staticmethod
     def in_tx(conn, body):
         """One runtime-shaped transaction: SETUP first, the body through the bridge's transaction."""
         with conn.transaction():
             cursor = conn.cursor()
             try:
-                for statement in SETUP:
-                    cursor.execute(statement)
+                with conn.pipeline():
+                    for statement in SETUP:
+                        cursor.execute(statement)
+                    # 100-thread barrier contention on shared 2-vCPU CI runners can stall Python threads
+                    # past 5s between client round-trips; keep statement_timeout and lock_timeout from SETUP.
+                    cursor.execute("SET LOCAL idle_in_transaction_session_timeout='30s'")
                 return body(_Transaction(cursor))
             finally:
                 cursor.close()
@@ -143,6 +154,8 @@ class F114LiveDrills(unittest.TestCase):
         Returns one ('ok', value) or ('err', exception) per body, in the order given.
         """
         self.assertLessEqual(len(bodies), len(self.pool))
+        for index in range(len(bodies)):
+            self._conn(index)
         order = list(range(len(bodies)))
         random.SystemRandom().shuffle(order)
         barrier = threading.Barrier(len(bodies), timeout=60)
@@ -175,7 +188,7 @@ class F114LiveDrills(unittest.TestCase):
                 job_id = str(uuid.uuid4())
                 jobs.Outbox.enqueue(tx, "f114.drill", str(uuid.uuid4()), job_id)
                 ids.append(job_id)
-        self.in_tx(self.pool[0], body)
+        self.in_tx(self._conn(0), body)
         return ids
 
     @staticmethod
@@ -198,7 +211,7 @@ class F114LiveDrills(unittest.TestCase):
         return body
 
     def claim_all(self, owner, lease_seconds, expected):
-        leases = self.in_tx(self.pool[0], self.claim_body(owner, lease_seconds, jobs.CLAIM_LIMIT_MAX))
+        leases = self.in_tx(self._conn(0), self.claim_body(owner, lease_seconds, jobs.CLAIM_LIMIT_MAX))
         self.assertEqual(len(leases), expected)
         return {lease.job_id: lease for lease in leases}
 

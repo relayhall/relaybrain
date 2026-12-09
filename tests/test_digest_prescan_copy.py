@@ -46,10 +46,13 @@ class PrescanCopy(unittest.TestCase):
     def test_the_same_rule_trips_on_both(self):
         from relaybrain import governor
         samples = ("-----BEGIN RSA PRIVATE KEY-----", "Bearer abcdefghijklmnopqrstuvwxyz123456",
-                   "rh_live_abcdef.ABCDEFGHIJKLMNOPQRSTUVWXYZ", "nothing secret here", "x" * 40,
+                   "rh_live_abcdef.ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AKIAIOSFODNN7EXAMPLE",
+                   "ghp_" + "a" * 36, "nothing secret here", "x" * 40,
                    "token = " + "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0hJ3lN6qS9u")
         for text in samples:
             self.assertEqual(digest_prescan.secret_rule(text), governor.secret_rule(text), text)
+        self.assertEqual(digest_prescan.secret_rule("AKIAIOSFODNN7EXAMPLE"), "aws_access_key")
+        self.assertEqual(digest_prescan.secret_rule("ghp_" + "a" * 36), "github_token")
 
 
 if __name__ == "__main__":

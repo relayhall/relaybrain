@@ -89,7 +89,7 @@ class Registration(unittest.TestCase):
         self.assertEqual(migrations.registered_migration(17).sha256, RULED[PROPOSAL])
         for version, (name, _) in migrations.REGISTRY.items():
             self.assertEqual([n for v, (n, _) in migrations.REGISTRY.items() if n == name], [name])
-        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 29)))     # and 0018 (N5, E584), 0019 (N4, E601), 0020 (D-3, E613) after it, 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments
+        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 38)))     # and 0018 (N5, E584), 0019 (N4, E601), 0020 (D-3, E613) after it, 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments, 0030 provider kinds & digestion settings (ATT-B5)
 
     def test_the_three_ruled_files_are_byte_identical_to_the_ruling(self):
         for path, digest in RULED.items():
@@ -323,3 +323,56 @@ class ExecutorPath(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClusterPagingContractTests(unittest.TestCase):
+    def test_notes_door_cluster_paging_contract_and_recheck(self):
+        from types import SimpleNamespace
+        from relaybrain import notes_door
+
+        valid_cluster = {
+            "clusterId": "cluster:compartment:11111111-1111-4111-8111-111111111111",
+            "kind": "compartment",
+            "label": "Alpha",
+            "category": None,
+            "compartment": "11111111-1111-4111-8111-111111111111",
+            "noteCount": 12,
+            "documentCount": 2,
+            "mocCount": 1,
+        }
+        ans = {
+            "protocol_version": 2,
+            "status": "list",
+            "notes": [],
+            "truncated": False,
+            "clusters": [dict(valid_cluster)],
+            "truncatedClusters": True,
+            "totalClusters": 75,
+            "clusterAfter": 'c:[12,"Alpha","cluster:compartment:11111111-1111-4111-8111-111111111111"]',
+            "orphanCount": 0,
+            "clusterEdges": [],
+            "retrieval": {"status": "complete", "reasons": []},
+        }
+        self.assertEqual(notes_door.checked(ans, "list"), ans)
+
+        bad_total = dict(ans, totalClusters=-1)
+        with self.assertRaises(notes_door.AnswerContract):
+            notes_door.checked(bad_total, "list")
+
+        bad_after = dict(ans, clusterAfter="bad\nline")
+        with self.assertRaises(notes_door.AnswerContract):
+            notes_door.checked(bad_after, "list")
+
+        # _recheck adjusts totalClusters when a compartment leaves scope mid-read
+        c2 = dict(
+            valid_cluster,
+            clusterId="cluster:compartment:22222222-2222-4222-8222-222222222222",
+            compartment="22222222-2222-4222-8222-222222222222",
+        )
+        ans2 = dict(ans, clusters=[dict(valid_cluster), c2], totalClusters=10)
+        class _Scope(frozenset):
+            owned = frozenset()
+        rechecked = notes_door._recheck("list", ans2, _Scope(["11111111-1111-4111-8111-111111111111"]))
+        self.assertEqual(len(rechecked["clusters"]), 1)
+        self.assertEqual(rechecked["totalClusters"], 9)
+        self.assertEqual(rechecked["retrieval"], {"status": "partial", "reasons": ["acl-stale"]})

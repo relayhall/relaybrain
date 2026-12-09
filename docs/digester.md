@@ -131,9 +131,54 @@ the inheritable set lowers the ambient set with it), so M14 removes the whole dr
   to start when a slot uid, or its own uid, is one of them. The compose overlay requires `RELAYBRAIN_PUID` and
   `RELAYBRAIN_CAS_OWNER_UID` from the deployment's environment; the host unit carries the same two as installer
   placeholders (an unreplaced placeholder is not a number, and the supervisor does not start).
+- `RB_DIGEST_OCR_LANGS`: the Tesseract languages, in the `-l` form (`eng+pol`). Unset means `eng+pol`; the image
+  sets `eng+pol` (design 7.2: other languages are an operator setting). The supervisor passes it to every worker and refuses to start with a value
+  that is not a language list (three-letter codes, an optional `_script` suffix, at most eight joined by `+`); a
+  worker never hands a malformed value to Tesseract (`absent:parser-unavailable`). Each language's data package
+  must be installed beside Tesseract (Debian: `tesseract-ocr-eng`, `tesseract-ocr-pol`): at start-up the supervisor
+  runs `tesseract --list-langs` on the workers' PATH and refuses to start, naming every configured language whose
+  pack is missing. `eng` and `pol` are required whatever the setting names (`parsers.OCR_REQUIRED_PACKS`; Polish
+  scans are read): `Dockerfile.digest` pins `tesseract-ocr-pol` beside `tesseract-ocr-eng`, and an image or host
+  without either pack does not start. When the variable is set and Tesseract is absent it refuses too; unset and absent, it starts (PDF
+  text layers and DOCX need no OCR) and an OCR digest answers `absent:parser-unavailable`.
+- An OCR run that fails (Tesseract exits non-zero) is a parser failure: the digest answers `parse-error` with
+  detail `ocr_failed` and the document ends `absent:parse-error`. It is never published with the pages OCR could
+  not read (before, a failed page was dropped and the rest of the document was marked `done`).
 - Task limit (`pids_limit` / `TasksMax`) 128: three slot uids at `RLIMIT_NPROC` 32 each, the supervisor's threads
   (main, accept, one per active or queued connection), one reaper per slot and init come to 113 at most
   (`tests/test_digester.py`, `tasks_needed`).
+
+## The digester under the split store
+
+The split store (notes on the Knowledge Fabric, documents native; `governor.target = "kf"` with
+`governor.documents.store = "native"`) admits the digester through the `governor.digester` block only:
+`{"socket": <absolute path>, "uid": <supervisor uid>, "layout": "docling" | "text"}`. The `documents.digester_socket`,
+`documents.digester_uid`, `documents.cas_root` and `documents.staging_dir` overrides stay refused there, so the
+digester, the CAS root and staging each have one source. `layout` is what the descriptor's
+`write.document.digestion.layout` declares (design 12.1): `text` for an image without Docling weights (the
+weight-free pypdfium2, python-docx and Tesseract path), `docling` (the default, as every earlier release declared)
+when the weights are installed. The digester still picks its parser itself; the setting only states it.
+
+Under the split a binary document (PDF, DOCX, image) is admitted to a personal target only, at propose and again at
+commit (`target_not_writable`). The private-marker scan that guards a non-personal document reads the original as
+text at commit, and a binary original has no text until it is digested. Text documents are unchanged.
+
+Committed documents queue their `documents/digest/<deployment>/<ref>` job as on the native target; the
+`relaybrain-pg-ingest` worker of the same deployment and database digests them as `relaybrain_ingest`
+(`tests/test_governor_split.py`, T12; `scripts/split_digester_mutation_proof.py`).
+
+## Pre-scan calibration on extracted text (design 7.5)
+
+`scripts/calibrate_extracted_prescan.py` runs inside the digester image (no network) and passes a synthetic public
+fixture set through the real parsers before `digest_prescan.secret_rule`, the rule the ingest worker applies before
+any derived text is stored. 30 Nov 2026 (image built from this tree plus `tesseract-ocr-pol`,
+`RB_DIGEST_OCR_LANGS=eng+pol`), 8 benign and 8 planted-credential pages, each as a text-layer PDF, a scanned PDF, a
+DOCX and a PNG:
+- benign: 0 of 32 extracted texts refused (labelled sha256 digests, commit ids, UUIDs, invoices, URLs, paths,
+  Polish prose with diacritics);
+- planted: 28 of 32 refused. The 4 misses are one shape, an AWS-style access key id (`AKIA` + 16), in every class:
+  `secret_rule` has no rule for it. The preview probe's `parsers.prescan_text_secrets` does
+  (`aws_access_key`, `github_token`), the post-commit scan does not. OCR lost no other planted value.
 
 ## Wire
 

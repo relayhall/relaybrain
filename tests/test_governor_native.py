@@ -175,7 +175,7 @@ class Registration(unittest.TestCase):
 
     def test_19_is_registered_after_18_and_nothing_is_reserved(self):
         self.assertEqual(dict(migrations.RESERVED), {})   # 0024 (E854) registered at its approved bytes (P-2718)
-        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 29)))     # 0020_note_neighbourhood (E613) after it, 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments
+        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 38)))     # 0020_note_neighbourhood (E613) after it, 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments, 0030 provider kinds & digestion settings (ATT-B5)
         snapshot = json.loads((SQL_DIR / "schema-snapshots.json").read_text("utf-8"))["versions"]["19"]
         self.assertEqual(snapshot["file"], "0019_governor.sql")
         # The header is the approved text (it still says PROPOSAL: the bytes may not change); the registry says registered.

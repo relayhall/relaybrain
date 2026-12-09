@@ -66,5 +66,38 @@
       "license": "LGPL-2.1-only",
       "upstream_url": "https://www.gnu.org/software/libiconv/"
     }
+  },
+  "gpl_2_0_or_later_separate_process": {
+    "ffmpeg": {
+      "version": "7:5.1.9-0+deb12u1",
+      "license": "GPL-2.0-or-later",
+      "image": "relaybrain-digest",
+      "usage": "separate child process (execve) in the network-isolated digester container; never linked into Python or RelayBrain code",
+      "source_package": "ffmpeg",
+      "source_files": {
+        "ffmpeg_5.1.9.orig.tar.xz": "d9b593bb2ba93d4b50f74177e0cdcd41747e708596367deed0c30348a71dd176",
+        "ffmpeg_5.1.9-0+deb12u1.debian.tar.xz": "71b20472ecd2764bc98e3229d34c0f7c8dcfe4a6cbacc23fd5604c23bac04632",
+        "ffmpeg_5.1.9-0+deb12u1.dsc": "055f82fca9a92f1d47216be2c2488d09373c7ca154806fbc36b0127c191d5104"
+      },
+      "upstream_url": "https://security.debian.org/debian-security/pool/updates/main/f/ffmpeg/",
+      "obtain": "apt-get source ffmpeg=7:5.1.9-0+deb12u1 (Debian 12 bookworm, security archive), or the three files above"
+    }
+  },
+  "gateway_image": {
+    "image_pin": "nginx:1.27-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591",
+    "version": "1.27.4",
+    "license": "BSD-2-Clause",
+    "base_os": "Alpine Linux 3.21.3",
+    "package_inventory": "deployment/sbom/packages.gateway.json"
+  },
+  "base_layers": {
+    "statement": "docs/source-offer.md section 6",
+    "inventories": {
+      "relaybrain": "deployment/sbom/packages.relaybrain.json",
+      "relaybrain-digest": "deployment/sbom/packages.relaybrain-digest.json",
+      "pgvector": "deployment/sbom/packages.pgvector.json",
+      "gateway": "deployment/sbom/packages.gateway.json",
+      "llamacpp": "deployment/sbom/packages.llamacpp.json"
+    }
   }
 }

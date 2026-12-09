@@ -213,6 +213,8 @@ def calibrate_document_prescan() -> dict[str, object]:
         ("bearer-header", "Curl snippet:\nAuthorization: Bearer abcdefghijklmnopqrstuvwxyz123456\n"),
         ("rh-live-cred", "Config leak:\nrh_live_abcdef.ABCDEFGHIJKLMNOPQRSTUVWXYZ012345\n"),
         ("high-entropy-token", "Env dump:\napi_secret = aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0hJ3lN6qS9u\n"),
+        ("aws-access-key", "Env dump:\nAWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n"),
+        ("github-token-low-entropy", "Config leak:\nghp_" + "a" * 36 + "\n"),
     ]
 
     fp_names = [name for name, text in benign_extracted if digest_prescan.secret_rule(text) is not None]

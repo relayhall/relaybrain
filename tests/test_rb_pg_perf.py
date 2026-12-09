@@ -1,5 +1,7 @@
 """Performance, concurrency admission, and parity tests for RB-PG-PERF."""
 
+import unittest.mock as _s0b_mock
+from relaybrain.foundation.postgres import native as _s0b_native
 import asyncio
 import collections
 import contextlib
@@ -339,6 +341,7 @@ def _reference_list_and_group(notes_obj, index, scope, f, reader_full, r, *, cb_
 
 class RbPgPerfTests(unittest.TestCase):
     def setUp(self):
+        _s0b = _s0b_mock.patch.object(_s0b_native, "wire_catalog", lambda _source, _ids: {}); _s0b.start(); self.addCleanup(_s0b.stop)  # S0b: this fake checkout serves no compartment catalog read
         self.key = Ed25519PrivateKey.generate()
         self.samples = ChannelSamples(DEP, CHAIN, lambda: None)
         self.guardian = Guardian(None, {"k": self.key.public_key()}, "iss", "aud", "secret", channel_sink=self.samples)

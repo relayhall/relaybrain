@@ -70,9 +70,14 @@ def build(config_path, *, allow_synthetic_fixture=False):
             gov_cfg["documents"] = config["documents"]
         if isinstance(config.get("digester"), dict) and "digester" not in gov_cfg:
             gov_cfg["digester"] = config["digester"]
+        if isinstance(config.get("clamav"), dict) and "clamav" not in gov_cfg:
+            gov_cfg["clamav"] = config["clamav"]
         return application(service,Governor(control,guardian,service,kf[0] if kf else None,gov_cfg))
     if len(kf)!=1:raise ValueError("governor requires exactly one kf driver")
-    return application(service,Governor(control,guardian,service,kf[0],config["governor"]))
+    gov_cfg=dict(config["governor"])
+    if isinstance(config.get("clamav"), dict) and "clamav" not in gov_cfg:
+        gov_cfg["clamav"] = config["clamav"]
+    return application(service,Governor(control,guardian,service,kf[0],gov_cfg))
 
 def main():
     import argparse,uvicorn

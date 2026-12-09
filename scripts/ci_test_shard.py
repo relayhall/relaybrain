@@ -36,7 +36,9 @@ import unittest
 # re-measure with `--shard 1 --of 1 --durations 0`.
 WEIGHTS = {
     "test_0027_cutover_live": 12.0,
-    "test_0028_codemap_foundations_live": 12.0,  # CM-2a, estimated (two operator builds)
+    "test_0028_codemap_foundations_live": 12.0,
+    "test_0037_codemap_erasure_registry_live": 12.0,
+    "test_rm4_codemap_live": 1.0,
     "test_cm2a_codemap_foundations": 0.5,  # CM-2a, estimated
     "test_k8s_clock_provider": 0.2,
     "test_pg_lifecycle_standby": 4.0,
@@ -45,6 +47,21 @@ WEIGHTS = {
     "test_a2_boot_live": 204.0,  # D1 amendment A2, measured on the lane host (three checkpoint expiries)
     "test_association_link": 0.1,
     "test_association_recovery_live": 17.2,
+    "test_att_b6_transcription": 7.0,
+    "test_att_b6_transcription_live": 6.0,
+    "test_att_b7_erasure_and_quotas": 1.0,
+    "test_att_b7_live": 12.0,
+    "test_att_b8_large_media": 2.0,
+    "test_att_b8_large_media_live": 18.0,
+    "test_vault_import": 10.0,
+    "test_vault_import_live": 25.0,
+    "test_vault_parity": 10.0,
+    "test_vault_reverse": 10.0,
+    "test_vault_actb_live": 20.0,
+    "test_import_alias": 0.5,
+    "test_import_alias_live": 20.0,
+    "test_owner_only": 2.0,
+    "test_import_owner_only_live": 20.0,
     "test_audit": 10.8,
     "test_ci_shards": 5.3,
     "test_clock_collector": 0.1,
@@ -83,13 +100,16 @@ WEIGHTS = {
     "test_governor_nonproject": 0.6,
     "test_governor_native": 0.5,
     "test_governor_native_live": 14.0,
+    "test_governor_split": 12.0,
     "test_proposal_byte_length_live": 3.0,
     "test_ingest_live": 10.6,  # N5, measured on the lane host (CI-equivalent run, 3 shards)
     "test_ingest_text": 0.4,  # N5
     "test_inheritance_live": 0.2,
     "test_installer": 2.0,  # N6
     "test_installer_live": 6.0,  # N6, real PostgreSQL
+    "test_graph_neighbourhood_curators": 25.0,
     "test_kf_driver": 27.9,
+    "test_kf_legacy_areas": 15.0,
     "test_lifecycle": 3.4,
     "test_lifecycle_lapse_live": 104.0,  # measured on the lane host (3 tests, 103.7 s), not in the 922-test run above
     "test_lifecycle_projection_live": 1.6,
@@ -107,6 +127,8 @@ WEIGHTS = {
     "test_native_lock_tolerance": 0.4,
     "test_native_lock_tolerance_live": 21.5,
     "test_native_postgres": 0.1,
+    "test_note_neighbourhood_live": 12.0,
+    "test_notes_live": 18.0,
     "test_notes_reembedding_live": 2.5,
     "test_pg_service": 0.5,
     "test_reason_truth": 0.7,
@@ -119,8 +141,16 @@ WEIGHTS = {
     "test_startup_readiness_live": 37.0,  # measured on the lane host (6 tests, 37.04 s), not in the 922-test run above
     "test_store_roles_live": 0.4,
     "test_timing_harness": 3.5,  # D1-c + L-2 0440
+    "test_search_ratings": 20.0,
+    "test_semantic_query_live": 15.0,
+    "test_stats_door_live": 10.0,
     "test_vault_backlinks": 26.0,  # G2 backlinks and graph reads, measured on the lane host (27 tests)
+    "test_vault_notes": 12.0,
+    "test_vault_notes_live": 18.0,
     "test_vector_search_live": 117.7,
+    "test_e1188_codemap_onpath": 18.0,
+    "test_codemap_rm6_installer": 4.0,
+    "test_e1516_hardware_templates": 2.0,
 }
 DEFAULT_WEIGHT = 0.05
 WATCHDOG_SECONDS = 300

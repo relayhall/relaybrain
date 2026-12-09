@@ -210,13 +210,13 @@ class BasisKindBackfillLive(unittest.TestCase):
         self.assertEqual(hashlib.sha256(MIGRATION.read_bytes()).hexdigest(), APPROVED)
         for version in (19, 21, 22, 23, 24):
             self.assertEqual(migrations.registered_migration(version).sha256, migrations.REGISTRY[version][1])
-        top = 23 if self.mutant else 28     # a mutant is plain SQL without a ledger row
+        top = 23 if self.mutant else 37     # a mutant is plain SQL without a ledger row
         self.assertEqual(self.su.execute("SELECT max(version) FROM rb_migrations.applied").fetchone()[0], top)
         if not self.mutant:
             self.assertEqual((self.upgraded["applied"], self.upgraded["previous"], self.upgraded["version"]),
                              (["0024_governor_basis_kind.sql", "0025_lifecycle_schema_v2_group_spaces.sql",
-                               "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql"], 23, 28))
-            self.assertEqual(self.verified, {"version": 28, "verified": True})
+                               "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"], 23, 37))
+            self.assertEqual(self.verified, {"version": 37, "verified": True})
 
 
 if __name__ == "__main__":

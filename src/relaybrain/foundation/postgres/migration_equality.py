@@ -136,6 +136,11 @@ UNMEASURED_SCOPED_TABLES = ("rb_access.channel_samples",     # sql/0004_channel_
                             "rb_access.channel_logins",      # sql/0006_channel_capability.sql:2 (deployment_id :4)
                             "rb_access.native_logins",       # sql/0007_native_capabilities.sql:2 (deployment_id :3)
                             "rb_provider.configs",           # sql/0010_provider_configs.sql:12 (deployment_id :13)
+                            "rb_provider.digestion_settings", # sql/0030_provider_kinds_and_digestion_settings.sql (deployment_id)
+                            "rb_documents.large_media_chunks",  # sql/0031_erasure_extension_and_quotas.sql:67 (deployment_id :68)
+                            "rb_documents.quota_policies",      # sql/0031_erasure_extension_and_quotas.sql:111 (deployment_id :112)
+                            "rb_documents.project_quotas",      # sql/0031_erasure_extension_and_quotas.sql:123 (deployment_id :124)
+                            "rb_documents.account_daily_usage", # sql/0031_erasure_extension_and_quotas.sql:133 (deployment_id :134)
                             "rb_erasure.requests",           # sql/0014_erasure.sql:35 (deployment_id :36)
                             "rb_erasure.steps",              # sql/0014_erasure.sql:52 (deployment_id :53)
                             "rb_erasure.horizons",           # sql/0014_erasure.sql:68 (deployment_id :69)
@@ -150,7 +155,9 @@ UNMEASURED_SCOPED_TABLES = ("rb_access.channel_samples",     # sql/0004_channel_
                             "rb_governor.kf_proposals",                # sql/0027
                             "rb_archive.cutover_manifests",            # sql/0027
                             "rb_archive.legacy_sqlite_events",         # sql/0027
-                            "rb_archive.legacy_sqlite_write_proposals")
+                            "rb_archive.legacy_sqlite_write_proposals",
+                            "rb_import.sessions",            # sql/0033_vault_import_map.sql:48 (deployment_id :49)
+                            "rb_import.ref_map")             # sql/0033_vault_import_map.sql:164 (deployment_id :165)
 # The only members of SCOPED_WRITE_TABLES the import writes itself, so the only ones whose refusal baseline
 # is the plan's planned count rather than zero. Named explicitly rather than inferred from a defaulted
 # plan["counts"] lookup: that default was silent in two directions - a plan missing the planned count would
@@ -186,6 +193,7 @@ SCOPED_TABLE_CENSUS = ("rb_authority.principal_bindings", "rb_authority.group_bi
                        "rb_access.native_logins",                                               # sql/0007:2
                        "rb_lexical.entries",                                                    # sql/0008:4
                        "rb_provider.configs",                                                   # sql/0010:12
+                       "rb_provider.digestion_settings",                                        # sql/0030
                        "rb_model.processing_generations", "rb_model.vector_artifacts",          # sql/0011:13,60
                        "rb_model.generation_heads", "rb_model.rollback_preparations",           # sql/0011:80,94
                        "rb_content.revisions", "rb_model.chunks",                               # sql/0012:40,62
@@ -196,10 +204,13 @@ SCOPED_TABLE_CENSUS = ("rb_authority.principal_bindings", "rb_authority.group_bi
                        "rb_lexical.lexical_chunks",                                             # sql/0018:15
                        "rb_governor.proposals", "rb_governor.jti", "rb_governor.ledger",        # sql/0019:38,110,120
                        "rb_documents.documents", "rb_governor.document_proposals",              # sql/0022:50,88
+                       "rb_documents.large_media_chunks", "rb_documents.quota_policies",        # sql/0031:67,111
+                       "rb_documents.project_quotas", "rb_documents.account_daily_usage",       # sql/0031:123,133
                        "rb_authority.shared_writer_generations", "rb_authority.shared_writers",  # sql/0027
                        "rb_governor.kf_proposals",                                # sql/0027
                        "rb_archive.cutover_manifests", "rb_archive.legacy_sqlite_events",
-                       "rb_archive.legacy_sqlite_write_proposals")              # sql/0022:50,88
+                       "rb_archive.legacy_sqlite_write_proposals",              # sql/0022:50,88
+                       "rb_import.sessions", "rb_import.ref_map")               # sql/0033:48,164
 
 
 class MigrationRefused(ValueError):

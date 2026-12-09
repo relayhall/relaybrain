@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutation proof for `relaybrain install` (default store N6; the E787 re-review's blockers B1-B10).
 
-    python scripts/installer_mutation_proof.py [--live]
+    python scripts/installer_mutation_proof.py [--live] [--only NAME-PREFIX[,NAME-PREFIX...]]
 
 The control runs tests/test_installer.py unmutated: every test must pass. Each mutant then removes or weakens ONE
 guard in src/relaybrain/installer.py, the suite runs once, every expected test must be FAIL or ERROR, the `alone` test
@@ -9,6 +9,8 @@ must also be red when ONLY it runs, and the file is restored byte for byte (sha2
 before the next mutant. With --live (RB_TEST_PG_DSN set: a disposable server), the live control and every mutant
 with live expectations also run tests/test_installer_live.py; live-only mutants are skipped (and listed) without it.
 Exit 0 only when the control is green, every mutant is red where it must be, and every file is back.
+--only runs the control and only the mutants whose name starts with one of the given prefixes (e.g. `--only S1-` for
+the stand-alone design's slice S1, `embedder --adopt`).
 """
 import hashlib
 import json
@@ -25,6 +27,7 @@ CI = next(p for p in (ROOT / ".github" / "workflows" / "ci.yml", ROOT / ".gitea"
 PG_HBA = ROOT / "deployment" / "dev-pg" / "pg_hba.dev-pg.conf"
 GOVERNOR = ROOT / "src" / "relaybrain" / "governor.py"
 T = "test_installer."
+A = "test_installer_adopt."
 G = "test_dd2_governor_documents."
 # A replacement is (old, new) in the installer, or (file, old, new) in another file; every touched file is restored.
 
@@ -458,6 +461,65 @@ MUTANTS = (
      ((HARNESS, "                    if (saw_unavailable or ever_synchronized) and not synced:\n",
        "                    if False:\n"),),
      {T + "HarnessClockdPath.test_live_clock_soak_retries_bounded_transient_clockd_unavailable_and_fails_closed"}),
+    # Stand-alone design v0.2 G4, slice S1: `embedder --adopt` on a hand-built host-units estate.
+    ("S1-state-file", "--adopt runs on an estate that has install-state.json",
+     (('    _require(not os.path.lexists(estate.entry(STATE_FILE)),\n             "--adopt is for a hand-built estate;',
+       '    _require(True,\n             "--adopt is for a hand-built estate;'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_an_installer_built_estate_is_refused"}),
+    ("S1-writable", "--adopt reads a group- or other-writable configuration",
+     (('    _require(not info.st_mode & 0o022, "--adopt: %s is group- or other-writable" % rel)\n', ""),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_a_missing_or_linked_or_writable_configuration_is_refused"}),
+    ("S1-owner", "--adopt takes the PUID from a root-owned configuration",
+     (('    _require(owner[0] != 0, "--adopt: config/api.json belongs to root', '    _require(True, "--adopt: config/api.json belongs to root'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_a_root_owned_or_split_ownership_configuration_is_refused"}),
+    ("S1-deployment", "--adopt accepts an ingest configuration of another deployment",
+     (('    _require(type(ingest_dep) is dict and ingest_dep.get("id") == deployment,', '    _require(type(ingest_dep) is dict,'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_each_inconsistent_configuration_is_refused_by_name"}),
+    ("S1-cas", "--adopt accepts two content stores",
+     (('    _require(type(cas) is str and cas.startswith("/") and ingest.get("cas") == cas,',
+       '    _require(type(cas) is str and cas.startswith("/"),'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_each_inconsistent_configuration_is_refused_by_name"}),
+    ("S1-drivers", "--adopt carries a test-fixture driver into the configuration",
+     (('ADOPT_DRIVER_TYPES = ("lexical", "vector", "keyword-only", "kf")', 'ADOPT_DRIVER_TYPES = ("lexical", "vector", "keyword-only", "kf", "qdrant-fixture")'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_each_inconsistent_configuration_is_refused_by_name"}),
+    ("S1-other-embedder", "--adopt replaces an embedder already configured elsewhere",
+     (('    _require(existing is None or (type(existing) is dict and existing.get("endpoint") == endpoint),',
+       '    _require(True,'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_each_inconsistent_configuration_is_refused_by_name"}),
+    ("S1-beside-kf", "the vector driver replaces the drivers instead of going in beside kf",
+     (('    if type(drivers) is not list or not drivers:\n        return [{"type": "lexical"}, vector]\n',
+       '    if True:\n        return [{"type": "lexical"}, vector]\n'),),
+     {A + "AdoptTurnsTheEmbedderOnBesideTheFabric.test_the_vector_driver_goes_in_beside_kf_and_nothing_else_in_the_configuration_changes",
+      A + "DriverMerge.test_table"}),
+    ("S1-backup", "the configuration as it was is not kept beside it",
+     (('            _adopt_backup(estate, "config/api.json", owner)\n', ""),),
+     {A + "AdoptTurnsTheEmbedderOnBesideTheFabric.test_the_configuration_as_it_was_is_kept_beside_it"}),
+    ("S1-api-unit", "an adopted estate restarts the installer's unit name instead of its own API unit",
+     (('        runner(["systemctl", "try-restart", state.get("api_unit") or HOST_UNITS[0]], timeout=120)',
+       '        runner(["systemctl", "try-restart", HOST_UNITS[0]], timeout=120)'),),
+     {A + "AdoptTurnsTheEmbedderOnBesideTheFabric.test_the_steps_run_in_order_with_the_estates_own_units_venv_owner_and_ingest_configuration"}),
+    ("S1-ingest-unit", "an adopted estate never restarts its ingest unit",
+     (('        runner(["systemctl", "try-restart", state["ingest_unit"]], timeout=120)\n', ""),),
+     {A + "AdoptTurnsTheEmbedderOnBesideTheFabric.test_the_steps_run_in_order_with_the_estates_own_units_venv_owner_and_ingest_configuration"}),
+    ("S1-embedder-unit", "the embedder unit is not restarted on the new TLS files before activation",
+     (('                runner(["systemctl", "restart", state["embedder_unit"]], timeout=120)\n', "                pass\n"),),
+     {A + "AdoptTurnsTheEmbedderOnBesideTheFabric.test_the_steps_run_in_order_with_the_estates_own_units_venv_owner_and_ingest_configuration"}),
+    ("S1-ingest-path", "activation reads config/ingest.json instead of the adopted ingest configuration",
+     (('else str(estate.path(_ingest_rel(state))),', 'else str(estate.root / "config" / "ingest.json"),'),),
+     {A + "AdoptTurnsTheEmbedderOnBesideTheFabric.test_a_named_ingest_configuration_is_the_one_read_and_written"}),
+    ("S1-parity", "an adoption proceeds without a passing parity check",
+     (('    _require(not adopted or (parity_status == "passed" and runner is not None),', '    _require(True,'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_a_pin_without_a_passing_parity_check_changes_no_configuration"}),
+    ("S1-no-state", "an adoption writes install-state.json",
+     (('        def persist(st):\n            estate.write_json(ADOPTION_FILE, st, 0o600)\n',
+       '        def persist(st):\n            estate.write_json(STATE_FILE, st, 0o600)\n'),),
+     {A + "AdoptTurnsTheEmbedderOnBesideTheFabric.test_no_install_state_is_written_and_the_adoption_is_recorded"}),
+    ("S1-unit-value", "the unit renders a value that breaks its command line",
+     (('        _require(type(value) is str and _UNIT_VALUE.fullmatch(value) is not None,', '        _require(type(value) is str,'),),
+     {A + "EmbedderUnitTemplate.test_values_that_could_break_the_command_line_are_refused"}),
+    ("S1-flags", "adopt-only flags are accepted on an installer-built estate",
+     (('            _require(getattr(args, flag, None) is None, "--%s is used only with --adopt"', '            _require(True, "--%s is used only with --adopt"'),),
+     {A + "AdoptRefusesWhatItCannotVerify.test_adopt_flags_without_adopt_are_refused"}),
 )
 
 
@@ -477,12 +539,15 @@ def run(tests, env=None):
 
 def main():
     live = "--live" in sys.argv[1:]
+    only = None
+    if "--only" in sys.argv[1:]:
+        only = tuple(p for p in sys.argv[sys.argv.index("--only") + 1].split(",") if p)
     if live and not os.environ.get("RB_TEST_PG_DSN"):
         raise SystemExit("--live needs RB_TEST_PG_DSN (a disposable PostgreSQL 16 + pgvector)")
     files = (SOURCE, HARNESS, CI, PG_HBA, GOVERNOR)
     originals = {path: path.read_bytes() for path in files}
     digests = {path: hashlib.sha256(data).hexdigest() for path, data in originals.items()}
-    control = run(["test_installer", "test_dd2_governor_documents"])
+    control = run(["test_installer", "test_installer_adopt", "test_dd2_governor_documents"])
     print("control", json.dumps(control))
     ok = control["exit"] == 0 and not control["red"] and control["skipped"] == 0
     if live:
@@ -493,6 +558,8 @@ def main():
     for entry in MUTANTS:
         name, what, replacements, expected = entry[:4]
         live_expected = entry[4] if len(entry) > 4 else set()
+        if only is not None and not name.startswith(only):
+            continue
         if not expected and not live:
             print(json.dumps({"mutant": name, "skipped": "live-only mutant; run with --live"}))
             continue

@@ -327,3 +327,51 @@ def select_default(*, mm4_slice2_held: object, pin: object = None, config: objec
     if reasons:
         return Selection(BGE_M3_1024, tuple(reasons))
     return Selection(EMBEDDINGGEMMA2_768, ())
+
+
+LLAMACPP_IMAGE = "ghcr.io/ggml-org/llama.cpp:server@sha256:472fde764c6c0d48d76f6563aeef68fedb7bb3514b2e2b5b71997cae26412ccb"
+
+# Pinned MIT-licensed gpustack/bge-m3-GGUF (Q8_0, CLS pooling enforced by runtime args; E1119, E1121).
+DEFAULT_BGE_M3_PIN_DOCUMENT = {
+    "pin_schema": 1,
+    "profile": BGE_M3_1024,
+    "model_id": "gpustack/bge-m3-GGUF",
+    "tokenizer": "BAAI/bge-m3",
+    "tokenizer_version": "2d48f1737679ad900d5c26c5aad5410e9c70fdca",
+    "runtime": {"name": "llama.cpp", "version": "b12826"},
+    "weights": {
+        "source": "https://huggingface.co/gpustack/bge-m3-GGUF/resolve/2d48f1737679ad900d5c26c5aad5410e9c70fdca/bge-m3-Q8_0.gguf",
+        "sha256": "950f4a8e5e19477a6d3c26d2f162233c20002c601f75e4b002e3239997821167",
+        "format": "gguf",
+        "dtype": "q8_0",
+        "size_bytes": 634553760,
+    },
+    "licence": {"terms": ["MIT"]},
+}
+
+
+def default_bge_m3_pin() -> RuntimePin:
+    """Validated RuntimePin for the turnkey MIT-licensed bge-m3 GGUF default (E1119, E1121)."""
+    return parse_pin(DEFAULT_BGE_M3_PIN_DOCUMENT)
+
+
+def verify_turnkey_parity(pin: RuntimePin, config: dict, parity_report: object) -> tuple[str, ...]:
+    """Gate default embedder activation on parity check passing (E1121). Returns empty tuple iff passed."""
+    from .embedder_parity import verify_report
+    reasons = []
+    if type(pin) is not RuntimePin:
+        reasons.append("pin-invalid")
+        return tuple(reasons)
+    if type(config) is not dict or not pin_matches_config(pin, config):
+        reasons.append("config-not-of-pin")
+    if parity_report is None:
+        reasons.append("parity-missing")
+        return tuple(reasons)
+    problems = verify_report(parity_report)
+    if problems:
+        reasons.extend("parity:" + p for p in problems)
+    elif type(config) is dict and parity_report.get("config_fingerprint") != fingerprint(config):
+        reasons.append("parity-not-of-config")
+    elif parity_report.get("profile") != pin.profile:
+        reasons.append("parity-not-of-profile")
+    return tuple(reasons)

@@ -22,7 +22,7 @@ RESOLVE_SQL = """WITH tick AS MATERIALIZED (
 ), ids AS (
  SELECT DISTINCT c.id
  FROM eligible e CROSS JOIN op
- JOIN rb_authority.compartments c ON c.deployment_id=e.id AND c.state='active'
+ JOIN rb_authority.compartments c ON c.deployment_id=e.id AND c.state='active' AND c.kind<>'repository'
  JOIN rb_authority.compartment_grants g ON g.deployment_id=e.id AND g.compartment_id=c.id AND g.operation=op.val
  WHERE (g.subject_type='user' AND g.subject_id=e.principal_id)
  OR (g.subject_type='group' AND EXISTS (

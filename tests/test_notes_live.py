@@ -89,7 +89,7 @@ class NotesDatabase(pg_live.OperatorDatabase):
     # apply(), after the migrations.
     PROVISIONING = tuple(n for n in pg_live.STORE_PROVISIONING
                          if n not in ("provision-notes.sql", "provision-ingest.sql", "provision-governor.sql",
-                                      "provision-neighbourhood.sql", "provision-cutover.sql") + pg_live.DOCUMENTS_PROVISIONING)
+                                      "provision-neighbourhood.sql", "provision-cutover.sql", "provision-native-notes-stats.sql") + pg_live.DOCUMENTS_PROVISIONING)
 
     def __init__(self, prefix):
         from relaybrain.foundation.postgres import migrations
@@ -117,7 +117,7 @@ class NotesDatabase(pg_live.OperatorDatabase):
                 owner.execute(proposal_text())
         self.superuser_script_at(PROVISIONING)
         if self.via_runner:       # the runner applied 0018-0023 after 0017: their provisioning, as pg_live.STORE_PROVISIONING orders it
-            for name in ("provision-neighbourhood.sql", "provision-ingest.sql", "provision-governor.sql") + pg_live.DOCUMENTS_PROVISIONING + ("provision-cutover.sql",):
+            for name in ("provision-neighbourhood.sql", "provision-ingest.sql", "provision-governor.sql") + pg_live.DOCUMENTS_PROVISIONING + ("provision-cutover.sql", "provision-native-notes-stats.sql"):
                 self.superuser_script(name)
         try:      # after the runner: the snapshot of the installed base lists the extensions, and pageinspect is no part of it
             with self.connect(autocommit=True) as connection:
@@ -291,7 +291,8 @@ class NotesLive(unittest.TestCase):
                                                        "0024_governor_basis_kind.sql",
                                                        "0025_lifecycle_schema_v2_group_spaces.sql",
                                                        "0026_group_and_public_compartments.sql",
-                                                       "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql"])
+                                                       "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql",
+                  "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"])
         # The runner checked the version-17 snapshot when it applied the migration (before pageinspect was added).
 
     def test_replaying_the_proposal_is_refused_before_anything_changes(self):
@@ -888,7 +889,7 @@ class NotesLive(unittest.TestCase):
                                          (self.dep, ref)).fetchone(), ("topic:general", ""))   # a non-note keeps its category
         expected_steps = self.erasure.DOCUMENTS_STEPS if self.db.via_runner else self.erasure.NOTES_STEPS
         self.assertEqual(self.eraser().state(self.dep, request)["steps"], list(expected_steps))
-        tables = self.erasure.DOCUMENTS_AFFECTED_TABLES if self.db.via_runner else self.erasure.NOTES_AFFECTED_TABLES
+        tables = self.erasure.LARGE_MEDIA_AFFECTED_TABLES if self.db.via_runner else self.erasure.NOTES_AFFECTED_TABLES
         self.assertEqual(self.eraser().path(), (expected_steps, tables))
 
     # ---- least privilege -----------------------------------------------------------------------------------------------
@@ -932,6 +933,9 @@ class NotesLive(unittest.TestCase):
             "rb_governor.document_proposals": (["INSERT", "SELECT", "UPDATE"], {}),
             "rb_governor.jti": (["DELETE", "INSERT", "SELECT"], {}),
             "rb_documents.documents": (["INSERT", "SELECT"], {"UPDATE": sorted(["tombstoned", "review_paused", "released_sha256"])}),
+            "rb_documents.large_media_chunks": (["INSERT", "SELECT"], {}),
+            "rb_documents.quota_policies": (["SELECT"], {}),
+            "rb_documents.project_quotas": (["SELECT"], {}),
         } if self.db.via_runner else {}
         self.assertEqual(self.privileges(GOVERNOR), {
             **governor_state,
@@ -946,7 +950,10 @@ class NotesLive(unittest.TestCase):
                                                                         "updated_at", "tombstoned"])}),
             "rb_notes.links": (["INSERT", "SELECT"], {}),
         })
-        self.assertEqual(self.executes(GOVERNOR), (["rb_documents.erasure_open(uuid,text)",
+        self.assertEqual(self.executes(GOVERNOR), (["rb_documents.account_lifetime_used_bytes(uuid,text)",
+                                                    "rb_documents.erasure_open(uuid,text)",
+                                                    "rb_documents.large_media_manifest(uuid,text)",
+                                                    "rb_documents.project_used_bytes(uuid,text)",
                                                     "rb_governor.active_compartments(uuid)",
                                                     "rb_governor.append_event(uuid,jsonb)",
                                                     "rb_governor.compartment_meta(uuid,uuid)",
@@ -967,8 +974,24 @@ class NotesLive(unittest.TestCase):
         # Nobody else holds anything on rb_notes or runs its helpers, except the native login since 0020 (E613): USAGE on
         # rb_notes and EXECUTE on the two neighbourhood read functions (provision-neighbourhood.sql), never a table; the
         # erasure login also runs rb_erasure.path(). A mutant of 0017 is applied alone, without 0020.
-        reads = (["rb_notes.neighbourhood(uuid,uuid,text,uuid[],text[],text[],integer,integer,text,integer)",
-                  "rb_notes.note_references(uuid,uuid,text,uuid[],text[],text[],integer)"] if self.db.via_runner else [])
+        reads = (sorted([
+                  "rb_notes.native_backlinks(uuid,uuid,text,uuid[],text[],text[],text,integer)",
+                  "rb_notes.native_edges(uuid,uuid,text[],uuid[],text[],text[])",
+                  "rb_notes.native_estate_growth(uuid,uuid,text,integer,uuid,text,text)",
+                  "rb_notes.native_estate_stats(uuid,uuid)",
+                  "rb_notes.native_estate_stats_v3(uuid,uuid)",
+                  "rb_notes.native_links(uuid,uuid,text,uuid[],text[],text[],text,integer)",
+                  "rb_notes.native_list(uuid,uuid,uuid[],text[],text[],uuid,text,text,text,text,integer)",
+                  "rb_notes.native_list_clusters(uuid,uuid,uuid[],text[],text[],uuid,text,text,text,integer)",
+                  "rb_notes.native_list_clusters_paged(uuid,uuid,uuid[],text[],text[],uuid,text,text,text,text,text,text,integer,text,text,integer)",
+                  "rb_notes.native_list_galaxy(uuid,uuid,uuid[],text[],text[],uuid,text,text,text[])",
+                  "rb_notes.native_note_head(uuid,uuid,text,uuid[],text[],text[])",
+                  "rb_notes.native_own_growth(uuid,uuid,uuid[],text[],text[],text,integer,uuid,text,text)",
+                  "rb_notes.native_own_stats(uuid,uuid,uuid[],text[],text[])",
+                  "rb_notes.native_own_stats_v3(uuid,uuid,uuid[],text[],text[])",
+                  "rb_notes.neighbourhood(uuid,uuid,text,uuid[],text[],text[],integer,integer,text,integer)",
+                  "rb_notes.note_references(uuid,uuid,text,uuid[],text[],text[],integer)",
+                 ]) if self.db.via_runner else [])
         for login in OTHER_LOGINS:
             with self.subTest(login=login):
                 held = {t: v for t, v in self.privileges(login).items() if t.startswith("rb_notes.")}

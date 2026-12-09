@@ -35,7 +35,7 @@
       },
       {
         "name": "relaybrain:base-image",
-        "value": "python:3.12-slim-bookworm@sha256:e031123e3d85762b141ad1cbc56452ba69c6e722ebf2f042cc0dc86c47c0d8b3"
+        "value": "python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
       }
     ]
   },
@@ -963,6 +963,26 @@
       ]
     },
     {
+      "type": "data",
+      "bom-ref": "pkg:deb/debian/tesseract-ocr-pol@1:4.1.0-2?arch=all",
+      "name": "tesseract-ocr-pol",
+      "version": "1:4.1.0-2",
+      "purl": "pkg:deb/debian/tesseract-ocr-pol@1:4.1.0-2?arch=all&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime"
+        }
+      ]
+    },
+    {
       "type": "library",
       "bom-ref": "pkg:deb/debian/libtesseract5@5.3.0-2?arch=amd64",
       "name": "libtesseract5",
@@ -1059,6 +1079,110 @@
         {
           "name": "relaybrain:dependency-purpose",
           "value": "os-runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/et-xmlfile@2.0.0",
+      "name": "et-xmlfile",
+      "version": "2.0.0",
+      "purl": "pkg:pypi/et-xmlfile@2.0.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/openpyxl@3.1.5",
+      "name": "openpyxl",
+      "version": "3.1.5",
+      "purl": "pkg:pypi/openpyxl@3.1.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/python-pptx@1.0.2",
+      "name": "python-pptx",
+      "version": "1.0.2",
+      "purl": "pkg:pypi/python-pptx@1.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/xlsxwriter@3.3.5",
+      "name": "xlsxwriter",
+      "version": "3.3.5",
+      "purl": "pkg:pypi/xlsxwriter@3.3.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:deb/debian/ffmpeg@7:5.1.9-0+deb12u1?arch=amd64",
+      "name": "ffmpeg",
+      "version": "7:5.1.9-0+deb12u1",
+      "purl": "pkg:deb/debian/ffmpeg@7:5.1.9-0+deb12u1?arch=amd64&distro=debian-12",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-2.0-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "os-runtime-subprocess"
+        },
+        {
+          "name": "relaybrain:copyleft-exception",
+          "value": "separate-process-cli:ratified-2026-12-01-section-15-row-7"
         }
       ]
     }

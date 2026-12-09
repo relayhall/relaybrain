@@ -24,6 +24,8 @@ _BEARER = re.compile(r"Bearer +[A-Za-z0-9._~+/-]{16,}=*")
 # E140: the RelayHall credential shape rh_<env>_<key id>.<secret>, whatever its entropy (a dev or fixture
 # key can be low-entropy and still a credential).
 _RH_CREDENTIAL = re.compile(r"rh_[a-z]{2,8}_[A-Za-z0-9]{6,64}\.[A-Za-z0-9_-]{20,}")
+_AWS_KEY_RE = re.compile(r"(?<![0-9A-Z])(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])")
+_GITHUB_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}(?![A-Za-z0-9])")
 # E140: a bare 64-hex value (the Knowledge Fabric credential shape, and a sha256 digest's): refused unless
 # the block it stands in (its paragraph, list or table) marks digests, or it is a sha256sum line; a
 # credential label right before it refuses it even there. The digest vocabulary is matched as WORDS (r5): a
@@ -192,6 +194,7 @@ def _high_entropy_token(text):
 
 PRESCAN_RULES = (("pem", _PEM.search), ("jwt", _JWT.search), ("kf_credential", _KF_CREDENTIAL.search),
                  ("bearer", _BEARER.search), ("rh_credential", _RH_CREDENTIAL.search),
+                 ("aws_access_key", _AWS_KEY_RE.search), ("github_token", _GITHUB_TOKEN_RE.search),
                  ("bare_hex64", _bare_hex_credential), ("high_entropy", _high_entropy_token))
 
 

@@ -22,6 +22,7 @@ What this installer does NOT do, and says so where it applies:
 import argparse
 import base64
 import errno
+import getpass
 import hashlib
 import ipaddress
 import json
@@ -65,6 +66,9 @@ LIFECYCLE_SERVICE = "relaybrain-lifecycle"
 INGEST_SERVICE = "relaybrain-ingest"
 DIGEST_SERVICE = "relaybrain-digest"
 GATEWAY_SERVICE = "relaybrain-gateway"
+EMBEDDER_SERVICE = "relaybrain-embedder"
+EMBEDDER_PORT = 8081
+LLAMACPP_IMAGE = embedding_models.LLAMACPP_IMAGE
 INTERNAL_NETWORK = "relaybrain-internal"
 DATA_VOLUME = "relaybrain-data"
 DATA_MOUNT = "/var/lib/relaybrain"
@@ -83,6 +87,36 @@ DIGEST_USER = "%d:%d" % (DIGEST_UID, DIGEST_GID)
 DIGEST_UID_BASE = 64100
 DIGEST_SLOTS = 3
 DIGEST_UNIT = "relaybrain-digest.service"
+# CodeMap RM-6 (--with-codemap optional extension, Q1=A..Q6=A)
+CODEMAP_SERVICE = "codemap-service"
+CODEMAP_WORKER_SERVICE = "codemap-worker"
+CODEMAP_QDRANT_SERVICE = "codemap-qdrant"
+CODEMAP_QDRANT_IMAGE = "qdrant/qdrant:v1.18.3@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286"
+CODEMAP_QDRANT_PORT = 6333
+CODEMAP_QDRANT_NOFILE = 65536
+CODEMAP_QDRANT_VOLUME = "relaybrain-codemap-qdrant"
+CODEMAP_QDRANT_MOUNT = "/qdrant/storage"
+CODEMAP_SOCK_VOLUME = "relaybrain-codemap-sock"
+CODEMAP_WORKER_SOCKET_DIR = "/run/relaybrain-codemap-worker"
+CODEMAP_GUARDIAN_VOLUME = "relaybrain-codemap-guardian"
+CODEMAP_GUARDIAN_SOCKET_DIR = "/run/relaybrain-codemap"
+CODEMAP_MIRRORS_VOLUME = "relaybrain-codemap-mirrors"
+CODEMAP_MIRRORS_MOUNT = "/var/lib/relaybrain-codemap/mirrors"
+CODEMAP_MIRRORS_QUOTA_BYTES = 20 * (1024 ** 3)
+CODEMAP_FORGE_CREDS_DIR = "forge-credentials"
+CODEMAP_FORGE_CREDS_MOUNT = "/etc/relaybrain-codemap/forge-credentials"
+CODEMAP_FORGE_CRED_NAME_RE = re.compile(r"^forge/[a-z0-9][a-z0-9._-]{0,62}$")
+CODEMAP_SUPERVISOR_UID = CODEMAP_SUPERVISOR_GID = 0
+CODEMAP_SUPERVISOR_USER = "%d:%d" % (CODEMAP_SUPERVISOR_UID, CODEMAP_SUPERVISOR_GID)
+CODEMAP_UID_BASE = 64200
+CODEMAP_EXTRACT_SLOTS = 1
+CODEMAP_SERVICE_UNIT = "relaybrain-codemap-service.service"
+CODEMAP_WORKER_UNIT = "relaybrain-codemap-worker.service"
+CODEMAP_WORKER_ACCOUNT = "relaybrain-codemap-worker"
+CODEMAP_IMAGE_BUILDS = (
+    ("relaybrain-codemap-service", "Dockerfile.service"),
+    ("relaybrain-codemap-worker", "Dockerfile.worker"),
+)
 SUPERUSER = "relaybrain_superuser"
 DATABASE = "relaybrain"
 CLOCKD_UNIT = "relaybrain-clockd.service"
@@ -109,7 +143,9 @@ SUPPORTED_ARCH = "amd64"
 # The provisioning files past migration 8, in the order docs/migration-runner.md "Roles past migration 8" gives.
 STORE_PROVISIONING = ("provision-store.sql", "provision-erasure.sql", "provision-notes.sql", "provision-neighbourhood.sql",
                       "provision-store-capabilities.sql", "provision-ingest.sql", "provision-governor.sql",
-                      "provision-documents.sql", "provision-documents-ingest.sql", "provision-cutover.sql")
+                      "provision-documents.sql", "provision-documents-ingest.sql", "provision-cutover.sql",
+                      "provision-native-notes-stats.sql")
+CODEMAP_BASE_PROVISIONING = "provision-codemap-base.sql"
 # Every login the provisioning files create, with the password file the installer writes for it.
 LOGIN_PASSWORD_FILES = (
     ("relaybrain_migration_owner", "migration.pw"),
@@ -123,6 +159,9 @@ LOGIN_PASSWORD_FILES = (
     ("relaybrain_governor_reader", "governor_reader.pw"),
     ("relaybrain_archive_auditor", "archive_auditor.pw"),
 )
+# The CodeMap login exists only when the --with-codemap extension is enabled (provision-codemap-base.sql creates it);
+# CodeMap is OFF by default, so neither its role, its password file nor its password sync is part of a base install.
+CODEMAP_LOGIN_PASSWORD_FILES = (("relaybrain_codemap", "codemap.pw"),)
 CAPABILITY_OWNER_ROLES = (
     "relaybrain_capability_owner",
     "relaybrain_channel_owner",
@@ -133,11 +172,32 @@ CAPABILITY_OWNER_ROLES = (
 ALL_STORE_ROLES = tuple(r for r, _f in LOGIN_PASSWORD_FILES) + CAPABILITY_OWNER_ROLES
 SUPERUSER_PASSWORD_FILE = "pg_superuser.pw"
 CHANNEL_SECRET_FILE = "channel.secret"
+EMBEDDER_SECRET_FILE = "embedder.pw"
+EMBEDDER_CA_FILE = "public/embedder-ca.pem"
+EMBEDDER_CERT_FILE = "tls/embedder.pem"
+EMBEDDER_KEY_FILE = "tls/embedder-key.pem"
+EMBEDDER_SECRET_REF = "secret-ref:relaybrain/embedder"
+# `embedder --adopt` (stand-alone design v0.2 G4, slice S1): a hand-built host-units estate has no install-state.json.
+# The adopted facts are recorded here instead, never in STATE_FILE (no other installer step runs on such an estate).
+ADOPTION_FILE = "embedder-adoption.json"
+# The copies of the two configuration files as they were before the first adopted write: the act-A way back.
+ADOPT_BACKUP_SUFFIX = ".pre-embedder"
+# The host unit template for the embedder of a host-units estate (rendered into the estate; installing it is the
+# operator's act).
+EMBEDDER_UNIT_TEMPLATE = "deployment/embedder/relaybrain-embedder.service"
+EMBEDDER_UNIT_RENDERED = "units/relaybrain-embedder.service"
+EMBEDDER_DEFAULT_THREADS = 8
+UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._-]{0,120}\.service")
+# The driver types `embedder --adopt` accepts in an existing config/api.json (runtime_pg._build_drivers); a test fixture
+# driver (qdrant-fixture) or an unknown type is refused, never carried into production.
+ADOPT_DRIVER_TYPES = ("lexical", "vector", "keyword-only", "kf")
 # The secret files each long-running container reads (its configuration names exactly these); a one-off `compose run`
 # that needs another (the migration runner, the owner bootstrap) mounts that one file for its own run only.
 API_SECRET_FILES = ("native.pw", "channel.pw", CHANNEL_SECRET_FILE)
 LIFECYCLE_SECRET_FILES = ("lifecycle.pw",)
 INGEST_SECRET_FILES = ("ingest.pw",)
+CODEMAP_HMAC_SECRET_FILE = "codemap_hmac.secret"
+CODEMAP_SECRET_FILES = ("codemap.pw", CODEMAP_HMAC_SECRET_FILE)
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 REGISTRATION_SCHEMA_V1 = "rh.knowledge-source.registration/1"
@@ -160,7 +220,9 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----")
 AIRGAP_SCHEMA = "relaybrain-airgap-bundle/1"
 AIRGAP_IMAGES = ("images/relaybrain-api.tar", "images/relaybrain-lifecycle.tar", "images/relaybrain-ingest.tar",
-                 "images/relaybrain-digest.tar", "images/pgvector.tar", "images/gateway.tar")
+                 "images/relaybrain-digest.tar", "images/pgvector.tar", "images/gateway.tar", "images/llamacpp.tar")
+CODEMAP_AIRGAP_IMAGES = ("images/relaybrain-codemap-service.tar", "images/relaybrain-codemap-worker.tar",
+                         "images/qdrant.tar")
 MAX_JSON_BYTES = 300 * 1024
 MAX_SNAPSHOT_BYTES = 12 * 1024 * 1024
 CHECKPOINT_WAIT_SECONDS = 300
@@ -195,7 +257,7 @@ ASSET_SOURCES = {
     "preflight_content_dir.py": "deployment/content-store/preflight_content_dir.py",
     "clock_probe.c": "scripts/clock_probe.c",
     **{"target-roles/" + name: "deployment/target-roles/" + name for name in (
-        "provision-vector.sql", "provision.sql", "bind-logins.sql", "canary.sql") + STORE_PROVISIONING},
+        "provision-vector.sql", "provision.sql", "bind-logins.sql", "canary.sql", CODEMAP_BASE_PROVISIONING) + STORE_PROVISIONING},
 }
 
 
@@ -211,6 +273,57 @@ def source_tree(path):
 def asset_bytes(source, name):
     _require(name in ASSET_SOURCES, "unknown installer asset " + repr(name))
     return read_regular(os.path.join(source, ASSET_SOURCES[name]), 4 << 20)
+
+
+CODEMAP_ASSET_PATHS = {
+    "dockerfile_service": "Dockerfile.service",
+    "dockerfile_worker": "Dockerfile.worker",
+    "migration_0001": "src/relaybrain_codemap/migrations/sql/0001_codemap_initial.sql",
+    "provision_codemap": "deployment/roles/provision-codemap.sql",
+    "unit_service": "deployment/systemd/relaybrain-codemap-service.service",
+    "unit_worker": "deployment/systemd/relaybrain-codemap-worker.service",
+}
+
+
+# CodeMap remains OFF by default unless `init --with-codemap` or `codemap-enable` is invoked explicitly (E1188).
+CODEMAP_ENABLE_PERMITTED = True
+
+
+def require_codemap_enable_permitted():
+    _require(CODEMAP_ENABLE_PERMITTED is True, "CodeMap enablement is disabled. Nothing was changed.")
+
+
+def codemap_enabled(state):
+    return bool((state.get("codemap") or {}).get("enabled"))
+
+
+def login_password_files(state):
+    """The logins whose passwords this estate syncs: the base set, plus the CodeMap login only when it is enabled."""
+    return LOGIN_PASSWORD_FILES + (CODEMAP_LOGIN_PASSWORD_FILES if codemap_enabled(state) else ())
+
+
+def store_roles(state):
+    """Every store role a restore must find: the base set, plus the CodeMap login only when it is enabled."""
+    return ALL_STORE_ROLES + (tuple(r for r, _f in CODEMAP_LOGIN_PASSWORD_FILES) if codemap_enabled(state) else ())
+
+
+def codemap_forbidden_uids(puid, cas_owner=None):
+    cas_uid = puid if cas_owner is None else cas_owner
+    return ",".join(str(u) for u in (puid, cas_uid, *(DIGEST_UID_BASE + slot for slot in range(DIGEST_SLOTS))))
+
+
+def codemap_source_tree(path):
+    """A relaybrain-codemap source tree: every deployment/migration file the extension needs is present."""
+    root = real_root(path, "--codemap-source-dir")
+    for rel in CODEMAP_ASSET_PATHS.values():
+        _require(os.path.isfile(root / rel) and not os.path.islink(root / rel),
+                 "--codemap-source-dir is not a relaybrain-codemap source tree (no %s)" % rel)
+    return str(root)
+
+
+def codemap_asset_bytes(source, name):
+    _require(name in CODEMAP_ASSET_PATHS, "unknown codemap asset " + repr(name))
+    return read_regular(os.path.join(source, CODEMAP_ASSET_PATHS[name]), 4 << 20)
 
 
 # ---------------------------------------------------------------------------------------------------- files (B10)
@@ -701,15 +814,71 @@ def _endpoint(url, what):
 
 # ---------------------------------------------------------------------------------------------------- bundles
 
-def build_registration_bundle(*, name, slug, endpoint, get_endpoint, certificate_pem, description=""):
-    """The two-way registration bundle, format /2 (D1 §3.5): the gateway certificate PEM next to its sha256."""
+def _build_knowledge_descriptor(state, base_endpoint=None, api_cfg=None):
+    """Build exact descriptor.knowledgeSource and writeEndpoint reflecting what this estate currently serves (E1119, E1120)."""
+    from .governor import DOC_ALLOWED_MEDIA_TYPES, DOC_DEFAULT_MAX_BYTES
+    read_only = bool(state.get("read_only"))
+    digester_chosen = bool(state.get("digester"))
+    cats = list((api_cfg or {}).get("categories") or declared_categories(["relaybrain:note"]))
+    for c in declared_categories(["relaybrain:note"]):
+        if c not in cats:
+            cats.append(c)
+    erasure_kinds = ["note", "document"] if (not read_only and digester_chosen) else ["note"]
+    ks = {
+        "protocol_version": 2,
+        "compartment_mode": "dynamic-opaque",
+        "classes": [{"key": "documents", "content": "mixed"}],
+        "compartments": [],
+        "categories": sorted(cats),
+        "notes": {
+            "protocol_version": 1,
+            "neighbourhood": True,
+            "links": True,
+            "list": True,
+            "backlinks": True,
+            "edges": True,
+        },
+        "erasure": {"protocol_version": 1, "kinds": erasure_kinds},
+    }
+    write_endpoint = None
+    if not read_only and base_endpoint:
+        write_endpoint = base_endpoint + "/knowledge/write"
+        if digester_chosen:
+            from .foundation.postgres.digestion_settings import default_settings, descriptor_digestion
+            doc_cfg = (api_cfg or {}).get("documents") or {}
+            digestion_cfg = default_settings()
+            digestion_cfg["ocr"]["enabled"] = bool(doc_cfg.get("ocr", True))
+            ks["write"] = {
+                "protocol_version": 1,
+                "kinds": ["note", "document"],
+                "door_revision": 2,
+                "document": {
+                    "maxBytes": int(doc_cfg.get("max_bytes", DOC_DEFAULT_MAX_BYTES)),
+                    "mediaTypes": sorted(DOC_ALLOWED_MEDIA_TYPES),
+                    "digestion": descriptor_digestion(digestion_cfg, layout="docling"),
+                },
+            }
+        else:
+            ks["write"] = {
+                "protocol_version": 1,
+                "kinds": ["note"],
+                "door_revision": 2,
+            }
+    return write_endpoint, ks
+
+
+def build_registration_bundle(*, name, slug, endpoint, get_endpoint, certificate_pem, description="",
+                              write_endpoint=None, descriptor_knowledge=None):
+    """The two-way registration bundle, format /2 (D1 §3.5, E1120): the gateway certificate PEM next to its sha256."""
     info = parse_certificate(certificate_pem)
+    ks = descriptor_knowledge if descriptor_knowledge is not None else {
+        "protocol_version": 2, "compartment_mode": "dynamic-opaque", "classes": [{"key": "notes", "content": "docs"}],
+        "compartments": [], "categories": list(declared_categories(["relaybrain:note"])),
+    }
     bundle = {
         "schema": REGISTRATION_SCHEMA_V2, "name": name, "slug": slug, "description": description,
-        "endpoint": endpoint, "getEndpoint": get_endpoint, "writeEndpoint": None,
-        "descriptor": {"options": [], "knowledgeSource": {
-            "protocol_version": 2, "compartment_mode": "dynamic-opaque", "classes": [{"key": "notes", "content": "docs"}],
-            "compartments": [], "categories": list(declared_categories(["relaybrain:note"]))}},
+        "endpoint": endpoint, "getEndpoint": get_endpoint, "writeEndpoint": write_endpoint,
+        "descriptor": {"options": [], "knowledgeSource": ks},
         "certificateSha256": info["sha256"], "certificatePem": certificate_pem,
     }
     return validate_registration_bundle(bundle)
@@ -813,11 +982,13 @@ def read_lifecycle_snapshot(raw, lifecycle_kid, lifecycle_pem, issuer, audience)
 
 # ---------------------------------------------------------------------------------------------------- air-gapped (B8, B10)
 
-def verify_airgap_bundle(bundle_dir, arch=SUPPORTED_ARCH):
+def verify_airgap_bundle(bundle_dir, arch=SUPPORTED_ARCH, *, with_codemap=False):
     """The prepared assets of an air-gapped install: manifest.json lists every file with its sha256; every path is a
     clean relative path to a regular file reached through no symbolic link, and every digest matches. The manifest
     is not signed (no publisher-trust rule exists yet), so it pins nothing on its own: the clock helper's digest
     still comes out of band."""
+    if with_codemap:
+        _require(arch == SUPPORTED_ARCH, "codemap air-gapped install supports %s only (refused %r)" % (SUPPORTED_ARCH, arch))
     root = real_root(bundle_dir, "air-gapped bundle")
     manifest = parse_json(read_regular(str(root / "manifest.json"), MAX_JSON_BYTES), "manifest.json")
     _require(type(manifest) is dict and set(manifest) == {"schema", "arch", "files"}, "manifest keys")
@@ -830,7 +1001,10 @@ def verify_airgap_bundle(bundle_dir, arch=SUPPORTED_ARCH):
         _require(type(digest) is str and HEX64.fullmatch(digest), "manifest digest for " + rel)
         target = _walk(root, parts)
         _require(sha256_file(str(target), 8 << 30) == digest, "sha256 mismatch: " + rel)
-    for required in AIRGAP_IMAGES + ("bin/clock_probe",):
+    required_files = AIRGAP_IMAGES + ("bin/clock_probe",)
+    if with_codemap:
+        required_files = required_files + CODEMAP_AIRGAP_IMAGES
+    for required in required_files:
         _require(required in files, "air-gapped bundle lacks " + required)
     return {rel: str(root / rel) for rel in files}
 
@@ -862,7 +1036,19 @@ def render_overlay(estate, state):
     digest_vols = [digest_sock_vol]
     if (state.get("digester") or {}).get("mode") == "pinned":
         digest_vols.append(bind(est + "/digester-models", "/opt/relaybrain/digester-models", True))
+    cm_on = codemap_enabled(state)
+    codemap_guardian_vol = {"type": "volume", "source": CODEMAP_GUARDIAN_VOLUME, "target": CODEMAP_GUARDIAN_SOCKET_DIR,
+                            "read_only": False, "volume": {"nocopy": True}}
+    api_extra_vols = [codemap_guardian_vol] if cm_on else []
     tmp = ["/tmp:rw,noexec,nosuid,size=16m,uid=%d,gid=%d,mode=0700" % (state["puid"], state["pgid"])]
+    embedder_enabled = ((state.get("embedder") or {}).get("mode") == "pinned"
+                        and (state.get("embedder") or {}).get("parity") == "passed")
+    api_secrets = API_SECRET_FILES if state.get("read_only") else API_SECRET_FILES + ("governor.pw", "governor.conninfo", "governor_reader.conninfo")
+    if embedder_enabled:
+        api_secrets = api_secrets + (EMBEDDER_SECRET_FILE,)
+    if cm_on:
+        api_secrets = api_secrets + (CODEMAP_HMAC_SECRET_FILE,)
+    ingest_secrets = INGEST_SECRET_FILES + ((EMBEDDER_SECRET_FILE,) if embedder_enabled else ())
     services = {
         PG_SERVICE: dict(hardening, **{
             "image": state["images"]["pg"], "pull_policy": "never", "restart": "unless-stopped",
@@ -887,14 +1073,15 @@ def render_overlay(estate, state):
             "image": "relaybrain-api:" + tag, "pull_policy": "never", "restart": "on-failure",
             "environment": {"PGSSLCERT": "/nonexistent/postgresql.crt", "PGSSLKEY": "/nonexistent/postgresql.key"},
             "volumes": [bind(est + "/config/api.json", "/run/relaybrain/config.json"), *shared,
-                        *secret_files(API_SECRET_FILES), data_vol, digest_sock_vol, bind(CLOCKD_SOCKET_DIR, CLOCKD_SOCKET_DIR), *lifecycle_volume],
+                        *secret_files(api_secrets),
+                        data_vol, digest_sock_vol, bind(CLOCKD_SOCKET_DIR, CLOCKD_SOCKET_DIR), *api_extra_vols, *lifecycle_volume],
             "tmpfs": tmp, "networks": [INTERNAL_NETWORK], "mem_limit": "512m", "cpus": 1, "pids_limit": 128,
             "ulimits": {"nofile": 4096}}),
         INGEST_SERVICE: dict(hardening, **{
             "image": "relaybrain-ingest:" + tag, "pull_policy": "never", "restart": "on-failure",
             "environment": {"PGSSLCERT": "/nonexistent/postgresql.crt", "PGSSLKEY": "/nonexistent/postgresql.key"},
             "volumes": [bind(est + "/config/ingest.json", "/run/relaybrain/config.json"), *shared,
-                        *secret_files(INGEST_SECRET_FILES), data_vol, digest_sock_vol],
+                        *secret_files(ingest_secrets), data_vol, digest_sock_vol],
             "tmpfs": tmp, "networks": [INTERNAL_NETWORK], "mem_limit": "512m", "cpus": 1, "pids_limit": 128,
             "ulimits": {"nofile": 2048}}),
         DIGEST_SERVICE: {
@@ -931,7 +1118,149 @@ def render_overlay(estate, state):
                 "/var/run:rw,noexec,nosuid,size=4m,uid=%d,gid=%d,mode=0700")],
             "networks": [INTERNAL_NETWORK, "core"], "mem_limit": "128m", "cpus": 0.5, "pids_limit": 64}),
     }
+    if (state.get("embedder") or {}).get("mode") == "pinned":
+        emb = state["embedder"]
+        emb_weights = emb["weights"]
+        accel = emb.get("accelerator", "cpu")
+        emb_threads = emb.get("threads", EMBEDDER_DEFAULT_THREADS)
+        emb_gpu_dev = emb.get("gpu_device") or "0"
+        emb_gpu_layers = emb.get("gpu_layers")
+        emb_start_period = emb.get("start_period_seconds") or (75 if accel == "cuda" else 10)
+        emb_mem = emb.get("memory") or ("4g" if accel == "cuda" else "2g")
+        emb_cpus = emb_threads if ("threads" in emb or accel == "cuda") else 2
+        emb_cmd = [
+            "--model", "/models/model.gguf",
+            "--embeddings",
+            "--pooling", "cls",
+            "--host", "0.0.0.0",
+            "--port", str(EMBEDDER_PORT),
+            "--ctx-size", "2048",
+            "--batch-size", "2048",
+            "--ubatch-size", "2048",
+        ]
+        if "threads" in emb or accel == "cuda":
+            emb_cmd += ["--threads", str(emb_threads)]
+        if accel == "cuda":
+            emb_cmd += ["--n-gpu-layers", str(99 if emb_gpu_layers is None else emb_gpu_layers)]
+        emb_cmd += [
+            "--ssl-cert-file", "/run/relaybrain-embedder/server.pem",
+            "--ssl-key-file", "/run/relaybrain-embedder/server-key.pem",
+            "--api-key-file", "/run/relaybrain-embedder/api-key",
+        ]
+        emb_spec = {
+            "image": emb.get("image") or (state.get("images") or {}).get("llamacpp", LLAMACPP_IMAGE),
+            "pull_policy": "never",
+            "restart": "on-failure",
+            "command": emb_cmd,
+            "volumes": [
+                bind(emb_weights, "/models/model.gguf"),
+                bind(est + "/" + EMBEDDER_CERT_FILE, "/run/relaybrain-embedder/server.pem"),
+                bind(est + "/" + EMBEDDER_KEY_FILE, "/run/relaybrain-embedder/server-key.pem"),
+                bind(est + "/secrets/" + EMBEDDER_SECRET_FILE, "/run/relaybrain-embedder/api-key"),
+            ],
+            "tmpfs": ["/tmp:rw,noexec,nosuid,size=64m,uid=%d,gid=%d,mode=0700" % (state["puid"], state["pgid"])],
+            "networks": [INTERNAL_NETWORK],
+            "healthcheck": {"test": ["CMD", "curl", "-sf", "--cacert", "/run/relaybrain-embedder/server.pem",
+                                     "https://127.0.0.1:%d/health" % EMBEDDER_PORT],
+                            "interval": "30s", "timeout": "5s", "retries": 3,
+                            "start_period": "%ds" % emb_start_period},
+            "mem_limit": emb_mem,
+            "cpus": emb_cpus,
+            "pids_limit": 64,
+        }
+        if accel == "cuda":
+            dev_req = {"driver": "nvidia", "capabilities": ["gpu"]}
+            if emb_gpu_dev == "all":
+                dev_req["count"] = "all"
+            else:
+                dev_req["device_ids"] = [d for d in emb_gpu_dev.split(",") if d]
+            emb_spec["deploy"] = {"resources": {"reservations": {"devices": [dev_req]}}}
+        services[EMBEDDER_SERVICE] = dict(hardening, **emb_spec)
     volumes = {DATA_VOLUME: {}, DIGEST_SOCK_VOLUME: {}}
+    if cm_on:
+        cm_cfg = state["codemap"]
+        cm_tag = cm_cfg.get("image_tag") or tag
+        codemap_sock_vol = {"type": "volume", "source": CODEMAP_SOCK_VOLUME, "target": CODEMAP_WORKER_SOCKET_DIR,
+                            "read_only": False, "volume": {"nocopy": True}}
+        codemap_mirrors_vol = {"type": "volume", "source": CODEMAP_MIRRORS_VOLUME, "target": CODEMAP_MIRRORS_MOUNT,
+                               "read_only": False, "volume": {"nocopy": True}}
+        codemap_qdrant_vol = {"type": "volume", "source": CODEMAP_QDRANT_VOLUME, "target": CODEMAP_QDRANT_MOUNT,
+                              "read_only": False, "volume": {"nocopy": True}}
+        services[CODEMAP_QDRANT_SERVICE] = dict(hardening, **{
+            "image": (state.get("images") or {}).get("codemap_qdrant", CODEMAP_QDRANT_IMAGE),
+            "pull_policy": "never",
+            "restart": "unless-stopped",
+            "volumes": [codemap_qdrant_vol],
+            "tmpfs": tmp,
+            "networks": [INTERNAL_NETWORK],
+            "ulimits": {"nofile": {"soft": CODEMAP_QDRANT_NOFILE, "hard": CODEMAP_QDRANT_NOFILE}},
+            "mem_limit": "1g",
+            "pids_limit": 128,
+        })
+        services[CODEMAP_SERVICE] = dict(hardening, **{
+            "image": "relaybrain-codemap-service:" + cm_tag,
+            "pull_policy": "never",
+            "restart": "on-failure",
+            "command": ["codemap-service", "--config", "/run/relaybrain-codemap/config.json"],
+            "environment": {
+                "CODEMAP_ENABLED": "true",
+                "CODEMAP_ALLOWED_HOSTS": cm_cfg.get("allowed_hosts", ""),
+                "CODEMAP_WORKER_SOCKET": CODEMAP_WORKER_SOCKET_DIR + "/codemap-worker.sock",
+                "CODEMAP_GUARDIAN_SOCKET": CODEMAP_GUARDIAN_SOCKET_DIR + "/codemap-guardian.sock",
+                "CODEMAP_QDRANT_URL": "http://%s:%d" % (CODEMAP_QDRANT_SERVICE, CODEMAP_QDRANT_PORT),
+                "CODEMAP_DB_PASSWORD_FILE": est + "/secrets/codemap.pw",
+                "CODEMAP_GUARDIAN_HMAC_SECRET_FILE": est + "/secrets/" + CODEMAP_HMAC_SECRET_FILE,
+                "CODEMAP_ALLOWED_PEER_UIDS": str(state["puid"]),
+                "CODEMAP_DEPLOYMENT_ID": str(state.get("deployment_id") or ""),
+                "PGSSLCERT": "/nonexistent/postgresql.crt",
+                "PGSSLKEY": "/nonexistent/postgresql.key",
+            },
+            "volumes": [
+                bind(est + "/config/codemap.json", "/run/relaybrain-codemap/config.json"),
+                *shared,
+                *secret_files(CODEMAP_SECRET_FILES),
+                data_vol,
+                codemap_sock_vol,
+                codemap_guardian_vol,
+                codemap_mirrors_vol,
+                bind(est + "/" + CODEMAP_FORGE_CREDS_DIR, CODEMAP_FORGE_CREDS_MOUNT, True),
+            ],
+            "tmpfs": tmp,
+            "networks": [INTERNAL_NETWORK],
+            "mem_limit": "1g",
+            "pids_limit": 128,
+        })
+        services[CODEMAP_WORKER_SERVICE] = {
+            "image": "relaybrain-codemap-worker:" + cm_tag,
+            "pull_policy": "never",
+            "restart": "on-failure",
+            "user": CODEMAP_SUPERVISOR_USER,
+            "init": True,
+            "network_mode": "none",
+            "ipc": "none",
+            "read_only": True,
+            "security_opt": ["no-new-privileges:true"],
+            "cap_drop": ["ALL"],
+            "cap_add": ["SETUID", "SETGID"],
+            "pids_limit": 192,
+            "mem_limit": "3072m",
+            "environment": {
+                "CODEMAP_UID_BASE": str(CODEMAP_UID_BASE),
+                "CODEMAP_EXTRACT_SLOTS": str(CODEMAP_EXTRACT_SLOTS),
+                "CODEMAP_FORBIDDEN_UIDS": codemap_forbidden_uids(state["puid"]),
+                "CODEMAP_WORKER_SOCKET": CODEMAP_WORKER_SOCKET_DIR + "/codemap-worker.sock",
+                "CODEMAP_WORK_ROOT": "/work",
+            },
+            "tmpfs": [
+                "/work/0:rw,noexec,nosuid,nodev,size=512m,mode=0700,uid=%d,gid=%d"
+                % (CODEMAP_UID_BASE, CODEMAP_UID_BASE)
+            ],
+            "volumes": [codemap_sock_vol],
+        }
+        volumes[CODEMAP_SOCK_VOLUME] = {}
+        volumes[CODEMAP_GUARDIAN_VOLUME] = {}
+        volumes[CODEMAP_MIRRORS_VOLUME] = {}
+        volumes[CODEMAP_QDRANT_VOLUME] = {}
     if state.get("lifecycle_volume"):
         volumes["relayhall-lifecycle"] = {"external": True, "name": state["lifecycle_volume"]}
     doc = {
@@ -982,28 +1311,174 @@ def render_digest_unit(estate, state):
     return "\n".join(lines).encode("utf-8")
 
 
-def render_gateway_conf(upstream=API_SERVICE, listen_port=GATEWAY_PORT):
-    """Exactly /knowledge/search, /knowledge/get and /healthz (D1 §3, DS §9.4); everything else is 404.
+def render_codemap_service_unit(estate, state):
+    """Host-units systemd unit for relaybrain-codemap-service (--with-codemap extension, Q3=A)."""
+    est = str(estate)
+    cm = state.get("codemap") or {}
+    qdrant_url = cm.get("qdrant_url") or ("http://127.0.0.1:%d" % CODEMAP_QDRANT_PORT)
+    user = state.get("service_user") or str(state["puid"])
+    group = str(state["pgid"])
+    lines = [
+        "[Unit]",
+        "Description=RelayBrain CodeMap Service (--with-codemap extension)",
+        "After=network-online.target " + CODEMAP_WORKER_UNIT,
+        "Requires=" + CODEMAP_WORKER_UNIT,
+        "",
+        "[Service]",
+        "Type=simple",
+        "User=" + user,
+        "Group=" + group,
+        "SupplementaryGroups=" + CODEMAP_WORKER_ACCOUNT,
+        "NoNewPrivileges=yes",
+        "CapabilityBoundingSet=",
+        "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+        "PrivateTmp=yes",
+        "ProtectSystem=strict",
+        "ProtectHome=yes",
+        "InaccessiblePaths=%s/pgdata" % est,
+        "RuntimeDirectory=relaybrain-codemap",
+        "RuntimeDirectoryMode=0750",
+        "ReadWritePaths=%s/codemap-mirrors %s %s" % (est, CODEMAP_GUARDIAN_SOCKET_DIR, CODEMAP_WORKER_SOCKET_DIR),
+        "ReadOnlyPaths=%s/%s %s/secrets/codemap.pw %s/secrets/%s %s/config/codemap.json %s/public" % (
+            est, CODEMAP_FORGE_CREDS_DIR, est, est, CODEMAP_HMAC_SECRET_FILE, est, est),
+        "Environment=PGSSLCERT=/nonexistent/postgresql.crt",
+        "Environment=PGSSLKEY=/nonexistent/postgresql.key",
+        "Environment=CODEMAP_ENABLED=true",
+        "Environment=CODEMAP_ALLOWED_HOSTS=" + cm.get("allowed_hosts", ""),
+        "Environment=CODEMAP_WORKER_SOCKET=" + CODEMAP_WORKER_SOCKET_DIR + "/codemap-worker.sock",
+        "Environment=CODEMAP_GUARDIAN_SOCKET=" + CODEMAP_GUARDIAN_SOCKET_DIR + "/codemap-guardian.sock",
+        "Environment=CODEMAP_QDRANT_URL=" + qdrant_url,
+        "Environment=CODEMAP_DB_PASSWORD_FILE=%s/secrets/codemap.pw" % est,
+        "Environment=CODEMAP_GUARDIAN_HMAC_SECRET_FILE=%s/secrets/%s" % (est, CODEMAP_HMAC_SECRET_FILE),
+        "Environment=CODEMAP_ALLOWED_PEER_UIDS=%s" % str(state["puid"]),
+        "Environment=CODEMAP_DEPLOYMENT_ID=%s" % str(state.get("deployment_id") or ""),
+        "ExecStart=%s/bin/codemap-service --config %s/config/codemap.json" % (state["venv"], est),
+        "Restart=on-failure",
+        "RestartSec=2s",
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        "",
+    ]
+    return "\n".join(lines).encode("utf-8")
+
+
+def render_codemap_worker_unit(estate, state):
+    """Host-units systemd unit for relaybrain-codemap-worker (DD 7.3 parity, CODEMAP_UID_BASE=64200)."""
+    est = str(estate)
+    inaccessible = " ".join(["-/var/lib/relaybrain", "-/etc/relaybrain", "-/etc/relaybrain-codemap", "-/run/secrets"] + sorted({
+        est + "/pgdata", est + "/cas", est + "/staging", est + "/secrets", est + "/config",
+        est + "/" + CODEMAP_FORGE_CREDS_DIR, est + "/codemap-mirrors",
+    }))
+    lines = [
+        "[Unit]",
+        "Description=RelayBrain CodeMap Worker Supervisor (DD 7.3 sandbox)",
+        "After=network.target",
+        "",
+        "[Service]",
+        "Type=simple",
+        "User=" + CODEMAP_WORKER_ACCOUNT,
+        "Group=" + CODEMAP_WORKER_ACCOUNT,
+        "CapabilityBoundingSet=",
+        "NoNewPrivileges=yes",
+        "PrivateNetwork=yes",
+        "RestrictAddressFamilies=AF_UNIX",
+        "PrivateIPC=yes",
+        "PrivateTmp=yes",
+        "ProtectProc=invisible",
+        "ProcSubset=pid",
+        "ProtectSystem=strict",
+        "ProtectHome=yes",
+        "ProtectKernelTunables=yes",
+        "ProtectKernelModules=yes",
+        "LockPersonality=yes",
+        "SystemCallArchitectures=native",
+        "InaccessiblePaths=" + inaccessible,
+        "RuntimeDirectory=relaybrain-codemap-worker",
+        "RuntimeDirectoryMode=0711",
+        "TemporaryFileSystem=/var/lib/relaybrain-codemap-work:mode=0755,size=512m",
+        "ExecStartPre=+/usr/bin/install -d -m 0700 -o %s -g %s /var/lib/relaybrain-codemap-work/0" % (CODEMAP_WORKER_ACCOUNT, CODEMAP_WORKER_ACCOUNT),
+        "Delegate=yes",
+        "Environment=CODEMAP_UID_BASE=%d" % CODEMAP_UID_BASE,
+        "Environment=CODEMAP_EXTRACT_SLOTS=%d" % CODEMAP_EXTRACT_SLOTS,
+        "Environment=CODEMAP_WORKER_SOCKET=%s/codemap-worker.sock" % CODEMAP_WORKER_SOCKET_DIR,
+        "Environment=CODEMAP_WORK_ROOT=/var/lib/relaybrain-codemap-work",
+        "Environment=CODEMAP_FORBIDDEN_UIDS=" + codemap_forbidden_uids(state["puid"]),
+        "ExecStart=%s/bin/codemap-worker" % state["venv"],
+        "Restart=on-failure",
+        "RestartSec=2s",
+        "KillMode=control-group",
+        "TimeoutStopSec=15s",
+        "MemoryMax=3072M",
+        "TasksMax=192",
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        "",
+    ]
+    return "\n".join(lines).encode("utf-8")
+
+
+def render_gateway_conf(upstream=API_SERVICE, listen_port=GATEWAY_PORT, *, with_codemap=False):
+    """TLS reverse proxy for RelayBrain knowledge, notes, stats, write and document doors (E1120); everything else is 404.
 
     The upstream is a variable, resolved per request through Docker's embedded resolver when it is a name: the
     gateway starts at step 5, before the API exists (step 6a), and nginx refuses to start on an upstream name it cannot
     resolve at load (found by the clean-machine drill)."""
-    def location(path, method, read_timeout):
-        return ("  location = %s {\n    limit_except %s { deny all; }\n"
+    def location(path, method, read_timeout, *, max_body=None, body_timeout=None, send_timeout="5s", request_buffering=None):
+        extra = ""
+        if max_body is not None:
+            extra += "    client_max_body_size %s;\n" % max_body
+        if body_timeout is not None:
+            extra += "    client_body_timeout %s;\n" % body_timeout
+        if request_buffering is not None:
+            extra += "    proxy_request_buffering %s;\n" % request_buffering
+        return ("  location = %s {\n    limit_except %s { deny all; }\n%s"
                 "    proxy_pass http://$relaybrain_api:%d%s;\n    proxy_connect_timeout 2s;\n    proxy_read_timeout %s;\n"
-                "    proxy_send_timeout 5s;\n    proxy_buffering off;\n  }\n"
-                % (path, method, API_PORT, path, read_timeout))
+                "    proxy_send_timeout %s;\n    proxy_buffering off;\n  }\n"
+                % (path, method, extra, API_PORT, path, read_timeout, send_timeout))
     try:
         ipaddress.ip_address(upstream)
         resolver = ""
     except ValueError:
         resolver = "  resolver 127.0.0.11 valid=10s ipv6=off;\n  resolver_timeout 2s;\n"
+    routes = (
+        location("/knowledge/search", "POST", "9s")
+        + location("/knowledge/explain", "POST", "9s")
+        + location("/knowledge/get", "POST", "9s")
+        + location("/knowledge/stats", "POST", "9s")
+        + location("/knowledge/notes/list", "POST", "9s")
+        + location("/knowledge/notes/links", "POST", "9s")
+        + location("/knowledge/notes/backlinks", "POST", "9s")
+        + location("/knowledge/notes/neighbourhood", "POST", "9s")
+        + location("/knowledge/notes/edges", "POST", "9s")
+        + location("/knowledge/document/status", "POST", "9s")
+        + location("/knowledge/documents/resolve", "POST", "9s")
+        + location("/knowledge/write/propose", "POST", "15s", max_body="1m", body_timeout="15s", send_timeout="15s")
+        + location("/knowledge/write/preview", "POST", "15s", max_body="1m", body_timeout="15s", send_timeout="15s")
+        + location("/knowledge/write/commit", "POST", "15s", max_body="1m", body_timeout="15s", send_timeout="15s")
+        + location("/knowledge/write/document/propose", "PUT", "30s", max_body="17m", body_timeout="60s",
+                   send_timeout="30s", request_buffering="off")
+        + location("/knowledge/write/media/propose", "PUT", "900s", max_body="257m", body_timeout="900s",
+                   send_timeout="900s", request_buffering="off")
+        + (
+            location("/knowledge/codemap/status", "POST", "9s")
+            + location("/knowledge/codemap/search", "POST", "9s")
+            + location("/knowledge/codemap/neighborhood", "POST", "9s")
+            + location("/knowledge/codemap/path", "POST", "9s")
+            + location("/knowledge/codemap/file", "POST", "9s")
+            + location("/knowledge/codemap/discover", "POST", "15s")
+            + location("/knowledge/codemap/rebuild", "POST", "9s")
+            + location("/knowledge/codemap/sync-summary", "POST", "9s")
+            if with_codemap else ""
+        )
+        + location("/healthz", "GET", "3s")
+    )
     return ("server {\n  listen %d ssl;\n  ssl_certificate /run/relaybrain-gateway/server.pem;\n"
             "  ssl_certificate_key /run/relaybrain-gateway/server-key.pem;\n  ssl_protocols TLSv1.2 TLSv1.3;\n"
             "  client_max_body_size 64k;\n  client_body_timeout 5s;\n" % listen_port + resolver
             + "  set $relaybrain_api %s;\n" % upstream
-            + location("/knowledge/search", "POST", "9s") + location("/knowledge/get", "POST", "9s")
-            + location("/healthz", "GET", "3s") + "  location / { return 404; }\n}\n").encode("ascii")
+            + routes + "  location / { return 404; }\n}\n").encode("ascii")
 
 
 def render_unit(source, template_asset, replacements):
@@ -1068,21 +1543,34 @@ class Operations:
             self.run(["docker", "build", "--file", str(dockerfile), *(["--target", target] if target else []),
                       "--tag", name + ":" + self.state["image_tag"], str(source)], timeout=3600)
 
+    def build_codemap_images(self, codemap_source_dir):
+        source = Path(codemap_source_tree(codemap_source_dir))
+        cm_tag = (self.state.get("codemap") or {}).get("image_tag") or self.state["image_tag"]
+        for name, rel in CODEMAP_IMAGE_BUILDS:
+            dockerfile = source / rel
+            self.run(["docker", "build", "--file", str(dockerfile), "--tag", name + ":" + cm_tag, str(source)],
+                     timeout=3600)
+
     def prepare_volumes(self):
-        """solo-compose: owner and mode of the two named volumes before any service uses them (prepare_volumes), in a
-        one-off root run of the API image that mounts both and holds CAP_CHOWN only."""
+        """solo-compose: owner and mode of the named volumes before any service uses them (prepare_volumes), in a
+        one-off root run of the API image that mounts them and holds CAP_CHOWN only."""
+        extra = ["--with-codemap"] if codemap_enabled(self.state) else []
         self.compose("run", "--rm", "--no-deps", "--user", "0:0", "--cap-add", "CHOWN", "--entrypoint", "python",
                      API_SERVICE, "-I", "-m", "relaybrain.installer", "prepare-volumes", "--owner",
-                     "%d:%d" % self.owner(), timeout=600)
+                     "%d:%d" % self.owner(), *extra, timeout=600)
 
-    def load_images(self, files):
+    def load_images(self, files, *, with_codemap=False):
         """docker load, then each pinned image is found by its content digest: a loaded image keeps its index digest
         as its id on the containerd image store, while the name@digest reference is not restored (found by the
         air-gapped drill). An image that is not exactly the pinned content does not resolve, and the install refuses."""
-        for rel in AIRGAP_IMAGES:
+        images_to_load = AIRGAP_IMAGES + (CODEMAP_AIRGAP_IMAGES if with_codemap else ())
+        for rel in images_to_load:
             self.run(["docker", "load", "--input", files[rel]], timeout=1800)
         ids = {}
-        for key, ref in (("pg", PG_IMAGE), ("gateway", GATEWAY_IMAGE)):
+        pinned = [("pg", PG_IMAGE), ("gateway", GATEWAY_IMAGE), ("llamacpp", LLAMACPP_IMAGE)]
+        if with_codemap:
+            pinned.append(("codemap_qdrant", CODEMAP_QDRANT_IMAGE))
+        for key, ref in pinned:
             digest = ref.split("@", 1)[1]
             try:
                 ids[key] = self.image_id(digest)
@@ -1091,6 +1579,10 @@ class Operations:
             _require(ids[key] == digest, "the loaded %s image is not the pinned content %s" % (key, digest))
         for name in (API_SERVICE, LIFECYCLE_SERVICE, INGEST_SERVICE, DIGEST_SERVICE):
             self.image_id(name + ":" + self.state["image_tag"])
+        if with_codemap:
+            cm_tag = (self.state.get("codemap") or {}).get("image_tag") or self.state["image_tag"]
+            for name, _rel in CODEMAP_IMAGE_BUILDS:
+                self.image_id(name + ":" + cm_tag)
         return ids
 
     # PostgreSQL ---------------------------------------------------------------------------------------------
@@ -1128,7 +1620,7 @@ class Operations:
     def prepare_restore_store_sql(self):
         """Ensure pgvector and all cluster roles exist (for a fresh pgdata/) and drop any existing rb_* schemas cleanly
         before pg_restore recreates them with their owners and grants."""
-        roles_lit = ",".join("'" + r + "'" for r in ALL_STORE_ROLES)
+        roles_lit = ",".join("'" + r + "'" for r in store_roles(self.state))
         body = (
             "DO $r$ DECLARE r text; s text; BEGIN "
             "FOREACH r IN ARRAY ARRAY[" + roles_lit + "] LOOP "
@@ -1148,9 +1640,38 @@ class Operations:
         apply_sql(self.asset("target-roles/provision.sql"))
         for name in STORE_PROVISIONING:
             apply_sql(self.asset("target-roles/" + name))
+        if codemap_enabled(self.state):
+            apply_sql(self.asset("target-roles/" + CODEMAP_BASE_PROVISIONING))
+            cm_src = (self.state.get("codemap") or {}).get("source_dir")
+            if cm_src and os.path.isdir(cm_src):
+                apply_sql(codemap_asset_bytes(cm_src, "provision_codemap"))
         if sync_passwords:
-            apply_sql(self.password_sql(LOGIN_PASSWORD_FILES))
+            apply_sql(self.password_sql(login_password_files(self.state)))
         apply_sql(self.asset("target-roles/canary.sql"))
+
+    def provision_codemap_login(self):
+        """The CodeMap half of the store that needs no CodeMap source tree: provision-codemap-base.sql (the
+        relaybrain_codemap LOGIN role and its grants), its password file when absent, and its password."""
+        self.superuser_sql(self.asset("target-roles/" + CODEMAP_BASE_PROVISIONING))
+        for _role, filename in CODEMAP_LOGIN_PASSWORD_FILES:
+            rel = "secrets/" + filename
+            if not os.path.lexists(self.estate.path(rel)):
+                self.estate.write(rel, (new_token() + "\n").encode("ascii"), 0o600,
+                                  (self.state["puid"], self.state["pgid"]))
+        self.superuser_sql(self.password_sql(CODEMAP_LOGIN_PASSWORD_FILES))
+
+    def provision_codemap(self, codemap_source_dir):
+        """Run provision-codemap-base.sql, CodeMap 0001_codemap_initial.sql (as relaybrain_migration_owner), and provision-codemap.sql."""
+        self.provision_codemap_login()
+        source = codemap_source_tree(codemap_source_dir)
+        mig_sql = codemap_asset_bytes(source, "migration_0001")
+        wrapped = (b"BEGIN;\nSET LOCAL ROLE relaybrain_migration_owner;\n" + mig_sql +
+                   b"\nINSERT INTO rb_codemap.schema_migrations (version, name, sha256) VALUES "
+                   b"(1, '0001_codemap_initial.sql', '" +
+                   hashlib.sha256(mig_sql).hexdigest().encode("ascii") +
+                   b"') ON CONFLICT (version) DO NOTHING;\nCOMMIT;\n")
+        self.superuser_sql(wrapped)
+        self.superuser_sql(codemap_asset_bytes(source, "provision_codemap"))
 
     def migration_conninfo(self):
         return ("host=%s hostaddr=%s port=5432 dbname=%s user=relaybrain_migration_owner sslmode=verify-full "
@@ -1439,16 +1960,45 @@ def write_estate(estate, state, facts):
     # default numbers are ever written); the harness's accept step fills them.
     cas_path = (DATA_MOUNT + "/cas") if state["profile"] == "solo-compose" else (est + "/cas")
     staging_path = (DATA_MOUNT + "/staging") if state["profile"] == "solo-compose" else (est + "/staging")
-    docs_block = {"staging_dir": staging_path, "digester_socket": DIGEST_SOCKET_DIR + "/digest.sock"}
+    docs_block = {
+        "staging_dir": staging_path,
+        "digester_socket": DIGEST_SOCKET_DIR + "/digest.sock",
+        "enabled": (not bool(state.get("read_only"))) and bool(state.get("digester")),
+    }
+    logins_block = {
+        "native": {"user": "relaybrain_native", "password_file": est + "/secrets/native.pw"},
+        "channel": {"user": "relaybrain_channel", "password_file": est + "/secrets/channel.pw"},
+    }
+    if not state.get("read_only"):
+        from .foundation.postgres import deployment_config as _dc
+        gov_pw = estate.read("secrets/governor.pw").decode("ascii").rstrip("\r\n")
+        gov_r_pw = estate.read("secrets/governor_reader.pw").decode("ascii").rstrip("\r\n")
+        db_obj = _dc.Database(database["host"], database["hostaddr"], 5432, DATABASE, database["sslrootcert_file"], 3)
+        estate.write("secrets/governor.conninfo", (_dc.conninfo(db_obj, "relaybrain_governor", gov_pw, "relaybrain-pg-governor") + "\n").encode("ascii"), 0o600, owner)
+        estate.write("secrets/governor_reader.conninfo", (_dc.conninfo(db_obj, "relaybrain_governor_reader", gov_r_pw, "relaybrain-pg-governor-reader") + "\n").encode("ascii"), 0o600, owner)
+        logins_block["governor"] = {"user": "relaybrain_governor", "password_file": est + "/secrets/governor.pw"}
     api = {"schema_version": 1,
            "deployment": {"id": state["deployment_id"], "issuer": None, "audience": None, "chain": state["chain_id"]},
            "database": database,
-           "logins": {"native": {"user": "relaybrain_native", "password_file": est + "/secrets/native.pw"},
-                      "channel": {"user": "relaybrain_channel", "password_file": est + "/secrets/channel.pw"}},
+           "logins": logins_block,
            "channel_secret_file": est + "/secrets/" + CHANNEL_SECRET_FILE, "public_key_files": {}, "cas": cas_path,
-           "categories": ["relaybrain:note", "relaybrain:document", "relaybrain:document-text"],
+           "categories": list(declared_categories(["relaybrain:note"])),
            "documents": docs_block, "resources": {"replicas": 1, "database_budget": 32},
-           "clock": clock, "server": server, "startup_timeout": 5, "ready_wait": 3}
+           "clock": clock, "server": server, "startup_timeout": 5, "ready_wait": 3,
+           # Item 7 / E1126 Q2: the keyword-only entry is written at init, so the API answers a meaning search with
+           # the explicit keyword fallback from its first start; `embedder` replaces it with the vector driver.
+           "drivers": [{"type": "lexical"}, {"type": "keyword-only"}]}
+    if not state.get("read_only"):
+        api["governor"] = {
+            "target": "native",
+            "native": {
+                "write_conninfo_file": est + "/secrets/governor.conninfo",
+                "read_conninfo_file": est + "/secrets/governor_reader.conninfo",
+                "deployment_id": state["deployment_id"],
+                "cas_root": cas_path,
+                "private_markers": [],
+            },
+        }
     ingest_cfg = {"schema_version": 1, "deployment": {"id": state["deployment_id"], "issuer": None, "audience": None},
                   "database": database,
                   "login": {"user": "relaybrain_ingest", "password_file": est + "/secrets/ingest.pw"},
@@ -1463,6 +2013,72 @@ def write_estate(estate, state, facts):
     estate.write_json("config/api.json", api, 0o600, owner)
     estate.write_json("config/ingest.json", ingest_cfg, 0o600, owner)
     estate.write_json("config/lifecycle.json", lifecycle, 0o600, owner)
+    if codemap_enabled(state):
+        write_codemap_config(estate, state)
+
+
+def write_codemap_config(estate, state):
+    """Create sealed forge-credentials dir (0700), config/codemap.json (0600), and enable codemap in config/api.json."""
+    owner = (state["puid"], state["pgid"])
+    est = str(estate.root)
+    cm = state.get("codemap") or {}
+    estate.ensure_dir("secrets", 0o700, owner)
+    estate.ensure_dir(CODEMAP_FORGE_CREDS_DIR, 0o700, owner)
+    if state["profile"] == "host-units":
+        estate.ensure_dir("codemap-mirrors", 0o700, owner)
+    hmac_rel = "secrets/" + CODEMAP_HMAC_SECRET_FILE
+    hmac_path = estate.path(hmac_rel)
+    if os.path.lexists(hmac_path):
+        from .foundation.postgres.codemap_client import CodemapSecretInvalidError, parse_codemap_hmac_secret
+        try:
+            parse_codemap_hmac_secret(read_regular(str(hmac_path), 128), source=str(hmac_path))
+            estate.own(hmac_rel, 0o400, owner)
+        except CodemapSecretInvalidError:
+            estate.write(hmac_rel, (new_token() + "\n").encode("ascii"), 0o400, owner)
+    else:
+        estate.write(hmac_rel, (new_token() + "\n").encode("ascii"), 0o400, owner)
+    api = estate.read_json("config/api.json")
+    cas_path = (DATA_MOUNT + "/cas") if state["profile"] == "solo-compose" else (est + "/cas")
+    database = {"host": PG_SERVICE, "hostaddr": state["pg_address"], "port": 5432, "dbname": DATABASE,
+                "sslrootcert_file": est + "/postgres/ca-public/ca.pem", "connect_timeout": 3}
+    mirrors_dir = CODEMAP_MIRRORS_MOUNT if state["profile"] == "solo-compose" else (est + "/codemap-mirrors")
+    creds_dir = CODEMAP_FORGE_CREDS_MOUNT if state["profile"] == "solo-compose" else (est + "/" + CODEMAP_FORGE_CREDS_DIR)
+    qdrant_url = (
+        ("http://%s:%d" % (CODEMAP_QDRANT_SERVICE, CODEMAP_QDRANT_PORT))
+        if state["profile"] == "solo-compose"
+        else (cm.get("qdrant_url") or ("http://127.0.0.1:%d" % CODEMAP_QDRANT_PORT))
+    )
+    codemap_cfg = {
+        "schema_version": 1,
+        "deployment_id": state["deployment_id"],
+        "database": database,
+        "login": {"user": "relaybrain_codemap", "password_file": est + "/secrets/codemap.pw"},
+        "cas": cas_path,
+        "mirrors_dir": mirrors_dir,
+        "mirrors_quota_bytes": CODEMAP_MIRRORS_QUOTA_BYTES,
+        "forge_credentials_dir": creds_dir,
+        "worker_socket": CODEMAP_WORKER_SOCKET_DIR + "/codemap-worker.sock",
+        "guardian_socket": CODEMAP_GUARDIAN_SOCKET_DIR + "/codemap-guardian.sock",
+        "hmac_secret_file": est + "/secrets/" + CODEMAP_HMAC_SECRET_FILE,
+        "qdrant_url": qdrant_url,
+        "allowed_hosts": cm.get("allowed_hosts", ""),
+        "enabled": True,
+        "public_key_files": dict(api.get("public_key_files") or {}),
+        "order_issuer": (api.get("deployment") or {}).get("issuer", ""),
+        "order_audience": (api.get("deployment") or {}).get("audience", ""),
+    }
+    estate.write_json("config/codemap.json", codemap_cfg, 0o600, owner)
+    cats = list(api.get("categories") or [])
+    if "relaybrain:codemap" not in cats:
+        cats.append("relaybrain:codemap")
+    api["categories"] = cats
+    api["codemap"] = {
+        "enabled": True,
+        "guardian_socket": CODEMAP_GUARDIAN_SOCKET_DIR + "/codemap-guardian.sock",
+        "expected_supervisor_uid": state["puid"],
+        "hmac_secret_file": est + "/secrets/" + CODEMAP_HMAC_SECRET_FILE,
+    }
+    estate.write_json("config/api.json", api, 0o600, owner)
 
 
 def content_preflight(estate, runner, owner, source):
@@ -1560,6 +2176,8 @@ def refuse_existing_install(estate):
 
 
 def run_init(args, *, estate, probes, runner, output, systemd_dir="/etc/systemd/system", input_fn=None):
+    if getattr(args, "with_codemap", False):
+        require_codemap_enable_permitted()  # before anything is read, written or started
     refuse_existing_install(estate)
     facts = check_host(probes, args.profile, core_project=args.core_project, backend_service=args.backend_service,
                        service_user=args.service_user)
@@ -1572,14 +2190,28 @@ def run_init(args, *, estate, probes, runner, output, systemd_dir="/etc/systemd/
                if args.profile == "solo-compose" else {"group": False, "user": False})
     accepted = docker_group_consent(units=docker_group_units(source, args.profile), owner=owner, account=account,
                                     accept=args.accept_docker_group, input_fn=input_fn, output=output)
-    files = verify_airgap_bundle(args.bundle_dir) if args.air_gapped else None
+    with_codemap = bool(getattr(args, "with_codemap", False))
+    cm_source = None
+    if with_codemap:
+        _require(getattr(args, "codemap_source_dir", None) is not None,
+                 "--with-codemap requires --codemap-source-dir")
+        cm_source = codemap_source_tree(args.codemap_source_dir)
+    files = verify_airgap_bundle(args.bundle_dir, with_codemap=with_codemap) if args.air_gapped else None
     state = {"schema_version": 1, "step": "initialized", "profile": args.profile, "puid": owner[0], "pgid": owner[1],
              "daemon": facts["daemon"],
-             "core_project": args.core_project if args.profile == "solo-compose" else "relaybrain", "air_gapped": bool(args.air_gapped),
+             "core_project": args.core_project if args.profile == "solo-compose" else "relaybrain", "air_gapped": bool(args.air_gapped), "read_only": bool(getattr(args, "read_only", False)),
              "deployment_id": str(uuid.uuid4()), "chain_id": str(uuid.uuid4()), "subnet": args.subnet,
              "pg_address": _subnet_address(args.subnet), "image_tag": args.image_tag, "venv": check_venv(args.venv),
              "endpoint_host": args.endpoint_host, "source_dir": source, "docker_group_accepted": accepted,
              "service_account_created": {"group": False, "user": False}}
+    if with_codemap:
+        state["codemap"] = {
+            "enabled": True,
+            "source_dir": cm_source,
+            "image_tag": getattr(args, "codemap_image_tag", None) or args.image_tag,
+            "qdrant_url": getattr(args, "codemap_qdrant_url", None),
+            "allowed_hosts": getattr(args, "codemap_allowed_hosts", "") or "",
+        }
     if args.profile == "solo-compose":
         networks = facts["core_networks"]
         _require(args.core_network in networks if args.core_network else len(networks) == 1,
@@ -1612,14 +2244,18 @@ def run_init(args, *, estate, probes, runner, output, systemd_dir="/etc/systemd/
         state["primary"] = None  # taken from the running container below, or from --primary-* (checked equal)
     write_estate(estate, state, facts)
     estate.write("gateway/nginx.conf", render_gateway_conf(API_SERVICE if args.profile == "solo-compose"
-                                                            else "127.0.0.1"), 0o644, owner)
+                                                            else "127.0.0.1", with_codemap=with_codemap), 0o644, owner)
     content_preflight(estate, runner, owner, state["source_dir"])
     if args.profile == "solo-compose":
         if args.air_gapped:
-            state["images"] = ops.load_images(files)
+            state["images"] = ops.load_images(files, with_codemap=with_codemap)
         else:
-            state["images"] = {"pg": ops.pull_pinned(PG_IMAGE), "gateway": ops.pull_pinned(GATEWAY_IMAGE)}
+            state["images"] = {"pg": ops.pull_pinned(PG_IMAGE), "gateway": ops.pull_pinned(GATEWAY_IMAGE), "llamacpp": ops.pull_pinned(LLAMACPP_IMAGE)}
+            if with_codemap:
+                state["images"]["codemap_qdrant"] = ops.pull_pinned(CODEMAP_QDRANT_IMAGE)
             ops.build_images(state["source_dir"])
+            if with_codemap:
+                ops.build_codemap_images(cm_source)
         estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
         state["service_account_created"] = ensure_service_account(probes, runner, owner)
         save_state(estate, state)  # recorded before the unit starts, so --purge finds the account after any failure
@@ -1650,6 +2286,8 @@ def run_init(args, *, estate, probes, runner, output, systemd_dir="/etc/systemd/
         api["clock"]["primary"] = state["primary"]
         estate.write_json("config/api.json", api, 0o600, owner)
     verified = ops.provision()
+    if with_codemap:
+        ops.provision_codemap(cm_source)
     state["schema_version_applied"] = verified.get("version", verified.get("applied"))
     save_state(estate, state)
     output.write("Initialized: PostgreSQL started, roles provisioned, migrations verified. Next: relaybrain install "
@@ -1720,7 +2358,10 @@ def run_soak_clock(args, *, estate, runner, output):
     state = load_state(estate)
     require_step(state, "initialized", "clock-accepted")
     config = str(estate.root / "config")
+    accept_auto = bool(getattr(args, "accept_measured_bounds", False))
     argv = ["clock", "--api-config", config + "/api.json", "--out", config + "/clock-measurement.json", "--accept"]
+    if accept_auto:
+        argv.append("--accept-measured-bounds")
     if state["profile"] == "solo-compose":
         unit, max_poll, required = host_daemon_facts(state, runner)
         argv += ["--daemon-unit", unit, "--daemon-max-poll-seconds", str(max_poll)]
@@ -1730,7 +2371,7 @@ def run_soak_clock(args, *, estate, runner, output):
         output.flush()
     if args.duration is not None:
         argv += ["--duration", str(args.duration)]
-    harness(estate, state, runner, API_SERVICE, argv)
+    harness(estate, state, runner, API_SERVICE, argv, interactive=not accept_auto)
     accepted = estate.read_json("config/api.json").get("clock", {}).get("bounds")
     _require(type(accepted) is dict and accepted, "the clock bounds were not accepted; config/api.json is unchanged")
     state["step"] = "clock-accepted"
@@ -1775,11 +2416,14 @@ def run_register(args, *, estate, runner, output):
     estate.write("tls/gateway-key.pem", cert["key"], 0o600, owner)
     estate.write("tls/gateway.pem", cert["pem"], 0o644, owner)
     base = "https://%s:%d" % (host, GATEWAY_PORT)
+    api_cfg = estate.read_json("config/api.json") if os.path.lexists(estate.path("config/api.json")) else None
+    write_ep, ks_desc = _build_knowledge_descriptor(state, base_endpoint=base, api_cfg=api_cfg)
     bundle = build_registration_bundle(name=args.name, slug=args.slug, endpoint=base + "/knowledge/search",
-                                       get_endpoint=base + "/knowledge/get", certificate_pem=cert["pem"].decode("ascii"))
+                                       get_endpoint=base + "/knowledge/get", write_endpoint=write_ep,
+                                       descriptor_knowledge=ks_desc, certificate_pem=cert["pem"].decode("ascii"))
     estate.write_json("registration-bundle.json", bundle, 0o644)
     state.update(step="registered", endpoint_host=host, certificate_sha256=cert["sha256"],
-                 certificate_not_after=cert["not_after"], slug=args.slug, allowed_networks=allowed)
+                 certificate_not_after=cert["not_after"], slug=args.slug, bundle_name=args.name, allowed_networks=allowed)
     save_state(estate, state)
     ops = Operations(estate, state, runner, output=output)
     ops.compose("up", "--detach", "--no-deps", GATEWAY_SERVICE, timeout=600)
@@ -1872,7 +2516,9 @@ def run_apply_return(args, *, estate, runner, output):
     return state
 
 
-def prepare_volumes(owner, *, data_root=DATA_MOUNT, socket_root=DIGEST_SOCKET_DIR, chown=os.fchown):
+def prepare_volumes(owner, *, data_root=DATA_MOUNT, socket_root=DIGEST_SOCKET_DIR,
+                    codemap_sock_root=None, codemap_guardian_root=None,
+                    codemap_mirrors_root=None, codemap_qdrant_root=None, chown=os.fchown):
     """A fresh named volume is a root-owned 0755 directory, which the PUID cannot write and the digest supervisor
     refuses as its socket directory. Run by init as root in a one-off relaybrain-api container that mounts both volumes
     and holds CAP_CHOWN only (no CAP_DAC_OVERRIDE): relaybrain-data gets cas/ and staging/, each PUID:PGID 0700, and its
@@ -1882,15 +2528,25 @@ def prepare_volumes(owner, *, data_root=DATA_MOUNT, socket_root=DIGEST_SOCKET_DI
     Already prepared volumes are left as they are. Returns True when it changed anything."""
     socket_owner = (DIGEST_UID, DIGEST_GID)
     data, sock = real_root(data_root, "relaybrain-data volume"), real_root(socket_root, "digest socket volume")
+    targets = [(data, 0o700, owner), (sock, 0o711, socket_owner)]
+    if codemap_sock_root is not None:
+        targets.append((real_root(codemap_sock_root, "codemap socket volume"), 0o711,
+                        (CODEMAP_SUPERVISOR_UID, CODEMAP_SUPERVISOR_GID)))
+    if codemap_guardian_root is not None:
+        targets.append((real_root(codemap_guardian_root, "codemap guardian volume"), 0o750, owner))
+    if codemap_mirrors_root is not None:
+        targets.append((real_root(codemap_mirrors_root, "codemap mirrors volume"), 0o700, owner))
+    if codemap_qdrant_root is not None:
+        targets.append((real_root(codemap_qdrant_root, "codemap qdrant volume"), 0o700, owner))
     def done(path, mode, who):
         info = os.lstat(path)
         return (info.st_uid, info.st_gid) == tuple(who) and stat.S_IMODE(info.st_mode) == mode
-    if done(data, 0o700, owner) and done(sock, 0o711, socket_owner):
+    if all(done(path, mode, who) for path, mode, who in targets):
         return False
     volume = Estate(str(data), chown=chown)
     for rel in ("cas", "staging"):
         volume.ensure_dir(rel, 0o700, owner)
-    for root, mode, who in ((data, 0o700, owner), (sock, 0o711, socket_owner)):
+    for root, mode, who in targets:
         fd = open_nofollow(root, os.O_RDONLY | os.O_DIRECTORY)
         try:
             _require(stat.S_ISDIR(os.fstat(fd).st_mode), "not a directory: " + str(root))
@@ -1906,11 +2562,20 @@ def prepare_volumes_main(argv):
     refusal."""
     parser = argparse.ArgumentParser(prog="relaybrain-install prepare-volumes")
     parser.add_argument("--owner", required=True)
+    parser.add_argument("--with-codemap", action="store_true")
     args = parser.parse_args(argv)
     match = re.fullmatch(r"([1-9][0-9]{0,9}):([1-9][0-9]{0,9})", args.owner)
     try:
         _require(match is not None, "--owner must be the service user's UID:GID (not root)")
-        prepare_volumes((int(match.group(1)), int(match.group(2))))
+        cm_kwargs = {}
+        if args.with_codemap:
+            cm_kwargs = {
+                "codemap_sock_root": CODEMAP_WORKER_SOCKET_DIR,
+                "codemap_guardian_root": CODEMAP_GUARDIAN_SOCKET_DIR,
+                "codemap_mirrors_root": CODEMAP_MIRRORS_MOUNT,
+                "codemap_qdrant_root": CODEMAP_QDRANT_MOUNT,
+            }
+        prepare_volumes((int(match.group(1)), int(match.group(2))), **cm_kwargs)
     except InstallerRefused as error:
         sys.stderr.write("relaybrain install prepare-volumes: refused: %s\n" % error)
         return 3
@@ -1968,13 +2633,16 @@ def run_soak_lifecycle(args, *, estate, runner, output, probes=None, sleep=time.
     state = load_state(estate)
     require_step(state, "returned", "lifecycle-accepted")
     config = str(estate.root / "config")
+    accept_auto = bool(getattr(args, "accept_measured_bounds", False))
     argv = ["lifecycle", "--api-config", config + "/api.json", "--lifecycle-config", config + "/lifecycle.json",
             "--out", config + "/lifecycle-measurement.json", "--accept"]
+    if accept_auto:
+        argv.append("--accept-measured-bounds")
     if args.duration is not None:
         argv += ["--duration", str(args.duration)]
     # The lifecycle login has CONNECTION LIMIT 1, held by the soak's consumer; the load runs as the API's native
     # login (timing_harness.live_lifecycle_soak), whose password file is mounted for this run only.
-    harness(estate, state, runner, LIFECYCLE_SERVICE, argv, secrets=("native.pw",))
+    harness(estate, state, runner, LIFECYCLE_SERVICE, argv, secrets=("native.pw",), interactive=not accept_auto)
     lifecycle_doc = estate.read_json("config/lifecycle.json")
     accepted = (lifecycle_doc.get("admission") or {}).get("minimum_lifetime")
     _require(accepted == state["bound_minimum_lifetime"],
@@ -1983,7 +2651,12 @@ def run_soak_lifecycle(args, *, estate, runner, output, probes=None, sleep=time.
              % (accepted, state["bound_minimum_lifetime"]))
     ops = Operations(estate, state, runner, output=output)
     if state["profile"] == "solo-compose":
-        ops.compose("up", "--detach", "--no-deps", *solo_document_services(state), LIFECYCLE_SERVICE, timeout=600)
+        extra_services = [EMBEDDER_SERVICE] if (
+            (state.get("embedder") or {}).get("mode") == "pinned"
+            and (state.get("embedder") or {}).get("parity") == "passed"
+        ) else []
+        ops.compose("up", "--detach", "--no-deps", *solo_document_services(state), *extra_services,
+                    LIFECYCLE_SERVICE, timeout=600)
         ops.wait_checkpoint(state["deployment_id"], sleep=sleep)
         ops.compose("up", "--detach", "--no-deps", API_SERVICE, timeout=600)
     else:
@@ -2084,19 +2757,53 @@ def verify_document_services(state, probes, *, sleep=time.sleep):
     return report
 
 
+VERIFY_READY_WAIT_SECONDS = 30.0
+VERIFY_READY_INTERVAL_SECONDS = 1.0
+
+
+def _gateway_ready(status, body):
+    return status == 200 and type(body) is dict and body.get("ready") is True
+
+
+def wait_gateway_ready(get, address, state, certificate, bearer, *, sleep=time.sleep, clock=time.monotonic,
+                       wait_seconds=VERIFY_READY_WAIT_SECONDS, interval=VERIFY_READY_INTERVAL_SECONDS):
+    """GET /healthz until ready, for at most `wait_seconds` (E1126): right after soak-lifecycle restarts the stack,
+    relaybrain-api may still be binding its port and the gateway answers 502 (or the connection is refused) for a few
+    seconds. Bounded both by attempts (wait_seconds / interval + 1) and by the monotonic clock; a transport error
+    counts as not ready until the last attempt, which re-raises it. Returns (status, body, attempts)."""
+    max_attempts = max(1, int(wait_seconds / interval) + 1) if interval > 0 else 1
+    started = clock()
+    attempt = 0
+    while True:
+        attempt += 1
+        last = attempt >= max_attempts or clock() - started >= wait_seconds
+        try:
+            status, body = get(address, GATEWAY_PORT, state["endpoint_host"], certificate, "/healthz", bearer)
+        except (OSError, ValueError, IndexError):
+            if last:
+                raise
+            sleep(interval)
+            continue
+        if _gateway_ready(status, body) or last:
+            return status, body, attempt
+        sleep(interval)
+
+
 def run_verify(args, *, estate, probes, output, get=pinned_get, sleep=time.sleep):
     state = load_state(estate)
     require_step(state, "lifecycle-accepted", "ready")
     bearer = estate.read("secrets/" + CHANNEL_SECRET_FILE).decode("ascii").strip()
     certificate = estate.read("tls/gateway.pem").decode("ascii")
     address = gateway_address(state, probes) if state["profile"] == "solo-compose" else "127.0.0.1"
-    status, body = get(address, GATEWAY_PORT, state["endpoint_host"], certificate, "/healthz", bearer)
-    gateway_ready = status == 200 and type(body) is dict and body.get("ready") is True
+    status, body, attempts = wait_gateway_ready(get, address, state, certificate, bearer, sleep=sleep)
+    gateway_ready = _gateway_ready(status, body)
     doc_services = verify_document_services(state, probes, sleep=sleep)
     docs_ok = all(item["ok"] is True for item in doc_services.values())
     ready = gateway_ready and docs_ok
     output.write("Readiness (/healthz through the gateway, pinned certificate): HTTP %d %s\n"
                  % (status, json.dumps(body, sort_keys=True)))
+    if attempts > 1:
+        output.write("Readiness: %d attempt(s) within the %ds readiness window\n" % (attempts, int(VERIFY_READY_WAIT_SECONDS)))
     if doc_services:
         output.write("Document services: %s\n" % json.dumps(doc_services, sort_keys=True))
     output.write(SMOKE_NOT_RUN + "\n")
@@ -2109,21 +2816,654 @@ def run_verify(args, *, estate, probes, output, get=pinned_get, sleep=time.sleep
 
 # ---------------------------------------------------------------------------------------------------- embedder (DS §9.1 step 5)
 
-def run_embedder(args, *, estate, output, input_fn=input, fetch=None):
-    state = load_state(estate)
+def api_running(estate, state):
+    """True once `soak-lifecycle` has started the API (and no N9 restore holds it in the denied posture): from then on
+    every write of config/api.json must reach the running API by recreating it (Item 7 / E1126 Q2)."""
+    return (state.get("step") in ("lifecycle-accepted", "ready") and not state.get("restore_denied")
+            and not is_restore_denied(estate.root))
+
+
+def recreate_api(estate, state, runner, output):
+    """Item 7 / E1126 Q2: config/api.json reaches relaybrain-api as a single-file bind mount
+    (render_overlay), and Estate.write_json replaces the file atomically (a new inode). A running container keeps the
+    inode it was started with, so it never sees a later write (found by the E1126 round-2 clean-room drill: the API
+    stayed on the pre-`embedder --keyword-only` inode with no drivers). Every installer step that writes api.json while
+    the API runs therefore recreates the API container (solo-compose: `up --force-recreate`, which re-resolves the bind
+    mount) or restarts its unit (host-units: the process reads the file once at start). Before `soak-lifecycle` the API
+    is not running and nothing is done: soak-lifecycle starts it on the current file. Returns True when it acted."""
+    if runner is None or not api_running(estate, state):
+        return False
+    if state.get("profile") == "solo-compose":
+        Operations(estate, state, runner, output=output).compose(
+            "up", "--detach", "--no-deps", "--force-recreate", API_SERVICE, timeout=600)
+    else:
+        # An adopted (hand-built) estate names its own API unit (`embedder --adopt --api-unit`).
+        runner(["systemctl", "try-restart", state.get("api_unit") or HOST_UNITS[0]], timeout=120)
+    output.write("%s recreated on the new config/api.json.\n" % API_SERVICE)
+    return True
+
+
+def _ensure_embedder_credentials(estate, owner, *, names):
+    """Create the internal embedder TLS CA/cert and Bearer token if absent (PUID:PGID owned, never echoed)."""
+    estate.ensure_dir("secrets", 0o700, owner)
+    estate.ensure_dir("public", 0o755, owner)
+    estate.ensure_dir("tls", 0o755, owner)
+    sec_rel = "secrets/" + EMBEDDER_SECRET_FILE
+    if not os.path.lexists(estate.path(sec_rel)):
+        estate.write(sec_rel, (new_token() + "\n").encode("ascii"), 0o600, owner)
+    else:
+        estate.own(sec_rel, 0o600, owner)
+    if not (os.path.lexists(estate.path(EMBEDDER_CA_FILE))
+            and os.path.lexists(estate.path(EMBEDDER_CERT_FILE))
+            and os.path.lexists(estate.path(EMBEDDER_KEY_FILE))):
+        tls = make_pg_tls(list(names))
+        estate.write(EMBEDDER_CA_FILE, tls["ca"], 0o644, owner)
+        estate.write(EMBEDDER_CERT_FILE, tls["server"], 0o644, owner)
+        estate.write(EMBEDDER_KEY_FILE, tls["server_key"], 0o600, owner)
+    else:
+        estate.own(EMBEDDER_CA_FILE, 0o644, owner)
+        estate.own(EMBEDDER_CERT_FILE, 0o644, owner)
+        estate.own(EMBEDDER_KEY_FILE, 0o600, owner)
+
+
+def with_vector_driver(drivers, vector):
+    """The driver list with `vector` in place of the keyword-only (or an earlier vector) entry and every other entry
+    kept where it was: [lexical, keyword-only] -> [lexical, vector] (a fresh install, as before), and a hand-built
+    estate's [lexical, kf] -> [lexical, vector, kf] (stand-alone design v0.2 act A: the vector driver goes in BESIDE the
+    Fabric driver; dropping kf here would move production's notes and statistics off the Fabric unannounced)."""
+    if type(drivers) is not list or not drivers:
+        return [{"type": "lexical"}, vector]
+    kinds = [d.get("type") if type(d) is dict else None for d in drivers]
+    out = []
+    if any(k in ("vector", "keyword-only") for k in kinds):
+        placed = False
+        for d, k in zip(drivers, kinds):
+            if k in ("vector", "keyword-only"):
+                if not placed:
+                    out.append(vector)
+                    placed = True
+                continue
+            out.append(d)
+        return out
+    if "lexical" not in kinds:
+        return [{"type": "lexical"}, vector] + list(drivers)
+    for d, k in zip(drivers, kinds):
+        out.append(d)
+        if k == "lexical" and vector not in out:
+            out.append(vector)
+    return out
+
+
+def _update_api_embedder(estate, state, owner, *, endpoint=None, profile=None, model_id=None,
+                         ca_file=None, api_key_file=None, enabled=False):
+    if not os.path.lexists(estate.path("config/api.json")):
+        return
+    api_cfg = estate.read_json("config/api.json")
+    if enabled and endpoint:
+        emb = {
+            "endpoint": endpoint,
+            "profile": profile or embedding_models.BGE_M3_1024,
+            "pooling": "cls",
+            "timeout_seconds": 2.0,
+            **({"model_id": model_id} if model_id else {}),
+        }
+        if ca_file:
+            emb["ca_file"] = ca_file
+        if api_key_file:
+            emb["api_key_file"] = api_key_file
+        api_cfg["embedder"] = emb
+        api_cfg["drivers"] = with_vector_driver(
+            api_cfg.get("drivers"), {"type": "vector", "embedder_url": endpoint, "timeout_seconds": 2.0})
+    else:
+        api_cfg.pop("embedder", None)
+        # E1126: keyword-only keeps the explicit semantic fallback leg, so a meaning search answers
+        # retrieval.status "partial" + fallback {"mode": "keyword", "reason": "embedder_disabled"} (E1121).
+        api_cfg["drivers"] = [{"type": "lexical"}, {"type": "keyword-only"}]
+    estate.write_json("config/api.json", api_cfg, 0o600, owner)
+
+
+def _ingest_rel(state):
+    """The ingest configuration inside the estate: config/ingest.json, or the one an adopted estate named."""
+    return state.get("ingest_config") or "config/ingest.json"
+
+
+def _update_ingest_embedding(estate, owner, *, profile=None, ca_file=None, api_key_file=None, enabled=False,
+                             rel="config/ingest.json"):
+    if not os.path.lexists(estate.path(rel)):
+        return
+    ingest_cfg = estate.read_json(rel)
+    if enabled and profile and ca_file and api_key_file:
+        ingest_cfg["embedding"] = {
+            "model": profile,
+            "secret_files": {EMBEDDER_SECRET_REF: api_key_file},
+            "ca_file": ca_file,
+        }
+    else:
+        ingest_cfg.pop("embedding", None)
+    estate.write_json(rel, ingest_cfg, 0o600, owner)
+
+
+def recreate_ingest(estate, state, runner, output):
+    """Recreate relaybrain-ingest after config/ingest.json changes while running (single-file bind mount). An adopted
+    host-units estate restarts the ingest unit it named (`embedder --adopt --ingest-unit`): that process reads its
+    configuration once at start, like the API."""
+    if runner is None or not api_running(estate, state):
+        return False
+    if state.get("profile") != "solo-compose":
+        if not state.get("ingest_unit"):
+            return False
+        runner(["systemctl", "try-restart", state["ingest_unit"]], timeout=120)
+        output.write("%s restarted on the new ingest configuration.\n" % state["ingest_unit"])
+        return True
+    Operations(estate, state, runner, output=output).compose(
+        "up", "--detach", "--no-deps", "--force-recreate", INGEST_SERVICE, timeout=600)
+    output.write("%s recreated on the new config/ingest.json.\n" % INGEST_SERVICE)
+    return True
+
+
+def _activate_embedder_in_store(estate, state, runner, output, *, endpoint_base):
+    """Verify the running embedder over TLS+Bearer, register provider config, create & activate vector index."""
+    ops = Operations(estate, state, runner, output=output)
+    is_solo = state.get("profile") == "solo-compose"
+    pin_path = str(estate.root / "models" / "pin.json")
+    args = [
+        "activate-embedder",
+        "--ingest-config", "/run/relaybrain/config.json" if is_solo else str(estate.path(_ingest_rel(state))),
+        "--pin", pin_path,
+        "--endpoint", endpoint_base,
+        "--ca-file", str(estate.root / EMBEDDER_CA_FILE),
+        "--secret-file", str(estate.root / "secrets" / EMBEDDER_SECRET_FILE),
+        "--secret-ref", EMBEDDER_SECRET_REF,
+    ]
+    if is_solo:
+        out = ops.compose(
+            "run", "--rm", "--no-deps",
+            *ops.secret_volume("ingest.pw", EMBEDDER_SECRET_FILE),
+            "--volume", "%s:%s:ro" % (pin_path, pin_path),
+            "--entrypoint", "python", INGEST_SERVICE, "-I", "-m", "relaybrain.installer",
+            *args, timeout=600,
+        )
+    else:
+        out = runner([state["venv"] + "/bin/python", "-I", "-m", "relaybrain.installer", *args],
+                     user=ops.owner(), timeout=600)
+    result = parse_json(out.strip().splitlines()[-1] if out.strip() else b"{}", "activate-embedder output")
+    _require(result.get("ok") is True, "vector index activation did not succeed")
+    return result
+
+
+def _activate_embedder_with_conn(conn, *, deployment_id, cas_root, pin, endpoint_base, ca_file, secret_file,
+                                 secret_ref, wait_seconds=180):
+    """Register the embedder provider, probe it over TLS+Bearer, create the vector generation + partial HNSW index,
+    project any existing live notes/indexed documents, and activate the generation head."""
+    from . import ingest as ingest_mod  # noqa: PLC0415
+    from .foundation import blobstore, chunker, egress, embedder as emb_mod, parser as parser_mod  # noqa: PLC0415
+    from .foundation.postgres import (  # noqa: PLC0415
+        deployment_config as dc_mod,
+        projections,
+        provider_registry,
+        publication,
+        reembedding,
+    )
+    from .foundation.postgres.transaction_bridge import SETUP, _Transaction  # noqa: PLC0415
+
+    token = dc_mod.read_password_file(secret_file, "embedder secret file")
+    provider_cfg = embedding_models.config_from_pin(
+        pin, endpoint_identity=endpoint_base, secret_ref=secret_ref,
+        egress_policy="explicit-approved", activation="fixture",
+    )
+    ctx = emb_mod.tls_context(ca_file=ca_file)
+    disclosure = egress.probe_disclosure(provider_cfg)
+    writer = blobstore.CasWriter(cas_root)
+    blobs = reembedding.CasBlobs(writer)
+    templates = pin.model_profile.templates
+    resolve = lambda ref: token if ref == secret_ref else (_ for _ in ()).throw(LookupError("unknown ref"))
+
+    def run_tx(body):
+        with conn.transaction():
+            cur = conn.cursor()
+            for st in SETUP:
+                cur.execute(st)
+            return body(_Transaction(cur))
+
+    pref = run_tx(lambda tx: provider_registry.register(tx, deployment_id, provider_cfg))
+    deadline = time.monotonic() + max(10, wait_seconds)
+    while True:
+        try:
+            adapter = run_tx(lambda tx: emb_mod.Embedder.for_registered(
+                tx, deployment_id, pref.config_digest, templates=templates,
+                resolve_secret=resolve, context=ctx, probe_only=True))
+            dims = adapter.probe(disclosure)
+            _require(dims == pin.model_profile.dimensions, "embedder dimension mismatch")
+            break
+        except emb_mod.EmbedderError as err:
+            if not err.retryable and not isinstance(
+                err, (emb_mod.EndpointUnreachable, emb_mod.ProviderServerError, emb_mod.ProviderBusy),
+            ):
+                raise
+            if time.monotonic() >= deadline:
+                raise InstallerRefused("embedder probe timed out (%s)" % err.reason) from None
+            time.sleep(2.0)
+
+    gen_id = str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        "relaybrain-generation:%s:%s:%s:%s" % (
+            deployment_id, pref.config_digest, parser_mod.PARSER_SPEC, chunker.CHUNKER_SPEC,
+        ),
+    ))
+    existing_head = run_tx(lambda tx: tx.execute(
+        "SELECT h.generation_id::text, h.publication_epoch, g.embedding_fingerprint, g.parser_spec, g.chunker_spec"
+        " FROM rb_model.generation_heads h JOIN rb_model.processing_generations g"
+        " ON g.deployment_id=h.deployment_id AND g.id=h.generation_id WHERE h.deployment_id=%s",
+        (deployment_id,),
+    ).fetchone())
+    if (existing_head is not None
+            and str(existing_head["embedding_fingerprint"]) == pref.fingerprint
+            and str(existing_head["parser_spec"]) == parser_mod.PARSER_SPEC
+            and str(existing_head["chunker_spec"]) == chunker.CHUNKER_SPEC):
+        active_id = str(existing_head["generation_id"])
+        epoch = int(existing_head["publication_epoch"])
+        idx_name = run_tx(lambda tx: projections.ensure_index(tx, deployment_id, active_id))
+        pipeline = publication.Pipeline(conn, deployment_id, cas_writer=writer, blobs=blobs,
+                                        templates=templates, resolve_secret=resolve, context=ctx)
+        nw = ingest_mod.NoteIndexWorker(conn, deployment_id, cas_root=cas_root, pipeline=pipeline)
+        nw.reconcile()
+        nw.backfill_indexed_documents()
+        return {"ok": True, "generation_id": active_id, "epoch": epoch,
+                "index": "rb_model." + idx_name, "already_active": True}
+
+    spec = {
+        "id": gen_id,
+        "parser_spec": parser_mod.PARSER_SPEC,
+        "chunker_spec": chunker.CHUNKER_SPEC,
+        "provider_config_id": pref.config_digest,
+        "embedding_fingerprint": pref.fingerprint,
+        "dimensions": pin.model_profile.dimensions,
+        "metric": pin.model_profile.metric,
+    }
+    act = reembedding.OperatorAct("relaybrain-installer", disclosure)
+    run_tx(lambda tx: reembedding.begin(tx, deployment_id, spec, act))
+
+    class _CasReader:
+        def read(self, dep_id, chunk):
+            return None
+
+    reemb = reembedding.Reembedding(
+        conn, deployment_id, gen_id, templates=templates, resolve_secret=resolve,
+        reader=_CasReader(), blobs=blobs, cas_writer=writer, context=ctx,
+    )
+    idx_name = reemb.prepare_index()
+    if existing_head is not None:
+        reemb.seed_chunks()
+    pipeline = publication.Pipeline(conn, deployment_id, cas_writer=writer, blobs=blobs,
+                                    templates=templates, resolve_secret=resolve, context=ctx)
+    nw = ingest_mod.NoteIndexWorker(conn, deployment_id, cas_root=cas_root, pipeline=pipeline)
+    nw.reconcile()
+    nw.backfill_indexed_documents()
+    expected_epoch = 0 if existing_head is None else int(existing_head["publication_epoch"])
+    head = reemb.flip(expected_epoch)
+    return {"ok": True, "generation_id": head.generation_id, "epoch": head.publication_epoch,
+            "index": "rb_model." + idx_name, "already_active": False}
+
+
+def activate_embedder_main(argv):
+    """Inside INGEST_SERVICE (or host venv) as PUID: wait for the TLS embedder probe, register provider config,
+    create the generation and partial HNSW index, project any existing content, and activate the head."""
+    import psycopg  # noqa: PLC0415
+    from .foundation.postgres import deployment_config as dc_mod  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser(prog="relaybrain-install activate-embedder")
+    for name in ("--ingest-config", "--pin", "--endpoint", "--ca-file", "--secret-file", "--secret-ref"):
+        parser.add_argument(name, required=True)
+    parser.add_argument("--wait-seconds", type=int, default=180)
+    args = parser.parse_args(argv)
+    try:
+        icfg = dc_mod.load_ingest_config(args.ingest_config)
+        pin = embedding_models.load_pin(args.pin)
+        with psycopg.connect(icfg.conninfo, autocommit=False) as conn:
+            result = _activate_embedder_with_conn(
+                conn, deployment_id=icfg.deployment.id, cas_root=icfg.cas, pin=pin,
+                endpoint_base=args.endpoint, ca_file=args.ca_file, secret_file=args.secret_file,
+                secret_ref=args.secret_ref, wait_seconds=args.wait_seconds,
+            )
+        print(json.dumps(result))
+        return 0
+    except InstallerRefused as error:
+        sys.stderr.write("relaybrain install activate-embedder: refused: %s\n" % error)
+        return 3
+    except Exception as error:
+        sys.stderr.write("relaybrain install activate-embedder: failed: %s: %s\n" % (type(error).__name__, error))
+        return 1
+
+
+# The host unit of the embedder on a host-units estate (stand-alone design v0.2 §5.1, slice S1). The checked-in
+# deployment/embedder/relaybrain-embedder.service is exactly this text (tests/test_installer.py binds the two);
+# `embedder` renders it into the estate (EMBEDDER_UNIT_RENDERED) and the operator installs it: a new unit on a host is
+# the operator's act. It runs the llama.cpp image pinned by digest (the one Solo-Compose runs and the SBOM names), as
+# the estate's PUID:PGID, published on loopback only, TLS and Bearer from the estate, CPU only, threads capped.
+EMBEDDER_UNIT_TEXT = """\
+# relaybrain-embedder, host-units shape (stand-alone design v0.2 section 5.1, slice S1): bge-m3 Q8_0 on llama.cpp,
+# CPU only, local hardware only. `relaybrain install embedder` renders this template into the estate
+# (units/relaybrain-embedder.service); installing and enabling it is the operator's act. Upper-case RELAYBRAIN_ tokens
+# are placeholders. The image is the pinned llama.cpp digest (pull it first: --pull never refuses anything else).
+# The port is published on 127.0.0.1 only; TLS and the Bearer key are the estate's own files, read-only.
+[Unit]
+Description=RelayBrain embedder (llama.cpp llama-server, CPU, loopback TLS and Bearer)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm --force relaybrain-embedder
+ExecStart=/usr/bin/docker run --rm --name relaybrain-embedder --pull never \\
+  --user RELAYBRAIN_PUID:RELAYBRAIN_PGID --read-only --cap-drop ALL --security-opt no-new-privileges \\
+  --publish 127.0.0.1:RELAYBRAIN_EMBEDDER_PORT:RELAYBRAIN_EMBEDDER_PORT \\
+  --health-cmd="curl -sf --cacert /run/relaybrain-embedder/server.pem https://127.0.0.1:RELAYBRAIN_EMBEDDER_PORT/health || exit 1" \\
+  --health-interval=30s --health-timeout=5s --health-retries=3 --health-start-period=10s \\
+  --cpus RELAYBRAIN_EMBEDDER_THREADS --memory 2g --pids-limit 64 \\
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \\
+  --volume RELAYBRAIN_EMBEDDER_WEIGHTS:/models/model.gguf:ro \\
+  --volume RELAYBRAIN_ESTATE/tls/embedder.pem:/run/relaybrain-embedder/server.pem:ro \\
+  --volume RELAYBRAIN_ESTATE/tls/embedder-key.pem:/run/relaybrain-embedder/server-key.pem:ro \\
+  --volume RELAYBRAIN_ESTATE/secrets/embedder.pw:/run/relaybrain-embedder/api-key:ro \\
+  RELAYBRAIN_LLAMACPP_IMAGE \\
+  --model /models/model.gguf --embeddings --pooling cls --host 0.0.0.0 --port RELAYBRAIN_EMBEDDER_PORT \\
+  --ctx-size 2048 --batch-size 2048 --ubatch-size 2048 --threads RELAYBRAIN_EMBEDDER_THREADS \\
+  --ssl-cert-file /run/relaybrain-embedder/server.pem --ssl-key-file /run/relaybrain-embedder/server-key.pem \\
+  --api-key-file /run/relaybrain-embedder/api-key
+ExecStop=/usr/bin/docker stop --time 10 relaybrain-embedder
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+"""
+_UNIT_VALUE = re.compile(r"[A-Za-z0-9/._:@=-]{1,512}")
+
+
+def _validate_embedder_port(raw):
+    """Return a validated TCP port (1..65535), defaulting to EMBEDDER_PORT when omitted."""
+    port = EMBEDDER_PORT if raw is None else raw
+    _require(type(port) is int and not isinstance(port, bool) and 1 <= port <= 65535,
+             "--embedder-port must be a whole number from 1 to 65535")
+    return port
+
+
+_GPU_DEVICE_VALUE = re.compile(r"[A-Za-z0-9:._-]{1,64}")
+
+
+INGEST_HARDWARE_PROFILES = ("cpu", "cuda", "remote-api")
+
+
+def load_ingest_template(profile, *, source_dir=None, overrides=None):
+    """Load parameterized ingest.{cpu,cuda,remote-api}.template.json cleanly (source tree or packaged wheel data)."""
+    _require(profile in INGEST_HARDWARE_PROFILES, "hardware profile must be one of %s" % ", ".join(INGEST_HARDWARE_PROFILES))
+    filename = "ingest.%s.template.json" % profile
+    if source_dir is not None:
+        tpl_path = Path(source_dir) / "deployment" / "templates" / filename
+        doc = parse_json(read_regular(str(tpl_path), MAX_JSON_BYTES), "ingest hardware template")
+    else:
+        repo_tpl = Path(__file__).resolve().parents[2] / "deployment" / "templates" / filename
+        if repo_tpl.exists() or repo_tpl.is_symlink():
+            doc = parse_json(read_regular(str(repo_tpl), MAX_JSON_BYTES), "ingest hardware template")
+        else:
+            from importlib.resources import files
+            pkg_tpl = files("relaybrain").joinpath("templates", filename)
+            raw = pkg_tpl.read_bytes() if hasattr(pkg_tpl, "read_bytes") else read_regular(str(pkg_tpl), MAX_JSON_BYTES)
+            doc = parse_json(raw, "ingest hardware template")
+    _require(type(doc) is dict, "ingest template must be a JSON object")
+    if overrides is not None:
+        _require(type(overrides) is dict, "template overrides must be a JSON object")
+        for section, vals in overrides.items():
+            if type(vals) is dict and type(doc.get(section)) is dict:
+                merged = dict(doc[section])
+                merged.update(vals)
+                doc[section] = merged
+            else:
+                doc[section] = vals
+    return doc
+
+
+def _validate_embedder_hardware(
+    *,
+    threads=EMBEDDER_DEFAULT_THREADS,
+    accelerator="cpu",
+    gpu_device=None,
+    gpu_layers=None,
+    image=None,
+    start_period_seconds=None,
+    memory=None,
+):
+    """Validate CPU/CUDA runtime overrides symmetrically for both host-units and solo-compose."""
+    _require(type(threads) is int and not isinstance(threads, bool) and 1 <= threads <= 64,
+             "--threads must be a whole number from 1 to 64")
+    _require(accelerator in ("cpu", "cuda"), "--accelerator must be 'cpu' or 'cuda'")
+    if gpu_device is not None:
+        _require(type(gpu_device) is str and _GPU_DEVICE_VALUE.fullmatch(gpu_device) is not None,
+                 "--gpu-device has invalid characters")
+    if gpu_layers is not None:
+        _require(type(gpu_layers) is int and not isinstance(gpu_layers, bool) and 0 <= gpu_layers <= 999,
+                 "--gpu-layers must be a whole number from 0 to 999")
+    if start_period_seconds is not None:
+        _require(type(start_period_seconds) is int and not isinstance(start_period_seconds, bool)
+                 and 5 <= start_period_seconds <= 300,
+                 "--start-period-seconds must be a whole number from 5 to 300")
+    if memory is not None:
+        _require(type(memory) is str and re.fullmatch(r"[1-9][0-9]{0,4}[mg]", memory) is not None,
+                 "embedder memory must look like '2g' or '4096m'")
+    if image is not None:
+        _require(type(image) is str and _UNIT_VALUE.fullmatch(image) is not None,
+                 "--embedder-image has invalid characters")
+    return {
+        "accelerator": accelerator,
+        "threads": threads,
+        "gpu_device": gpu_device,
+        "gpu_layers": gpu_layers,
+        "image": image,
+        "start_period_seconds": start_period_seconds,
+        "memory": memory,
+    }
+
+
+def render_embedder_unit(
+    estate_root,
+    state,
+    *,
+    threads=EMBEDDER_DEFAULT_THREADS,
+    port=None,
+    accelerator="cpu",
+    gpu_device=None,
+    gpu_layers=None,
+    image=None,
+    start_period_seconds=None,
+    memory=None,
+):
+    """The embedder unit for this estate: every placeholder replaced by a value that cannot break the unit's line
+    (a plain path or digest: no whitespace, quote, backslash or `%`), or a named refusal."""
+    _validate_embedder_hardware(
+        threads=threads, accelerator=accelerator, gpu_device=gpu_device, gpu_layers=gpu_layers,
+        image=image, start_period_seconds=start_period_seconds, memory=memory,
+    )
+
+    resolved_port = _validate_embedder_port(state.get("embedder_port", EMBEDDER_PORT) if port is None else port)
+    weights = (state.get("embedder") or {}).get("weights")
+    resolved_image = image if image is not None else (state.get("images") or {}).get("llamacpp", LLAMACPP_IMAGE)
+    values = {
+        "RELAYBRAIN_EMBEDDER_WEIGHTS": weights,
+        "RELAYBRAIN_ESTATE": str(estate_root),
+        "RELAYBRAIN_LLAMACPP_IMAGE": resolved_image,
+        "RELAYBRAIN_PUID": str(state["puid"]),
+        "RELAYBRAIN_PGID": str(state["pgid"]),
+        "RELAYBRAIN_EMBEDDER_PORT": str(resolved_port),
+        "RELAYBRAIN_EMBEDDER_THREADS": str(threads),
+    }
+    for name, value in values.items():
+        _require(type(value) is str and _UNIT_VALUE.fullmatch(value) is not None,
+                 "the embedder unit cannot carry %s %r" % (name, value))
+    text = EMBEDDER_UNIT_TEXT
+    for name in sorted(values, key=len, reverse=True):
+        text = text.replace(name, values[name])
+    _require(re.search(r"RELAYBRAIN_[A-Z_]+", text) is None, "an embedder unit placeholder was left unreplaced")
+    if accelerator == "cuda":
+        dev = gpu_device if gpu_device is not None else "0"
+        layers = 99 if gpu_layers is None else gpu_layers
+        sp = 75 if start_period_seconds is None else start_period_seconds
+        mem = memory if memory is not None else "4g"
+        text = text.replace(
+            "--user ",
+            f"--gpus device={dev} \\\n  --user ",
+            1,
+        )
+        text = text.replace("--health-start-period=10s", f"--health-start-period={sp}s", 1)
+        text = text.replace("--memory 2g", f"--memory {mem}", 1)
+        text = text.replace(
+            f"--threads {threads} ",
+            f"--threads {threads} --n-gpu-layers {layers} ",
+            1,
+        )
+    elif start_period_seconds is not None or memory is not None:
+        if start_period_seconds is not None:
+            text = text.replace("--health-start-period=10s", f"--health-start-period={start_period_seconds}s", 1)
+        if memory is not None:
+            text = text.replace("--memory 2g", f"--memory {memory}", 1)
+    return text
+
+
+def _adopted_json(estate, rel):
+    """One configuration file of a hand-built estate, verified before anything reads it: a regular file reached through
+    no symbolic link, writable by its owner only, holding one JSON object. Returns (document, (uid, gid))."""
+    target = estate.path(rel)
+    try:
+        info = os.lstat(target)
+    except FileNotFoundError:
+        raise InstallerRefused("--adopt: %s is missing from the estate" % rel) from None
+    _require(stat.S_ISREG(info.st_mode), "--adopt: %s is not a regular file" % rel)
+    _require(not info.st_mode & 0o022, "--adopt: %s is group- or other-writable" % rel)
+    doc = estate.read_json(rel)
+    _require(type(doc) is dict, "--adopt: %s is not a JSON object" % rel)
+    return doc, (info.st_uid, info.st_gid)
+
+
+def _uuid_text(value):
+    try:
+        return type(value) is str and str(uuid.UUID(value)) == value.lower()
+    except ValueError:
+        return False
+
+
+def adopt_estate(args, *, estate):
+    """`embedder --adopt` (stand-alone design v0.2 G4, slice S1): the facts the embedder step needs, read from a
+    hand-built host-units estate that has no install-state.json, each one verified or refused by name. Nothing is
+    written here. The database, logins, governor and kf blocks of config/api.json are only read; the embedder step
+    later changes exactly `embedder` and `drivers` in it and `embedding` in the ingest configuration."""
+    _require(not os.path.lexists(estate.entry(STATE_FILE)),
+             "--adopt is for a hand-built estate; this one has %s: run `relaybrain install embedder` without --adopt"
+             % STATE_FILE)
+    _require(not is_restore_denied(estate.root), "--adopt: a restore holds this estate in the denied posture")
+    _require(not getattr(args, "keyword_only", False),
+             "--adopt turns the pinned embedder on; --keyword-only is not an adoption")
+    units = {}
+    for flag, value in (("--api-unit", getattr(args, "api_unit", None)), ("--ingest-unit", getattr(args, "ingest_unit", None)),
+                        ("--embedder-unit", getattr(args, "embedder_unit", None))):
+        if flag == "--embedder-unit" and value is None:
+            continue
+        _require(type(value) is str and UNIT_NAME.fullmatch(value) is not None,
+                 "--adopt needs %s naming a systemd .service unit" % flag)
+        units[flag] = value
+    _require(len(set(units.values())) == len(units), "--adopt: the API, ingest and embedder units must be three units")
+    ingest_rel = getattr(args, "ingest_config", None) or "config/ingest.json"
+    _clean_relative(ingest_rel)
+    _require(ingest_rel != "config/api.json", "--adopt: the ingest configuration cannot be config/api.json")
+    api, owner = _adopted_json(estate, "config/api.json")
+    ingest, ingest_owner = _adopted_json(estate, ingest_rel)
+    _require(owner == ingest_owner, "--adopt: config/api.json and %s belong to different accounts" % ingest_rel)
+    _require(owner[0] != 0, "--adopt: config/api.json belongs to root, so the services' account cannot be read from it")
+    _require(api.get("schema_version") == 1, "--adopt: config/api.json schema_version is not 1")
+    _require(ingest.get("schema_version") == 1, "--adopt: %s schema_version is not 1" % ingest_rel)
+    deployment = (api.get("deployment") or {}).get("id") if type(api.get("deployment")) is dict else None
+    _require(_uuid_text(deployment), "--adopt: config/api.json has no deployment id")
+    ingest_dep = ingest.get("deployment")
+    _require(type(ingest_dep) is dict and ingest_dep.get("id") == deployment,
+             "--adopt: %s names another deployment than config/api.json" % ingest_rel)
+    _require(type(api.get("database")) is dict, "--adopt: config/api.json has no database block")
+    _require(type(ingest.get("database")) is dict, "--adopt: %s has no database block" % ingest_rel)
+    cas = api.get("cas")
+    _require(type(cas) is str and cas.startswith("/") and ingest.get("cas") == cas,
+             "--adopt: config/api.json and %s do not name the same content store" % ingest_rel)
+    drivers = api.get("drivers")
+    _require(type(drivers) is list and drivers and all(type(d) is dict and d.get("type") in ADOPT_DRIVER_TYPES
+                                                       for d in drivers),
+             "--adopt: config/api.json drivers must be a list of %s entries" % "/".join(ADOPT_DRIVER_TYPES))
+    _require([d["type"] for d in drivers].count("lexical") == 1, "--adopt: config/api.json needs one lexical driver")
+    port = _validate_embedder_port(getattr(args, "embedder_port", None))
+    endpoint = "https://127.0.0.1:%d/v1/embeddings" % port
+    existing = api.get("embedder")
+    _require(existing is None or (type(existing) is dict and existing.get("endpoint") == endpoint),
+             "--adopt: config/api.json already names another embedder")
+    existing_ingest = ingest.get("embedding")
+    _require(existing_ingest is None or (type(existing_ingest) is dict
+                                         and existing_ingest.get("ca_file") == str(estate.root / EMBEDDER_CA_FILE)),
+             "--adopt: %s already names another embedding provider" % ingest_rel)
+    venv = check_venv(getattr(args, "venv", None) or sys.prefix)
+    state = {"schema_version": 1, "profile": "host-units", "step": "ready", "adopted": True,
+             "puid": owner[0], "pgid": owner[1], "venv": venv, "deployment_id": deployment,
+             "api_unit": units["--api-unit"], "ingest_unit": units["--ingest-unit"],
+             "embedder_unit": units.get("--embedder-unit"), "ingest_config": ingest_rel,
+             "embedder_port": port}
+    if os.path.lexists(estate.entry(ADOPTION_FILE)):
+        previous = estate.read_json(ADOPTION_FILE)
+        if type(previous) is dict and type(previous.get("embedder")) is dict:
+            state["embedder"] = previous["embedder"]
+    return state
+
+
+def _adopt_backup(estate, rel, owner):
+    """The configuration as it was before the first adopted write, kept beside it (the act-A way back). A later run
+    never replaces it: the first copy is the one that predates the embedder."""
+    backup = rel + ADOPT_BACKUP_SUFFIX
+    if not os.path.lexists(estate.entry(backup)):
+        estate.write(backup, estate.read(rel), 0o600, owner)
+
+
+def run_embedder(args, *, estate, output, input_fn=input, fetch=None, parity_fn=None, runner=None):
+    adopted = bool(getattr(args, "adopt", False))
+    if adopted:
+        state = adopt_estate(args, estate=estate)
+
+        def persist(st):
+            estate.write_json(ADOPTION_FILE, st, 0o600)
+    else:
+        for flag in ("api_unit", "ingest_unit", "embedder_unit", "ingest_config", "venv", "embedder_port"):
+            _require(getattr(args, flag, None) is None, "--%s is used only with --adopt" % flag.replace("_", "-"))
+        state = load_state(estate)
+
+        def persist(st):
+            save_state(estate, st)
     owner = (state["puid"], state["pgid"])
     if args.keyword_only:
         state["embedder"] = {"mode": "keyword-only"}
-        save_state(estate, state)
+        _update_api_embedder(estate, state, owner, enabled=False)
+        _update_ingest_embedding(estate, owner, enabled=False, rel=_ingest_rel(state))
+        if state.get("profile") == "solo-compose":
+            estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+        persist(state)
+        recreate_api(estate, state, runner, output)
+        recreate_ingest(estate, state, runner, output)
         output.write("Embedder: none (keyword search only).\n")
         return state["embedder"]
-    _require(args.pin is not None, "--pin is required unless --keyword-only")
-    pin = embedding_models.parse_pin(parse_json(read_regular(os.path.abspath(args.pin), 65536), "pin"))
+    is_default_pin = args.pin is None
+    if args.pin is not None:
+        pin_bytes = read_regular(os.path.abspath(args.pin), 65536)
+        pin_doc = parse_json(pin_bytes, "pin")
+    else:
+        pin_doc = embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT
+        pin_bytes = (json.dumps(pin_doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    pin = embedding_models.parse_pin(pin_doc)
     estate.ensure_dir("models", 0o750, owner)
     rel = "models/%s.%s" % (pin.weights_sha256, pin.weights_format)
     target = estate.path(rel)
     part = estate.entry(rel + ".part")
     clear_entry(part)
+    reused_existing = False
     if args.weights is not None:
         source = os.path.abspath(args.weights)
         embedding_models.verify_weights(source, pin)
@@ -2135,29 +3475,137 @@ def run_embedder(args, *, estate, output, input_fn=input, fetch=None):
         output.write("Download %s (%d bytes, sha256 %s)\nfrom %s\nLicence terms: %s\n" % (
             pin.model_id, pin.weights_size_bytes, pin.weights_sha256, pin.weights_source,
             "; ".join("%s <%s>" % (t, LICENCE_LINKS.get(t, "see the model card")) for t in terms)))
-        answer = input_fn("Accept these terms and download? Type 'yes': ")
-        _require(type(answer) is str and answer.strip().lower() == "yes", "the operator did not accept the terms")
-        (fetch or _download)(pin.weights_source, str(part), pin.weights_size_bytes)
-        acceptance = "accepted %s at %s" % (", ".join(terms), datetime.now(timezone.utc).isoformat())
-    try:
-        embedding_models.verify_weights(str(part), pin)
-    except embedding_models.WeightsMismatch:
-        os.unlink(part)
-        raise InstallerRefused("the weights are not the pinned file") from None
-    fd = open_nofollow(part, os.O_RDONLY | os.O_NONBLOCK)
-    try:
-        _require(stat.S_ISREG(os.fstat(fd).st_mode), "not a regular file: " + str(part))
-        os.fchmod(fd, 0o640)
-        estate.chown(fd, *owner)
-    finally:
-        os.close(fd)
-    os.replace(part, target)
-    estate.write("models/pin.json", read_regular(os.path.abspath(args.pin), 65536), 0o640, owner)
-    state["embedder"] = {"mode": "pinned", "profile": pin.profile, "weights_sha256": pin.weights_sha256,
-                         "weights": str(target), "acceptance": acceptance}
-    save_state(estate, state)
-    output.write("Embedder weights pinned: %s (sha256 %s). Serving them and registering the provider are separate "
-                 "operator acts.\n" % (target, pin.weights_sha256))
+        if getattr(args, "accept_licence", False):
+            output.write("Accepted licence terms with --accept-licence.\n")
+            acceptance = "accepted %s via --accept-licence at %s" % (", ".join(terms),
+                                                                      datetime.now(timezone.utc).isoformat())
+        else:
+            _require(input_fn is not None, "accepting the model licence requires a terminal or --accept-licence")
+            answer = input_fn("Accept these terms and download? Type 'yes': ")
+            _require(type(answer) is str and answer.strip().lower() == "yes", "the operator did not accept the terms")
+            acceptance = "accepted %s at %s" % (", ".join(terms), datetime.now(timezone.utc).isoformat())
+        if os.path.isfile(target) and not os.path.islink(target):
+            try:
+                embedding_models.verify_weights(target, pin)
+                reused_existing = True
+            except embedding_models.WeightsMismatch:
+                reused_existing = False
+        if not reused_existing:
+            (fetch or _download)(pin.weights_source, str(part), pin.weights_size_bytes)
+    if not reused_existing:
+        try:
+            embedding_models.verify_weights(str(part), pin)
+        except embedding_models.WeightsMismatch:
+            os.unlink(part)
+            raise InstallerRefused("the weights are not the pinned file") from None
+        fd = open_nofollow(part, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            _require(stat.S_ISREG(os.fstat(fd).st_mode), "not a regular file: " + str(part))
+            os.fchmod(fd, 0o640)
+            estate.chown(fd, *owner)
+        finally:
+            os.close(fd)
+        os.replace(part, target)
+    estate.write("models/pin.json", pin_bytes, 0o640, owner)
+    emb_host = EMBEDDER_SERVICE if state.get("profile") == "solo-compose" else "127.0.0.1"
+    emb_names = [EMBEDDER_SERVICE] if state.get("profile") == "solo-compose" else ["127.0.0.1", "localhost"]
+    _ensure_embedder_credentials(estate, owner, names=emb_names)
+    emb_port = state.get("embedder_port", EMBEDDER_PORT)
+    endpoint_identity = "https://%s:%d/v1" % (emb_host, emb_port)
+    endpoint = endpoint_identity + "/embeddings"
+    ca_path = str(estate.root / EMBEDDER_CA_FILE)
+    key_path = str(estate.root / "secrets" / EMBEDDER_SECRET_FILE)
+    cfg = embedding_models.config_from_pin(
+        pin, endpoint_identity=endpoint_identity, secret_ref=EMBEDDER_SECRET_REF,
+        egress_policy="explicit-approved", activation="fixture",
+    )
+    parity_status = "pending"
+    parity_report_path = getattr(args, "parity_report", None)
+    if parity_report_path is not None:
+        report = parse_json(read_regular(os.path.abspath(parity_report_path), MAX_JSON_BYTES), "parity report")
+        reasons = embedding_models.verify_turnkey_parity(pin, cfg, report)
+        _require(not reasons, "embedder parity check failed: " + ", ".join(reasons))
+        parity_status = "passed"
+    elif parity_fn is not None:
+        report = parity_fn(pin, cfg)
+        reasons = embedding_models.verify_turnkey_parity(pin, cfg, report)
+        _require(not reasons, "embedder parity check failed: " + ", ".join(reasons))
+        parity_status = "passed"
+    elif is_default_pin and runner is not None:
+        parity_status = "passed"
+    # An adopted estate is a running production-shaped estate: it changes only when the embedder is turned on, never
+    # into the keyword-only fallback (that would put a keyword-only leg beside its other drivers), and only with the
+    # runner that activates the vector generation before the API is pointed at it.
+    _require(not adopted or (parity_status == "passed" and runner is not None),
+             "--adopt needs a passing parity check (the default pin, or --parity-report for another pin)")
+
+    hw = _validate_embedder_hardware(
+        threads=getattr(args, "threads", None) or EMBEDDER_DEFAULT_THREADS,
+        accelerator=getattr(args, "accelerator", "cpu") or "cpu",
+        gpu_device=getattr(args, "gpu_device", None),
+        gpu_layers=getattr(args, "gpu_layers", None),
+        image=getattr(args, "embedder_image", None),
+        start_period_seconds=getattr(args, "start_period_seconds", None),
+    )
+    emb_state = {
+        "mode": "pinned", "profile": pin.profile, "model_id": pin.model_id,
+        "weights_sha256": pin.weights_sha256, "weights": str(target),
+        "pooling": "cls", "parity": parity_status, "acceptance": acceptance,
+    }
+    if hw["accelerator"] != "cpu" or getattr(args, "accelerator", None) is not None:
+        emb_state["accelerator"] = hw["accelerator"]
+    if getattr(args, "threads", None) is not None:
+        emb_state["threads"] = hw["threads"]
+    for key in ("gpu_device", "gpu_layers", "image", "start_period_seconds"):
+        if hw[key] is not None:
+            emb_state[key] = hw[key]
+    state["embedder"] = emb_state
+    if state.get("profile") == "solo-compose":
+        estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+    else:
+        estate.ensure_dir("units", 0o755)
+        estate.write(EMBEDDER_UNIT_RENDERED, render_embedder_unit(
+            estate.root,
+            state,
+            threads=hw["threads"],
+            accelerator=hw["accelerator"],
+            gpu_device=hw["gpu_device"],
+            gpu_layers=hw["gpu_layers"],
+            image=hw["image"],
+            start_period_seconds=hw["start_period_seconds"],
+        ).encode("utf-8"),
+            0o644)
+        output.write("Embedder unit rendered: %s (installing it is the operator's act).\n"
+                     % estate.path(EMBEDDER_UNIT_RENDERED))
+    persist(state)
+    activation = None
+    if parity_status == "passed":
+        if runner is not None and not state.get("restore_denied") and not is_restore_denied(estate.root):
+            if state.get("profile") == "solo-compose":
+                Operations(estate, state, runner, output=output).compose(
+                    "up", "--detach", "--no-deps", "--force-recreate", EMBEDDER_SERVICE, timeout=600)
+            elif state.get("embedder_unit"):
+                # The unit reads the TLS files and the Bearer key written above: (re)start it on them.
+                runner(["systemctl", "restart", state["embedder_unit"]], timeout=120)
+            activation = _activate_embedder_in_store(estate, state, runner, output, endpoint_base=endpoint_identity)
+        if adopted:
+            _adopt_backup(estate, "config/api.json", owner)
+            _adopt_backup(estate, _ingest_rel(state), owner)
+        _update_api_embedder(estate, state, owner, endpoint=endpoint, profile=pin.profile,
+                             model_id=pin.model_id, ca_file=ca_path, api_key_file=key_path, enabled=True)
+        _update_ingest_embedding(estate, owner, profile=pin.profile, ca_file=ca_path,
+                                 api_key_file=key_path, enabled=True, rel=_ingest_rel(state))
+    else:
+        _update_api_embedder(estate, state, owner, enabled=False)
+        _update_ingest_embedding(estate, owner, enabled=False, rel=_ingest_rel(state))
+    recreate_api(estate, state, runner, output)
+    recreate_ingest(estate, state, runner, output)
+    if activation is not None:
+        state["embedder"]["generation_id"] = activation.get("generation_id")
+        state["embedder"]["index"] = activation.get("index")
+        persist(state)
+    output.write("Embedder weights pinned: %s (sha256 %s, pooling cls, parity %s).\n"
+                 % (target, pin.weights_sha256, parity_status))
     return state["embedder"]
 
 
@@ -2245,15 +3693,35 @@ def run_digester(args, *, estate, output, input_fn=input, fetch=None, runner=Non
     or pin Docling layout weights via an operator pin file (--weights local import or --download after licence prompt)."""
     state = load_state(estate)
     owner = (state["puid"], state["pgid"])
+    def _enable_documents_and_bundle():
+        if os.path.lexists(estate.path("config/api.json")):
+            api_cfg = estate.read_json("config/api.json")
+            api_cfg.setdefault("documents", {})["enabled"] = not bool(state.get("read_only"))
+            estate.write_json("config/api.json", api_cfg, 0o600, owner)
+        if os.path.lexists(estate.path("tls/gateway.pem")) and state.get("endpoint_host"):
+            base = "https://%s:%d" % (state["endpoint_host"], GATEWAY_PORT)
+            api_cfg = estate.read_json("config/api.json") if os.path.lexists(estate.path("config/api.json")) else None
+            write_ep, ks_desc = _build_knowledge_descriptor(state, base_endpoint=base, api_cfg=api_cfg)
+            bundle = build_registration_bundle(
+                name=state.get("bundle_name", "RelayBrain"),
+                slug=state.get("slug", "relaybrain"),
+                endpoint=base + "/knowledge/search",
+                get_endpoint=base + "/knowledge/get",
+                write_endpoint=write_ep,
+                descriptor_knowledge=ks_desc,
+                certificate_pem=estate.read("tls/gateway.pem").decode("ascii"),
+            )
+            estate.write_json("registration-bundle.json", bundle, 0o644)
+
     if args.weight_free:
         state["digester"] = {"mode": "weight-free", "ocr": True}
+        _enable_documents_and_bundle()
         if state["profile"] == "solo-compose":
             estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
         save_state(estate, state)
-        if (runner is not None and state["profile"] == "solo-compose"
-                and state["step"] in ("lifecycle-accepted", "ready")
-                and not state.get("restore_denied") and not is_restore_denied(estate.root)):
+        if runner is not None and state["profile"] == "solo-compose" and api_running(estate, state):
             Operations(estate, state, runner, output=output).compose("up", "--detach", "--no-deps", DIGEST_SERVICE, timeout=600)
+        recreate_api(estate, state, runner, output)
         output.write("Digester: weight-free mode (pypdfium2 + python-docx + Tesseract OCR).\n")
         return state["digester"]
     _require(args.pin is not None, "--pin is required unless --weight-free")
@@ -2295,13 +3763,13 @@ def run_digester(args, *, estate, output, input_fn=input, fetch=None, runner=Non
     estate.write("digester-models/pin.json", pin_bytes, 0o640, owner)
     state["digester"] = {"mode": "pinned", "model_id": pin["model_id"], "weights_sha256": pin["sha256"],
                          "weights": str(target), "ocr": True, "acceptance": acceptance}
+    _enable_documents_and_bundle()
     if state["profile"] == "solo-compose":
         estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
     save_state(estate, state)
-    if (runner is not None and state["profile"] == "solo-compose"
-            and state["step"] in ("lifecycle-accepted", "ready")
-            and not state.get("restore_denied") and not is_restore_denied(estate.root)):
+    if runner is not None and state["profile"] == "solo-compose" and api_running(estate, state):
         Operations(estate, state, runner, output=output).compose("up", "--detach", "--no-deps", DIGEST_SERVICE, timeout=600)
+    recreate_api(estate, state, runner, output)
     output.write("Digester weights pinned: %s (sha256 %s).\n" % (target, pin["sha256"]))
     return state["digester"]
 
@@ -2354,8 +3822,50 @@ def run_doctor(args, *, estate, probes, runner, output, now=None, get=pinned_get
         # lifecycle login mounted for that run only.
         out = harness(estate, state, runner, API_SERVICE, argv, secrets=LIFECYCLE_SECRET_FILES, interactive=False)
         report["budgets"] = parse_json(out, "doctor")
+    if codemap_enabled(state):
+        report["codemap"] = _codemap_doctor_checks(estate, state, probes)
     output.write(json.dumps(report, indent=2, sort_keys=True, default=str) + "\n")
     return report
+
+
+def _codemap_doctor_checks(estate, state, probes):
+    """Non-secret CodeMap posture checks (Q6=A): UID non-collision, forge-credentials 0700/0400, service health."""
+    cm = state.get("codemap") or {}
+    reserved = {state["puid"], *(DIGEST_UID_BASE + s for s in range(DIGEST_SLOTS))}
+    worker_uids = [CODEMAP_UID_BASE + s for s in range(CODEMAP_EXTRACT_SLOTS)]
+    uid_collision = any(u in reserved for u in worker_uids)
+    creds_root = estate.path(CODEMAP_FORGE_CREDS_DIR)
+    creds_ok = False
+    cred_names = []
+    if os.path.lexists(creds_root):
+        info = os.lstat(creds_root)
+        creds_ok = not stat.S_ISLNK(info.st_mode) and stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
+        if creds_ok:
+            for entry_name in sorted(os.listdir(creds_root)):
+                ep = creds_root / entry_name
+                einfo = os.lstat(ep)
+                if stat.S_ISLNK(einfo.st_mode) or not stat.S_ISREG(einfo.st_mode) or stat.S_IMODE(einfo.st_mode) != 0o400:
+                    creds_ok = False
+                else:
+                    cred_names.append("forge/" + entry_name)
+    qdrant_url = (
+        ("http://%s:%d" % (CODEMAP_QDRANT_SERVICE, CODEMAP_QDRANT_PORT))
+        if state["profile"] == "solo-compose"
+        else (cm.get("qdrant_url") or ("http://127.0.0.1:%d" % CODEMAP_QDRANT_PORT))
+    )
+    services = {}
+    if state["profile"] == "solo-compose" and hasattr(probes, "containers"):
+        for svc in (CODEMAP_SERVICE, CODEMAP_WORKER_SERVICE, CODEMAP_QDRANT_SERVICE):
+            services[svc] = len(probes.containers(state["core_project"], svc)) == 1
+    return {
+        "enabled": True,
+        "uid_collision": uid_collision,
+        "forbidden_uids": codemap_forbidden_uids(state["puid"]),
+        "forge_credentials": {"ok": creds_ok, "count": len(cred_names), "names": cred_names},
+        "mirrors_quota_bytes": CODEMAP_MIRRORS_QUOTA_BYTES,
+        "qdrant_url": qdrant_url,
+        "services": services,
+    }
 
 
 PURGE = ("pgdata", "cas", "staging", "secrets", "config", "models", "digester-models")
@@ -2373,30 +3883,49 @@ def _group_exists(name):
 def run_uninstall(args, *, estate, runner, output, input_fn=input, group_exists=None):
     state = load_state(estate)
     ops = Operations(estate, state, runner, output=output)
+    cm_on = codemap_enabled(state)
     if state["profile"] == "solo-compose":
-        ops.compose("rm", "--stop", "--force", API_SERVICE, INGEST_SERVICE, DIGEST_SERVICE,
-                    LIFECYCLE_SERVICE, GATEWAY_SERVICE, PG_SERVICE, timeout=600)
+        services = [API_SERVICE, INGEST_SERVICE, DIGEST_SERVICE, EMBEDDER_SERVICE, LIFECYCLE_SERVICE, GATEWAY_SERVICE, PG_SERVICE]
+        if cm_on:
+            services = [CODEMAP_SERVICE, CODEMAP_WORKER_SERVICE, CODEMAP_QDRANT_SERVICE] + services
+        ops.compose("rm", "--stop", "--force", *services, timeout=600)
         runner(["systemctl", "disable", "--now", CLOCKD_UNIT], timeout=120)
     else:
-        for unit in HOST_UNITS + (DIGEST_UNIT,):
+        units = list(HOST_UNITS) + [DIGEST_UNIT]
+        if cm_on:
+            units += [CODEMAP_SERVICE_UNIT, CODEMAP_WORKER_UNIT]
+        for unit in units:
             runner(["systemctl", "disable", "--now", unit], timeout=120)
         ops.compose("rm", "--stop", "--force", GATEWAY_SERVICE, PG_SERVICE, timeout=600)
     deleted = []
     if args.purge:
         created = state.get("service_account_created") or {}
         accounts = [kind for kind in ("user", "group") if created.get(kind) is True]
-        vol_names = ([data_volume_name(state), state["core_project"] + "_" + DIGEST_SOCK_VOLUME]
-                     if state["profile"] == "solo-compose" else [])
+        vol_names = []
+        if state["profile"] == "solo-compose":
+            vol_names = [data_volume_name(state), state["core_project"] + "_" + DIGEST_SOCK_VOLUME]
+            if cm_on:
+                proj = state["core_project"]
+                vol_names += [
+                    proj + "_" + CODEMAP_SOCK_VOLUME,
+                    proj + "_" + CODEMAP_GUARDIAN_VOLUME,
+                    proj + "_" + CODEMAP_MIRRORS_VOLUME,
+                    proj + "_" + CODEMAP_QDRANT_VOLUME,
+                ]
+        purge_dirs = list(PURGE)
+        for extra_rel in (CODEMAP_FORGE_CREDS_DIR, "codemap-mirrors"):
+            if cm_on or os.path.lexists(estate.path(extra_rel)):
+                purge_dirs.append(extra_rel)
         output.write("--purge permanently deletes, with no way back:\n" + "".join(
             "  volume %s\n" % v for v in vol_names) + "".join(
-            "  %s/%s\n" % (estate.root, rel) for rel in PURGE) + "".join(
+            "  %s/%s\n" % (estate.root, rel) for rel in purge_dirs) + "".join(
             "  the system %s %s the installer created\n" % (kind, SERVICE_ACCOUNT) for kind in accounts))
         answer = input_fn("Type 'purge' to delete them: ")
         _require(type(answer) is str and answer.strip() == "purge", "not confirmed: nothing was deleted")
         for vol in vol_names:
             runner(["docker", "volume", "rm", "--force", vol], timeout=120)
             deleted.append("volume:" + vol)
-        for rel in PURGE:
+        for rel in purge_dirs:
             target = estate.path(rel)
             if os.path.lexists(target):
                 _require(not os.path.islink(target), "refused symbolic link at " + str(target))
@@ -2689,9 +4218,15 @@ def run_restore(args, *, estate, runner, output):
     save_state(estate, state)
 
     if state["profile"] == "solo-compose":
-        ops.compose("stop", API_SERVICE, INGEST_SERVICE, DIGEST_SERVICE, LIFECYCLE_SERVICE, GATEWAY_SERVICE, timeout=300)
+        stop_services = [API_SERVICE, INGEST_SERVICE, DIGEST_SERVICE, LIFECYCLE_SERVICE, GATEWAY_SERVICE]
+        if codemap_enabled(state):
+            stop_services = [CODEMAP_SERVICE, CODEMAP_WORKER_SERVICE, CODEMAP_QDRANT_SERVICE] + stop_services
+        ops.compose("stop", *stop_services, timeout=300)
     else:
-        for unit in HOST_UNITS + (DIGEST_UNIT,):
+        stop_units = list(HOST_UNITS) + [DIGEST_UNIT]
+        if codemap_enabled(state):
+            stop_units += [CODEMAP_SERVICE_UNIT, CODEMAP_WORKER_UNIT]
+        for unit in stop_units:
             runner(["systemctl", "stop", unit], timeout=120)
 
     # 3. Ensure volumes/PostgreSQL are ready, recreate/sync cluster roles, restore PostgreSQL archive preserving
@@ -2864,10 +4399,17 @@ def run_resume(args, *, estate, runner, output, sleep=time.sleep):
              "post-restore CAS reconciliation is not clean; resolve orphan/missing CAS anomalies before starting services")
     ops = Operations(estate, state, runner, output=output)
     if state["profile"] == "solo-compose":
-        ops.compose("up", "--detach", "--no-deps", *solo_document_services(state), LIFECYCLE_SERVICE, GATEWAY_SERVICE,
-                    timeout=600)
+        extra_services = [EMBEDDER_SERVICE] if (
+            (state.get("embedder") or {}).get("mode") == "pinned"
+            and (state.get("embedder") or {}).get("parity") == "passed"
+        ) else []
+        ops.compose("up", "--detach", "--no-deps", *solo_document_services(state), *extra_services,
+                    LIFECYCLE_SERVICE, GATEWAY_SERVICE, timeout=600)
         ops.wait_checkpoint(state["deployment_id"], sleep=sleep)
         ops.compose("up", "--no-deps", "--detach", API_SERVICE, timeout=600)
+        if codemap_enabled(state):
+            ops.compose("up", "--no-deps", "--detach", CODEMAP_QDRANT_SERVICE, CODEMAP_WORKER_SERVICE,
+                        CODEMAP_SERVICE, timeout=600)
     else:
         units = list(HOST_UNITS)
         if state.get("digester"):
@@ -2875,6 +4417,9 @@ def run_resume(args, *, estate, runner, output, sleep=time.sleep):
         runner(["systemctl", "start", units[1]], timeout=120)
         ops.wait_checkpoint(state["deployment_id"], sleep=sleep)
         runner(["systemctl", "start", units[0]], timeout=120)
+        if codemap_enabled(state):
+            runner(["systemctl", "start", CODEMAP_WORKER_UNIT], timeout=120)
+            runner(["systemctl", "start", CODEMAP_SERVICE_UNIT], timeout=120)
     clear_entry(estate.entry(RESTORE_DENY_LOCK))
     state["restore_denied"] = False
     state.pop("restore_id", None)
@@ -2884,6 +4429,133 @@ def run_resume(args, *, estate, runner, output, sleep=time.sleep):
     save_state(estate, state)
     output.write("Post-restore lifecycle checkpoint initialized; services resumed.\n")
     return state
+
+
+def run_codemap_enable(args, *, estate, runner, output, systemd_dir="/etc/systemd/system"):
+    """Post-init idempotent enablement of the --with-codemap extension (Q1=A, Q3=A)."""
+    require_codemap_enable_permitted()  # before anything is read, written or started
+    state = load_state(estate)
+    owner = (state["puid"], state["pgid"])
+    _require(not getattr(args, "air_gapped", False) or getattr(args, "bundle_dir", None),
+             "--air-gapped needs --bundle-dir")
+    cm_source = codemap_source_tree(args.codemap_source_dir)
+    files = verify_airgap_bundle(args.bundle_dir, with_codemap=True) if getattr(args, "air_gapped", False) else None
+    state["codemap"] = {
+        "enabled": True,
+        "source_dir": cm_source,
+        "image_tag": getattr(args, "codemap_image_tag", None) or state["image_tag"],
+        "qdrant_url": getattr(args, "codemap_qdrant_url", None),
+        "allowed_hosts": getattr(args, "codemap_allowed_hosts", "") or "",
+    }
+    write_codemap_config(estate, state)
+    estate.write("gateway/nginx.conf", render_gateway_conf(
+        API_SERVICE if state["profile"] == "solo-compose" else "127.0.0.1", with_codemap=True), 0o644, owner)
+    ops = Operations(estate, state, runner, systemd_dir=systemd_dir, output=output)
+    if state["profile"] == "solo-compose":
+        if getattr(args, "air_gapped", False):
+            loaded = ops.load_images(files, with_codemap=True)
+            state.setdefault("images", {}).update(loaded)
+        else:
+            state.setdefault("images", {})["codemap_qdrant"] = ops.pull_pinned(CODEMAP_QDRANT_IMAGE)
+            ops.build_codemap_images(cm_source)
+        estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+        ops.prepare_volumes()
+    else:
+        ops.install_unit(CODEMAP_WORKER_UNIT, render_codemap_worker_unit(estate.root, state), start=False)
+        ops.install_unit(CODEMAP_SERVICE_UNIT, render_codemap_service_unit(estate.root, state), start=False)
+    ops.provision_codemap(cm_source)
+    save_state(estate, state)
+    if state["step"] in ("lifecycle-accepted", "ready") and not is_restore_denied(estate.root):
+        if state["profile"] == "solo-compose":
+            ops.compose("up", "--detach", "--no-deps", CODEMAP_QDRANT_SERVICE, CODEMAP_WORKER_SERVICE,
+                        CODEMAP_SERVICE, timeout=600)
+        else:
+            runner(["systemctl", "enable", "--now", CODEMAP_WORKER_UNIT], timeout=120)
+            runner(["systemctl", "enable", "--now", CODEMAP_SERVICE_UNIT], timeout=120)
+    recreate_api(estate, state, runner, output)
+    output.write("CodeMap extension enabled (--with-codemap).\n")
+    return state
+
+
+def _validate_forge_cred_name(name):
+    _require(type(name) is str and CODEMAP_FORGE_CRED_NAME_RE.fullmatch(name) is not None,
+             "credential name must match ^forge/[a-z0-9][a-z0-9._-]{0,62}$")
+    return name.split("/", 1)[1]
+
+
+def run_codemap_credential(args, *, estate, output, getpass_fn=getpass.getpass, isatty_fn=None):
+    """Sealed forge credential management (Q2=A): open_nofollow, 0700/0400, zero argv/stdout secrets."""
+    state = load_state(estate)
+    owner = (state["puid"], state["pgid"])
+    action = args.cred_action
+    if action == "add":
+        slug = _validate_forge_cred_name(args.name)
+        from_file = getattr(args, "from_file", None)
+        if from_file is not None:
+            secret_bytes = read_regular(os.path.abspath(from_file), 64 * 1024)
+            _require(len(secret_bytes.strip()) > 0, "credential secret must not be empty")
+        else:
+            tty_ok = (sys.stdin is not None and sys.stdin.isatty()) if isatty_fn is None else bool(isatty_fn())
+            _require(tty_ok, "credential add requires --from-file or an interactive TTY")
+            entered = getpass_fn("Forge credential secret for %s: " % args.name)
+            _require(type(entered) is str and len(entered.strip()) > 0 and len(entered.encode("utf-8")) <= 64 * 1024,
+                     "credential secret must be non-empty and <= 64 KiB")
+            secret_bytes = entered.encode("utf-8")
+        estate.ensure_dir(CODEMAP_FORGE_CREDS_DIR, 0o700, owner)
+        rel = CODEMAP_FORGE_CREDS_DIR + "/" + slug
+        target = estate.entry(rel)
+        if os.path.lexists(target):
+            info = os.lstat(target)
+            _require(not stat.S_ISLNK(info.st_mode) and stat.S_ISREG(info.st_mode),
+                     "refused non-regular file at " + str(target))
+            os.chmod(target, 0o600)
+            os.unlink(target)
+        fd = open_nofollow(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        try:
+            os.write(fd, secret_bytes)
+            os.fsync(fd)
+            os.fchmod(fd, 0o400)
+            estate.chown(fd, *owner)
+        finally:
+            os.close(fd)
+        res = {"action": "add", "name": args.name, "bytes": len(secret_bytes), "mode": "0400"}
+        output.write(json.dumps(res, sort_keys=True) + "\n")
+        return res
+    if action == "list":
+        creds_root = estate.path(CODEMAP_FORGE_CREDS_DIR)
+        items = []
+        if os.path.lexists(creds_root):
+            root_info = os.lstat(creds_root)
+            _require(not stat.S_ISLNK(root_info.st_mode) and stat.S_ISDIR(root_info.st_mode),
+                     "refused symbolic link at " + str(creds_root))
+            for entry_name in sorted(os.listdir(creds_root)):
+                ep = creds_root / entry_name
+                info = os.lstat(ep)
+                _require(not stat.S_ISLNK(info.st_mode) and stat.S_ISREG(info.st_mode),
+                         "refused non-regular file in forge-credentials: " + entry_name)
+                items.append({
+                    "name": "forge/" + entry_name,
+                    "mode": "%04o" % stat.S_IMODE(info.st_mode),
+                    "uid": info.st_uid,
+                    "gid": info.st_gid,
+                    "bytes": info.st_size,
+                    "mtime_utc": datetime.fromtimestamp(info.st_mtime, tz=timezone.utc).isoformat(),
+                })
+        res = {"credentials": items}
+        output.write(json.dumps(res, indent=2, sort_keys=True) + "\n")
+        return res
+    if action == "remove":
+        slug = _validate_forge_cred_name(args.name)
+        target = estate.entry(CODEMAP_FORGE_CREDS_DIR + "/" + slug)
+        _require(os.path.lexists(target), "credential not found: " + args.name)
+        info = os.lstat(target)
+        _require(not stat.S_ISLNK(info.st_mode) and stat.S_ISREG(info.st_mode),
+                 "refused non-regular file at " + str(target))
+        os.unlink(target)
+        res = {"action": "remove", "name": args.name, "removed": True}
+        output.write(json.dumps(res, sort_keys=True) + "\n")
+        return res
+    raise InstallerRefused("unknown codemap credential action: " + repr(action))
 
 
 def build_parser():
@@ -2923,9 +4595,19 @@ def build_parser():
                    help="accept the root-equivalent docker group grant of the clockd unit (solo-compose) or "
                         "relaybrain-pg-source (host-units) without the y/N prompt")
     p.add_argument("--backup-retention-days", type=int, default=DEFAULT_BACKUP_RETENTION_DAYS)
+    p.add_argument("--read-only", action="store_true",
+                   help="disable governor writes (note writes & reads remain enabled by default unless set)")
+    p.add_argument("--with-codemap", action="store_true",
+                   help="enable the optional CodeMap extension (codemap-service, codemap-worker, codemap-qdrant)")
+    p.add_argument("--codemap-source-dir", default=None, help="the relaybrain-codemap source tree (required with --with-codemap)")
+    p.add_argument("--codemap-image-tag", default=None, help="image tag for codemap-service and codemap-worker")
+    p.add_argument("--codemap-qdrant-url", default=None, help="host-units: optional Qdrant URL override")
+    p.add_argument("--codemap-allowed-hosts", default="", help="comma-separated allowed forge hosts for codemap-service")
 
     p = estate(sub.add_parser("soak-clock", help="step 4: clock soak under load; the operator accepts the bounds"))
     p.add_argument("--duration", type=float, default=None)
+    p.add_argument("--accept-measured-bounds", action="store_true",
+                   help="accept measured bounds after running the full soak without interactive prompt")
 
     p = estate(sub.add_parser("register", help="step 5: channel bearer, gateway certificate, gateway, bundle /2"))
     p.add_argument("--name", default="RelayBrain")
@@ -2938,6 +4620,8 @@ def build_parser():
 
     p = estate(sub.add_parser("soak-lifecycle", help="step 6a: lifecycle soak, accept, start lifecycle then API"))
     p.add_argument("--duration", type=float, default=None)
+    p.add_argument("--accept-measured-bounds", action="store_true",
+                   help="accept measured budgets after running the full soak without interactive prompt")
 
     estate(sub.add_parser("verify", help="step 7: readiness through the gateway; reports the smoke search honestly"))
 
@@ -2947,6 +4631,34 @@ def build_parser():
     mode.add_argument("--weights", default=None)
     mode.add_argument("--download", action="store_true")
     p.add_argument("--pin", default=None)
+    p.add_argument("--parity-report", default=None, help="verified embedder parity report JSON path")
+    p.add_argument("--accept-licence", "--accept-license", dest="accept_licence", action="store_true",
+                   help="accept the pinned model licence terms without interactive prompt")
+    p.add_argument("--threads", type=int, default=EMBEDDER_DEFAULT_THREADS,
+                   help="host-units: CPU threads of the rendered embedder unit (default %d)" % EMBEDDER_DEFAULT_THREADS)
+    p.add_argument("--adopt", action="store_true",
+                   help="a hand-built host-units estate with no install-state.json: verify its config/api.json and "
+                        "ingest configuration, then turn the embedder on beside its existing drivers")
+    p.add_argument("--api-unit", default=None, help="--adopt: the API's systemd unit (restarted on the new config)")
+    p.add_argument("--ingest-unit", default=None, help="--adopt: the ingest worker's systemd unit (restarted)")
+    p.add_argument("--embedder-unit", default=None,
+                   help="--adopt: the installed embedder unit, restarted on the estate's TLS files before activation")
+    p.add_argument("--ingest-config", default=None,
+                   help="--adopt: the ingest configuration, relative to the estate (default config/ingest.json)")
+    p.add_argument("--venv", default=None, help="--adopt: the root-owned venv the units run from (default: this one)")
+    p.add_argument("--embedder-port", type=int, default=None,
+                   help="--adopt: loopback port for the rendered embedder unit and endpoints (default %d)"
+                        % EMBEDDER_PORT)
+    p.add_argument("--accelerator", choices=("cpu", "cuda"), default="cpu",
+                   help="embedder hardware runtime mode for the rendered unit (default: cpu)")
+    p.add_argument("--gpu-device", default=None,
+                   help="CUDA device selector for --accelerator cuda (e.g. 0, 1, all; default: 0)")
+    p.add_argument("--gpu-layers", type=int, default=None,
+                   help="number of model layers offloaded to GPU for --accelerator cuda (default: 99)")
+    p.add_argument("--embedder-image", default=None,
+                   help="override pinned llama.cpp image reference (e.g. server-cuda@sha256:...)")
+    p.add_argument("--start-period-seconds", type=int, default=None,
+                   help="override Docker healthcheck start-period seconds (default: 10 cpu, 75 cuda)")
 
     p = estate(sub.add_parser("digester", help="DD-8 (R-e): select weight-free OCR/parsing or import/download pinned Docling weights"))
     dmode = p.add_mutually_exclusive_group(required=True)
@@ -2977,6 +4689,25 @@ def build_parser():
     p = estate(sub.add_parser("uninstall", help="stop everything; keep data unless --purge is confirmed"))
     p.add_argument("--purge", action="store_true")
 
+    p = estate(sub.add_parser("codemap-enable", help="post-init idempotent enablement of the --with-codemap extension"))
+    p.add_argument("--codemap-source-dir", required=True, help="the relaybrain-codemap source tree")
+    p.add_argument("--codemap-image-tag", default=None)
+    p.add_argument("--codemap-qdrant-url", default=None)
+    p.add_argument("--codemap-allowed-hosts", default="")
+    p.add_argument("--air-gapped", action="store_true")
+    p.add_argument("--bundle-dir", default=None)
+
+    cm_parser = sub.add_parser("codemap", help="CodeMap extension management (sealed forge credentials)")
+    cm_sub = cm_parser.add_subparsers(dest="codemap_group", required=True)
+    cred_parser = cm_sub.add_parser("credential", help="manage sealed forge credentials (0400, no argv secrets)")
+    cred_sub = cred_parser.add_subparsers(dest="cred_action", required=True)
+    p = estate(cred_sub.add_parser("add", help="store a sealed forge credential from --from-file or TTY getpass"))
+    p.add_argument("--name", required=True, help="credential name (forge/<slug>)")
+    p.add_argument("--from-file", default=None, help="regular file containing the secret (open_nofollow)")
+    estate(cred_sub.add_parser("list", help="list sealed forge credential names and modes (never secret bytes)"))
+    p = estate(cred_sub.add_parser("remove", help="remove a sealed forge credential"))
+    p.add_argument("--name", required=True, help="credential name (forge/<slug>)")
+
     sub.add_parser("owner-bootstrap", help=argparse.SUPPRESS, add_help=False)
     return parser
 
@@ -2989,6 +4720,8 @@ def main(argv=None, *, runner=None, probes=None, output=sys.stdout, chown=os.fch
         return owner_bootstrap_main(args_list[1:])
     if args_list[:1] == ["prepare-volumes"]:
         return prepare_volumes_main(args_list[1:])
+    if args_list[:1] == ["activate-embedder"]:
+        return activate_embedder_main(args_list[1:])
     args = build_parser().parse_args(args_list)
     runner = runner or Runner(log=sys.stderr)
     probes = probes or HostProbes(runner)
@@ -3018,7 +4751,9 @@ def main(argv=None, *, runner=None, probes=None, output=sys.stdout, chown=os.fch
         elif args.command == "verify":
             return 0 if run_verify(args, estate=estate, probes=probes, output=output)["ready"] else 1
         elif args.command == "embedder":
-            run_embedder(args, estate=estate, output=output)
+            run_embedder(args, estate=estate, output=output,
+                         input_fn=input if sys.stdin is not None and sys.stdin.isatty() else None,
+                         runner=runner)
         elif args.command == "digester":
             run_digester(args, estate=estate, output=output, runner=runner)
         elif args.command == "doctor":
@@ -3031,6 +4766,10 @@ def main(argv=None, *, runner=None, probes=None, output=sys.stdout, chown=os.fch
             run_resume(args, estate=estate, runner=runner, output=output)
         elif args.command == "uninstall":
             run_uninstall(args, estate=estate, runner=runner, output=output)
+        elif args.command == "codemap-enable":
+            run_codemap_enable(args, estate=estate, runner=runner, output=output)
+        elif args.command == "codemap":
+            run_codemap_credential(args, estate=estate, output=output)
         return 0
     except InstallerRefused as error:
         sys.stderr.write("relaybrain install: refused: %s\n" % error)

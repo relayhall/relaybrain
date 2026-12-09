@@ -119,7 +119,7 @@ class LegacyOwnerTests(kf_base.KnowledgeFabricTests):
         self.assertEqual(self.paths("sub-C"), {PROJ_META})          # the tagged project note stays the project's
         mine = self.personal["sub-A"]
         rows = {ref_path(r["ref"]): r for r in self.search("sub-A")["results"]}
-        self.assertEqual(rows[SHARED]["compartment"], {"id": mine, "label": "Alpha"})
+        self.assertEqual(rows[SHARED]["compartment"], {"id": mine, "label": "Alpha", "kind": "personal"})
         self.assertEqual(rows[SHARED]["category"], "kf:shared")     # the area's own category is kept for filters
         self.assertEqual(rows[SOURCE]["category"], "kf:source")
         for path in LEGACY:

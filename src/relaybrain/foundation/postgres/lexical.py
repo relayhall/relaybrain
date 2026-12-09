@@ -1,7 +1,8 @@
 """Inactive bounded PostgreSQL lexical driver and synthetic owner maintenance."""
-import math,time
+import math,re,time
 from pathlib import Path
 from . import access_encoding as enc
+from ...bm25 import MIN_TOKEN_CHARS, STOPWORDS
 from .cas_files import open_cas_file
 from .lifecycle import _transaction,_one
 from .native_repository import run_transient_retried
@@ -79,6 +80,27 @@ def inputs(q,ids,f,limit):
     validate("filter",f)
     return scope,list(f["kinds"]),f.get("categories")
 
+_EXPLICIT_WEBSEARCH_RE = re.compile(r'"|\bOR\b|(?:^|\s)-\S')
+_WORD_RE = re.compile(r"[^\W_]+")
+
+def _selective_natural_query(q):
+    """Extract up to 3 longest non-stopword tokens for natural-language fallback when raw AND returns 0."""
+    if _EXPLICIT_WEBSEARCH_RE.search(q):
+        return None
+    toks, seen = [], set()
+    for tok in _WORD_RE.findall(q.lower()):
+        if len(tok) < MIN_TOKEN_CHARS or tok in STOPWORDS or tok in seen:
+            continue
+        seen.add(tok)
+        toks.append(tok)
+    if not toks:
+        return None
+    chosen = [tok for _, tok in sorted(sorted(enumerate(toks), key=lambda item: (-len(item[1]), item[0]))[:3])]
+    sel = " ".join(chosen)
+    if not sel or sel == q.strip().lower() or len(sel) > 1024:
+        return None
+    return sel
+
 class LexicalDriver:
     """Only the qualified psycopg pool supplies genuinely bounded acquisition."""
     compartments=None
@@ -94,21 +116,29 @@ class LexicalDriver:
         if not scope:return []
         try:
             with self.pool.connection(timeout=min(2.0,left)) as connection:
+                def _exec_search(c, query_text):
+                    if self.chain is None:
+                        c.execute(QUERY,(query_text,self.deployment,scope,kinds,categories,categories,limit))
+                        r_rows=c.fetchall()
+                        c.execute(QUERY_CHUNKS,(query_text,self.deployment,scope,kinds,categories,categories,limit))
+                        c_rows=c.fetchall()
+                    else:
+                        c.execute("SELECT ref FROM rb_lexical.search_refs(%s,%s,%s,%s,%s,%s,%s)",
+                            (self.deployment,self.chain,query_text,scope,kinds,categories,limit))
+                        r_rows=c.fetchall()
+                        c.execute("SELECT ref FROM rb_lexical.search_chunk_refs(%s,%s,%s,%s,%s,%s,%s)",
+                            (self.deployment,self.chain,query_text,scope,kinds,categories,limit))
+                        c_rows=c.fetchall()
+                    return r_rows, c_rows
+
                 def _query_once(c):
                     ms=min(3000,int(remaining(deadline)*1000))
                     c.execute("SELECT set_config('statement_timeout',%s,true),set_config('lock_timeout',%s,true)",(str(ms),str(min(1000,ms))))
-                    if self.chain is None:
-                        c.execute(QUERY,(q,self.deployment,scope,kinds,categories,categories,limit))
-                        rows=c.fetchall()
-                        c.execute(QUERY_CHUNKS,(q,self.deployment,scope,kinds,categories,categories,limit))
-                        chunk_rows=c.fetchall()
-                    else:
-                        c.execute("SELECT ref FROM rb_lexical.search_refs(%s,%s,%s,%s,%s,%s,%s)",
-                            (self.deployment,self.chain,q,scope,kinds,categories,limit))
-                        rows=c.fetchall()
-                        c.execute("SELECT ref FROM rb_lexical.search_chunk_refs(%s,%s,%s,%s,%s,%s,%s)",
-                            (self.deployment,self.chain,q,scope,kinds,categories,limit))
-                        chunk_rows=c.fetchall()
+                    rows,chunk_rows=_exec_search(c,q)
+                    if not rows and not chunk_rows:
+                        sel_q=_selective_natural_query(q)
+                        if sel_q is not None and remaining(deadline) > 0.05:
+                            rows,chunk_rows=_exec_search(c,sel_q)
                     remaining(deadline)
                     enc.require(len(rows)<=limit and len(chunk_rows)<=limit,"row bound")
                     refs=merge([enc.ref(row[0]) for row in rows],[enc.ref(row[0]) for row in chunk_rows],limit)

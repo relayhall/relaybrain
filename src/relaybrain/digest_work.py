@@ -11,6 +11,7 @@ The order main() runs (read_request, apply_limits, handle, write_answer) is the 
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import fcntl
 import json
@@ -56,7 +57,7 @@ def read_request() -> dict:
     if len(raw) > REQUEST_MAX_BYTES:
         raise ValueError("request line too long")
     request = json.loads(raw.decode("utf-8"))
-    if not isinstance(request, dict) or request.get("op") not in ("probe", "digest"):
+    if not isinstance(request, dict) or request.get("op") not in ("probe", "digest", "extract_audio", "extract_images"):
         raise ValueError("bad request")
     if not isinstance(request.get("fd"), int):
         raise ValueError("bad request")
@@ -94,6 +95,57 @@ def handle(request: dict) -> dict:
     if op == "probe":
         name = request.get("original_filename")
         return parsers.probe_document(fd, media_type, original_filename=str(name) if name is not None else None).to_dict()
+    if op == "extract_audio":
+        offset = float(request.get("offset_seconds", 0.0))
+        duration = float(request.get("duration_seconds", parsers.AUDIO_SEGMENT_MAX_SECONDS))
+        try:
+            seg = parsers.extract_audio_segment(
+                fd,
+                media_type,
+                offset_seconds=offset,
+                duration_seconds=duration,
+            )
+        except TimeoutError:
+            return {"status": "absent", "code": "timeout", "reason": "timeout", "detail": "ffmpeg_timeout"}
+        except parsers.ParserUnavailable as exc:
+            return {"status": "absent", "code": "parser-unavailable", "reason": "parser-unavailable", "detail": str(exc)}
+        except ValueError as exc:
+            return {"status": "absent", "code": "parse-error", "reason": "parse-error", "detail": str(exc)[:200]}
+        return {
+            "status": "ok",
+            "code": None,
+            "pcm_b64": base64.b64encode(seg.pcm).decode("ascii"),
+            "sample_rate": seg.sample_rate,
+            "channels": seg.channels,
+            "sample_width_bytes": seg.sample_width_bytes,
+            "duration_seconds": seg.duration_seconds,
+            "eof": seg.eof,
+        }
+    if op == "extract_images":
+        max_pages = int(request.get("max_pages", parsers.PNG_EXTRACT_DEFAULT_PAGES))
+        only_blank = bool(request.get("only_blank_text", True))
+        try:
+            res = parsers.extract_sanitized_pngs(
+                fd,
+                media_type,
+                max_pages=max_pages,
+                only_blank_text=only_blank,
+            )
+        except TimeoutError:
+            return {"status": "absent", "code": "timeout", "reason": "timeout", "detail": "image_extract_timeout"}
+        except parsers.ParserUnavailable as exc:
+            return {"status": "absent", "code": "parser-unavailable", "reason": "parser-unavailable", "detail": str(exc)}
+        except ValueError as exc:
+            return {"status": "absent", "code": "parse-error", "reason": "parse-error", "detail": str(exc)[:200]}
+        if isinstance(res, parsers.Absent):
+            return {"status": "absent", "code": res.reason, "reason": res.reason, "detail": res.detail}
+        return {
+            "status": "ok",
+            "code": None,
+            "pages": res.pages,
+            "pngs_b64": [base64.b64encode(p).decode("ascii") for p in res.pngs],
+            "truncated": res.truncated,
+        }
     result = parsers.safe_parse(fd, media_type, ocr=bool(request.get("ocr", True)),
                                 timeout_seconds=float(request.get("timeout", parsers.PARSE_DEFAULT_TIMEOUT_SECONDS)))
     if isinstance(result, parsers.Derived):

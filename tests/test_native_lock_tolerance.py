@@ -1,4 +1,6 @@
 """Unit tests for native request & driver transient lock-timeout tolerance vs fail-closed denials."""
+import unittest.mock as _s0b_mock
+from relaybrain.foundation.postgres import native as _s0b_native
 import base64
 import enum
 import json
@@ -415,6 +417,7 @@ class FinalAccessLockToleranceTests(unittest.TestCase):
 
 class NativeHttpAndDriversLockToleranceTests(unittest.TestCase):
     def setUp(self):
+        _s0b = _s0b_mock.patch.object(_s0b_native, "wire_catalog", lambda _source, _ids: {}); _s0b.start(); self.addCleanup(_s0b.stop)  # S0b: this fake checkout serves no compartment catalog read
         self.key = Ed25519PrivateKey.generate()
         self.samples = ChannelSamples(DEP, CHAIN, lambda: None)
         self.guardian = Guardian(None, {"k": self.key.public_key()}, "iss", "aud", "secret", channel_sink=self.samples)

@@ -57,6 +57,7 @@ function and the order above applies. Registered migration 0018_lexical_chunks a
 Only the three known paths (0014, 0017, 0018) are accepted.
 """
 import argparse
+import re
 import hashlib
 import json
 import os
@@ -90,8 +91,11 @@ CHUNKS_AFFECTED_TABLES = NOTES_AFFECTED_TABLES + ('rb_lexical.lexical_chunks',)
 DOCUMENTS_DB_STEPS = ('lexical', 'projections', 'chunks', 'artifacts', 'notes', 'documents', 'revisions', 'objects', 'head')
 DOCUMENTS_STEPS = DOCUMENTS_DB_STEPS + ('cas', 'compact')
 DOCUMENTS_AFFECTED_TABLES = CHUNKS_AFFECTED_TABLES + ('rb_documents.documents',)
+LARGE_MEDIA_AFFECTED_TABLES = DOCUMENTS_AFFECTED_TABLES + ('rb_documents.large_media_chunks',)
 DIGEST_CHARS = frozenset('0123456789abcdef')
 MAX_RETENTION_DAYS = 3650
+_STEP_NAME_RE = re.compile(r'^[a-z][a-z0-9_]{0,62}$')
+_TABLE_REL_RE = re.compile(r'^rb_[a-z0-9_]+\.[a-z0-9_]+$')
 CAS_LOCK_PREFIX = b'relaybrain/cas/'
 # The catalogs that hold sampled column values (the statistics residual, docs/erasure.md section 4).
 STATISTICS_CATALOGS = ('pg_catalog.pg_statistic', 'pg_catalog.pg_statistic_ext_data')
@@ -340,7 +344,13 @@ def _is_document_ref(ref):
 
 
 def _is_derived_document_ref(ref):
-    return isinstance(ref, str) and len(ref) == 41 and ref.startswith('doc/') and ref.endswith('.text') and set(ref[4:36]) <= DIGEST_CHARS
+    if not isinstance(ref, str) or not ref.startswith('doc/'):
+        return False
+    if len(ref) == 41 and ref.endswith('.text'):
+        return set(ref[4:36]) <= DIGEST_CHARS
+    if len(ref) == 47 and ref.endswith('.transcript'):
+        return set(ref[4:36]) <= DIGEST_CHARS
+    return False
 
 
 def receipt_envelope(order, receipt, document_verification=None):
@@ -458,6 +468,8 @@ def path_from(reported):
     steps, tables = reported['steps'], reported['affected_tables']
     if not isinstance(steps, list) or not isinstance(tables, list):
         raise ErasureRefused('erasure path shape')
+    if (tuple(steps), tuple(tables)) == (DOCUMENTS_STEPS, LARGE_MEDIA_AFFECTED_TABLES):
+        return DOCUMENTS_STEPS, LARGE_MEDIA_AFFECTED_TABLES
     if (tuple(steps), tuple(tables)) == (DOCUMENTS_STEPS, DOCUMENTS_AFFECTED_TABLES):
         return DOCUMENTS_STEPS, DOCUMENTS_AFFECTED_TABLES
     if (tuple(steps), tuple(tables)) == (NOTES_STEPS, CHUNKS_AFFECTED_TABLES):
@@ -466,6 +478,31 @@ def path_from(reported):
         return NOTES_STEPS, NOTES_AFFECTED_TABLES
     if (tuple(steps), tuple(tables)) == (STEPS, AFFECTED_TABLES):
         return STEPS, AFFECTED_TABLES
+    base_tables = tuple(t for t in tables if t != 'rb_documents.large_media_chunks')
+    lm_valid = (
+        'rb_documents.large_media_chunks' not in tables
+        or tuple(tables) == LARGE_MEDIA_AFFECTED_TABLES
+        or (len(tables) > len(DOCUMENTS_AFFECTED_TABLES) and tables[-1] == 'rb_documents.large_media_chunks')
+    )
+    if (
+        len(steps) >= len(DOCUMENTS_STEPS)
+        and len(base_tables) >= len(DOCUMENTS_AFFECTED_TABLES)
+        and tuple(steps[-2:]) == ('cas', 'compact')
+        and all(isinstance(s, str) and _STEP_NAME_RE.fullmatch(s) for s in steps)
+        and len(set(steps)) == len(steps)
+        and tuple(base_tables[:len(DOCUMENTS_AFFECTED_TABLES)]) == DOCUMENTS_AFFECTED_TABLES
+        and lm_valid
+        and all(isinstance(t, str) and _TABLE_REL_RE.fullmatch(t) for t in tables)
+        and len(set(tables)) == len(tables)
+    ):
+        pos = 0
+        for req in DOCUMENTS_STEPS:
+            try:
+                idx = steps.index(req, pos)
+            except ValueError:
+                raise ErasureRefused('unknown erasure path') from None
+            pos = idx + 1
+        return tuple(steps), tuple(tables)
     raise ErasureRefused('unknown erasure path')
 
 
@@ -714,6 +751,124 @@ class Eraser:
     def erase(self, deployment, ref, request=None):
         request, _ = self.open(deployment, ref, request)
         return request, self.run(deployment, request)
+
+    def erase_repository_compartment(self, deployment, compartment_id, *, refs=(), codemap_eraser=None, tables=None):
+        """Compartment-wide CodeMap erasure (E538 R11, CM-2b Q3=A): erases every slice head via 0014, or purges
+        rb_codemap.* + VACUUM FULL directly when 0 heads exist, then runs codemap_eraser (/internal/codemap/erasure)."""
+        deployment = _uuid(deployment, 'deployment')
+        compartment_id = _uuid(compartment_id, 'compartment_id')
+        ref_list = list(refs)
+        ref_receipts = []
+        for ref in ref_list:
+            req_id, receipt = self.erase(deployment, ref)
+            ref_receipts.append({'ref': ref, 'request': req_id, 'receipt': receipt})
+        zero_head_rows = 0
+        if not ref_list:
+            _, path_tables = self.path()
+            compact_tables = tuple(tables) if tables is not None else path_tables
+            with self.owner.transaction():
+                has_fn = self.owner.execute(
+                    "SELECT to_regprocedure('rb_codemap.erasure_step(uuid,text)') IS NOT NULL"
+                ).fetchone()[0]
+                if has_fn:
+                    zero_head_rows = self.owner.execute(
+                        "SELECT rb_codemap.erasure_step(%s, %s)",
+                        (deployment, f"repo:{compartment_id}"),
+                    ).fetchone()[0] or 0
+            old_autocommit = self.owner.autocommit
+            self.owner.autocommit = True
+            try:
+                for table in compact_tables:
+                    schema_name, _, table_name = table.partition('.')
+                    if not _TABLE_REL_RE.fullmatch(table):
+                        raise ErasureRefused('unknown erasure path')
+                    self.owner.execute(f'VACUUM (FULL, ANALYZE) "{schema_name}"."{table_name}"')
+            finally:
+                self.owner.autocommit = old_autocommit
+        if codemap_eraser is not None:
+            codemap_eraser(deployment, compartment_id)
+        return {
+            'version': 1,
+            'deployment': deployment,
+            'compartment_id': compartment_id,
+            'refs': ref_list,
+            'ref_receipts': ref_receipts,
+            'zero_head_purged': not ref_list,
+            'zero_head_rows': int(zero_head_rows),
+        }
+
+    def erase_codemap_repository(
+        self,
+        deployment,
+        repository_id,
+        *,
+        signed_order,
+        keys,
+        issuer,
+        audience,
+        codemap_client=None,
+        decision_id=None,
+        now=None,
+    ):
+        """Reviewed ON-path repository erasure (E1188, closes RM-4 C1):
+        1) Verify the core-signed 0014 order BEFORE any DB/CAS/UDS action.
+        2) Resolve compartment_id from rb_authority.compartments (repo:<repository_id>).
+        3) Purge PG slice heads + rb_codemap.* + VACUUM FULL FIRST.
+        4) Dial codemap-service /internal/codemap/erasure ONLY after PG purge succeeds."""
+        deployment = _uuid(deployment, 'deployment')
+        repository_id = _uuid(repository_id, 'repository_id')
+        order_jws = _load_signed_order(signed_order)
+        verified = parse_order(
+            {'signed_order': order_jws},
+            keys=keys,
+            issuer=issuer,
+            audience=audience,
+            ref=f'repo:{repository_id}',
+            now=now,
+        )
+        if verified.expired:
+            raise ErasureRefused('order expired')
+        with self.owner.transaction():
+            row = self.owner.execute(
+                "SELECT id::text FROM rb_authority.compartments "
+                "WHERE deployment_id=%s AND kind='repository' AND stable_id=%s",
+                (deployment, f'repo:{repository_id}'),
+            ).fetchone()
+            if row is None:
+                raise ErasureRefused('unknown repository compartment')
+            compartment_id = _uuid(row[0], 'compartment_id')
+            head_rows = self.owner.execute(
+                "SELECT ref FROM rb_publication.heads "
+                "WHERE deployment_id=%s AND compartment_id=%s ORDER BY ref",
+                (deployment, compartment_id),
+            ).fetchall()
+        refs = tuple(r[0] for r in head_rows)
+
+        def _codemap_eraser(dep_id, comp_id):
+            if codemap_client is None:
+                return None
+            return codemap_client.call(
+                "/internal/codemap/erasure",
+                {
+                    "repository_id": repository_id,
+                    "compartment_id": comp_id,
+                    "signed_order": order_jws,
+                },
+                authorized_compartment_ids=(comp_id,),
+                decision_id=decision_id or verified.jti,
+                route="/internal/codemap/erasure",
+                repository_id=repository_id,
+            )
+
+        res = self.erase_repository_compartment(
+            deployment,
+            compartment_id,
+            refs=refs,
+            codemap_eraser=_codemap_eraser if codemap_client is not None else None,
+        )
+        res['repository_id'] = repository_id
+        res['order_jti'] = verified.jti
+        return res
 
     def _existing_state(self, deployment, request):
         try:
@@ -1136,6 +1291,33 @@ def main(argv=None):
             except Exception:
                 pass
 
+
+def erase_repository_compartment(
+    erasure,
+    owner,
+    cas_dir,
+    retention,
+    *,
+    deployment,
+    repository_id,
+    compartment_id,
+    signed_order,
+    keys,
+    issuer,
+    audience,
+    codemap_client,
+    now=None,
+):
+    """Not available: refused before anything is read, written or dialled.
+
+    The RM-4 draft of this entry point took the compartment id from the caller without tying it to the repository,
+    ran the irreversible codemap-service purge before the store erasure, did nothing for a repository with no
+    slice heads and could not complete one with heads (RM-4 Verifier review, condition C1). It is kept only as a
+    fixed refusal so that nothing can wire it as it was; the reviewed compartment path is
+    Eraser.erase_repository_compartment, and repository erasure is built on the CodeMap ON-path card."""
+    raise ErasureRefused(
+        "REPOSITORY_ERASURE_NOT_AVAILABLE: repository-compartment erasure through this entry point is not available; "
+        "nothing was read, written or sent")
 
 if __name__ == "__main__":
     sys.exit(main())

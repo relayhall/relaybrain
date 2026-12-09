@@ -143,7 +143,7 @@ def application(service,governor=None):
             status,result=await run_in_threadpool(governor.handle,request.url.path.rsplit("/",1)[1],r)
             return JSONResponse(result,status)
 
-        async def write_document_propose(request):
+        async def _stream_propose(request, propose_fn):
             assertion=request.headers.get("x-rh-write-assertion","")
             meta_hdr=request.headers.get("x-rh-document-meta","")
             content_type=request.headers.get("content-type","")
@@ -158,7 +158,7 @@ def application(service,governor=None):
             res_box=[]
             def run_worker():
                 try:
-                    res_box.append(governor.propose_document_stream(
+                    res_box.append(propose_fn(
                         assertion=assertion,
                         meta_header=meta_hdr,
                         content_type=content_type,
@@ -198,6 +198,12 @@ def application(service,governor=None):
             status,result=res_box[0]
             return JSONResponse(result,status)
 
+        async def write_document_propose(request):
+            return await _stream_propose(request, governor.propose_document_stream)
+
+        async def write_media_propose(request):
+            return await _stream_propose(request, governor.propose_media_stream)
+
         async def document_status(request):
             body=bytearray()
             async for chunk in request.stream():
@@ -212,6 +218,21 @@ def application(service,governor=None):
 
         routes+=[Route("/knowledge/write/"+verb,write,methods=["POST"]) for verb in ("propose","preview","commit")]
         routes.append(Route("/knowledge/write/document/propose",write_document_propose,methods=["PUT"]))
+        routes.append(Route("/knowledge/write/media/propose",write_media_propose,methods=["PUT"]))
         routes.append(Route("/knowledge/document/status",document_status,methods=["POST"]))
+
+        async def documents_resolve(request):
+            body=bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body)>65536:return JSONResponse({"error":"invalid_request"},413)
+            try:
+                r=json.loads(body)
+            except (ValueError,TypeError):
+                r=None
+            status,result=await run_in_threadpool(governor.documents_resolve,r)
+            return JSONResponse(result,status)
+
+        routes.append(Route("/knowledge/documents/resolve",documents_resolve,methods=["POST"]))
     app=Starlette(routes=routes+[Mount("/mcp",mcp_app)],lifespan=lifespan)
     return ChannelMiddleware(app,service.guardian,governor)

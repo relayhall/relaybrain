@@ -216,17 +216,58 @@ class DocumentsConfig:
     max_staged_bytes_global: int=536870912
     digest_timeout_seconds: int=1800
     ocr: bool=True
+    enabled: bool=True
     # DD-7: declare the document erasure kind (native.DOCUMENT_ERASURE_DECLARATION). Off by default: the shipped core
     # accepts kinds ["note"] only; turn it on only after a core that accepts ["note", "document"] is deployed.
     erasure: bool=False
     staging_dir: object=None
     digester_socket: object=None
+    asr_endpoint: str | None=None
+    asr_model: str | None=None
+    asr_ca_file: str | None=None
+    transcription_state_file: object=None
+    lifetime_bytes: int=10737418240
+    external_daily_spend_cap_microusd: int | None=None
+    media_max_bytes: int=268435456
+    media_max_open_proposals_per_account: int=1
+    media_max_open_proposals_global: int=2
+    ocr_provider: str="tesseract"
+    ocr_mode: str="openai-vision"
+    ocr_endpoint: str | None=None
+    ocr_model: str | None=None
+    ocr_egress_rule: str | None=None
+    ocr_secret_ref: str | None=None
+    ocr_ca_file: str | None=None
+    ocr_max_pages: int=8
+    ocr_microusd_per_page: int=500
+    vision_enabled: bool=False
+    vision_provider: str="off"
+    vision_endpoint: str | None=None
+    vision_model: str | None=None
+    vision_egress_rule: str | None=None
+    vision_secret_ref: str | None=None
+    vision_ca_file: str | None=None
+    vision_prompt: str | None=None
+    vision_max_tokens: int=512
+    vision_microusd_per_image: int=1000
+    secret_files: dict[str,str] | None=None
+    def resolve_secret(self,ref):
+        for name,path in (self.secret_files or {}).items():
+            if name==ref:return read_password_file(path,"documents.secret_files")
+        raise ConfigRefused("documents.secret_files has no file for the provider's secret reference")
 
 def _documents_config(value):
     if value is None:return DocumentsConfig()
     d=_object(value,"documents",(),("max_bytes","min_free_bytes","daily_bytes",
         "max_open_proposals_per_account","max_staged_bytes_per_account","max_staged_bytes_global",
-        "digest_timeout_seconds","ocr","erasure","staging_dir","digester_socket"))
+        "digest_timeout_seconds","ocr","enabled","erasure","staging_dir","digester_socket",
+        "asr_endpoint","asr_model","asr_ca_file","transcription_state_file","lifetime_bytes","external_daily_spend_cap_microusd",
+        "media_max_bytes","media_max_open_proposals_per_account","media_max_open_proposals_global",
+        "ocr_provider","ocr_mode","ocr_endpoint","ocr_model","ocr_egress_rule","ocr_secret_ref","ocr_ca_file",
+        "ocr_max_pages","ocr_microusd_per_page",
+        "vision_enabled","vision_provider","vision_endpoint","vision_model","vision_egress_rule",
+        "vision_secret_ref","vision_ca_file","vision_prompt","vision_max_tokens","vision_microusd_per_image",
+        "secret_files"))
     max_bytes=_int(d.get("max_bytes",10485760),"documents.max_bytes",1048576,16777216)
     min_free_bytes=_int(d.get("min_free_bytes",2147483648),"documents.min_free_bytes",1073741824,2**63-1)
     daily_bytes=_int(d.get("daily_bytes",1073741824),"documents.daily_bytes",1,2**63-1)
@@ -236,11 +277,63 @@ def _documents_config(value):
     digest_timeout=_int(d.get("digest_timeout_seconds",1800),"documents.digest_timeout_seconds",1,86400)
     ocr=d.get("ocr",True)
     _require(type(ocr) is bool,"documents.ocr")
+    enabled=d.get("enabled",True)
+    _require(type(enabled) is bool,"documents.enabled")
     erasure=d.get("erasure",False)
     _require(type(erasure) is bool,"documents.erasure")
     staging_dir=_path(d["staging_dir"],"documents.staging_dir") if d.get("staging_dir") is not None else None
     digester_socket=_path(d["digester_socket"],"documents.digester_socket") if d.get("digester_socket") is not None else None
-    return DocumentsConfig(max_bytes,min_free_bytes,daily_bytes,max_open,staged_acct,staged_glob,digest_timeout,ocr,erasure,staging_dir,digester_socket)
+    asr_endpoint=_text(d["asr_endpoint"],"documents.asr_endpoint",512,r"https?://[^\s]+") if d.get("asr_endpoint") is not None else None
+    asr_model=_text(d["asr_model"],"documents.asr_model",128,r"[A-Za-z0-9._:/-]+") if d.get("asr_model") is not None else None
+    asr_ca_file=_path(d["asr_ca_file"],"documents.asr_ca_file") if d.get("asr_ca_file") is not None else None
+    tx_state=_path(d["transcription_state_file"],"documents.transcription_state_file") if d.get("transcription_state_file") is not None else None
+    lifetime_bytes=_int(d.get("lifetime_bytes",10737418240),"documents.lifetime_bytes",1,2**63-1)
+    spend_cap=_int(d["external_daily_spend_cap_microusd"],"documents.external_daily_spend_cap_microusd",0,2**63-1) if d.get("external_daily_spend_cap_microusd") is not None else None
+    media_max_bytes=_int(d.get("media_max_bytes",268435456),"documents.media_max_bytes",1048576,268435456)
+    media_max_acct=_int(d.get("media_max_open_proposals_per_account",1),"documents.media_max_open_proposals_per_account",1,64)
+    media_max_glob=_int(d.get("media_max_open_proposals_global",2),"documents.media_max_open_proposals_global",media_max_acct,128)
+    raw_sf=d.get("secret_files") or {}
+    _require(type(raw_sf) is dict and len(raw_sf)<=16,"documents.secret_files")
+    secret_files={}
+    for name in raw_sf:
+        _text(name,"documents.secret_files key",256,r"secret-ref:[A-Za-z0-9][A-Za-z0-9_./-]{0,244}")
+        sf_path=_path(raw_sf[name],"documents.secret_files value")
+        read_password_file(sf_path,"documents.secret_files")
+        secret_files[name]=sf_path
+    ocr_provider=_text(d.get("ocr_provider","tesseract"),"documents.ocr_provider",16,r"(?:tesseract|local|external)")
+    ocr_mode=_text(d.get("ocr_mode","openai-vision"),"documents.ocr_mode",32,r"(?:openai-vision|ocr-json)")
+    ocr_endpoint=_text(d["ocr_endpoint"],"documents.ocr_endpoint",512,r"https?://[^\s]+") if d.get("ocr_endpoint") is not None else None
+    ocr_model=_text(d["ocr_model"],"documents.ocr_model",128,r"[A-Za-z0-9._:/-]+") if d.get("ocr_model") is not None else None
+    ocr_egress=_text(d["ocr_egress_rule"],"documents.ocr_egress_rule",128,r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}") if d.get("ocr_egress_rule") is not None else None
+    ocr_secret=_text(d["ocr_secret_ref"],"documents.ocr_secret_ref",256,r"secret-ref:[A-Za-z0-9][A-Za-z0-9_./-]{0,244}") if d.get("ocr_secret_ref") is not None else None
+    ocr_ca=_path(d["ocr_ca_file"],"documents.ocr_ca_file") if d.get("ocr_ca_file") is not None else None
+    if ocr_ca is not None:_require(os.path.isfile(ocr_ca),"documents.ocr_ca_file")
+    ocr_max_pages=_int(d.get("ocr_max_pages",8),"documents.ocr_max_pages",1,32)
+    ocr_microusd=_int(d.get("ocr_microusd_per_page",500),"documents.ocr_microusd_per_page",0,10_000_000)
+    if ocr_provider in ("local","external"):
+        _require(ocr_endpoint is not None and ocr_model is not None,"documents.ocr_endpoint and documents.ocr_model required")
+    if ocr_provider=="external":
+        _require(ocr_endpoint.startswith("https://"),"documents.ocr_endpoint must use https for external")
+        _require(ocr_egress is not None and ocr_secret is not None,"documents.ocr_egress_rule and documents.ocr_secret_ref required")
+    vision_enabled=d.get("vision_enabled",False)
+    _require(type(vision_enabled) is bool,"documents.vision_enabled")
+    vision_provider=_text(d.get("vision_provider","off"),"documents.vision_provider",16,r"(?:off|local|external)")
+    vision_endpoint=_text(d["vision_endpoint"],"documents.vision_endpoint",512,r"https?://[^\s]+") if d.get("vision_endpoint") is not None else None
+    vision_model=_text(d["vision_model"],"documents.vision_model",128,r"[A-Za-z0-9._:/-]+") if d.get("vision_model") is not None else None
+    vision_egress=_text(d["vision_egress_rule"],"documents.vision_egress_rule",128,r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}") if d.get("vision_egress_rule") is not None else None
+    vision_secret=_text(d["vision_secret_ref"],"documents.vision_secret_ref",256,r"secret-ref:[A-Za-z0-9][A-Za-z0-9_./-]{0,244}") if d.get("vision_secret_ref") is not None else None
+    vision_ca=_path(d["vision_ca_file"],"documents.vision_ca_file") if d.get("vision_ca_file") is not None else None
+    if vision_ca is not None:_require(os.path.isfile(vision_ca),"documents.vision_ca_file")
+    vision_prompt=_text(d["vision_prompt"],"documents.vision_prompt",1024) if d.get("vision_prompt") is not None else None
+    vision_max_tokens=_int(d.get("vision_max_tokens",512),"documents.vision_max_tokens",64,2048)
+    vision_microusd=_int(d.get("vision_microusd_per_image",1000),"documents.vision_microusd_per_image",0,10_000_000)
+    if vision_enabled:
+        _require(vision_provider in ("local","external"),"documents.vision_provider required when vision_enabled")
+        _require(vision_endpoint is not None and vision_model is not None,"documents.vision_endpoint and documents.vision_model required")
+    if vision_provider=="external":
+        _require(vision_endpoint is not None and vision_endpoint.startswith("https://"),"documents.vision_endpoint must use https for external")
+        _require(vision_egress is not None and vision_secret is not None,"documents.vision_egress_rule and documents.vision_secret_ref required")
+    return DocumentsConfig(max_bytes,min_free_bytes,daily_bytes,max_open,staged_acct,staged_glob,digest_timeout,ocr,enabled,erasure,staging_dir,digester_socket,asr_endpoint,asr_model,asr_ca_file,tx_state,lifetime_bytes,spend_cap,media_max_bytes,media_max_acct,media_max_glob,ocr_provider,ocr_mode,ocr_endpoint,ocr_model,ocr_egress,ocr_secret,ocr_ca,ocr_max_pages,ocr_microusd,vision_enabled,vision_provider,vision_endpoint,vision_model,vision_egress,vision_secret,vision_ca,vision_prompt,vision_max_tokens,vision_microusd,secret_files or None)
 
 @dataclass(frozen=True,repr=False)
 class ApiConfig:
@@ -280,8 +373,11 @@ class ApiConfig:
     governor: object=None
     query_rules: object=None
     enable_mcp: bool=False
+    embedder: object=None
     governor_user: str|None=None
     governor_password: str|None=None
+    clamav: object=None
+    codemap: object=None
     def __repr__(self):return "ApiConfig(deployment="+self.deployment.id+")"
     @property
     def native_conninfo(self):return conninfo(self.database,self.native_user,self.native_password,"relaybrain-pg-source")
@@ -321,7 +417,7 @@ def load_api_config(path):
     """Refuses before any secret is used; returns in-memory credentials only."""
     d=_object(_load_document(path),"config",("schema_version","deployment","database","logins","channel_secret_file",
         "public_key_files","categories","clock","server"),
-        ("cas","s3","resources","startup_timeout","ready_wait","documents","drivers","kf","governor","query_rules","enable_mcp"))
+        ("cas","s3","resources","startup_timeout","ready_wait","documents","drivers","embedder","kf","governor","query_rules","enable_mcp","clamav","codemap"))
     deployment,chain=_deployment(d["deployment"],True)
     database=_database(d["database"])
     logins=_object(d["logins"],"logins",("native","channel"),("governor",))
@@ -412,11 +508,44 @@ def load_api_config(path):
     if query_rules is not None:_require(query_rules in ("label","on","off"),"query_rules")
     enable_mcp=d.get("enable_mcp",False)
     _require(type(enable_mcp) is bool,"enable_mcp")
+    embedder_cfg=d.get("embedder")
+    if embedder_cfg is not None:
+        emb=_object(embedder_cfg,"embedder",("endpoint",),("profile","model_id","pooling","timeout_seconds","ca_file","api_key_file"))
+        ep=_text(emb["endpoint"],"embedder.endpoint",512,r"https?://[A-Za-z0-9.:/_-]+")
+        prof=_text(emb.get("profile","bge-m3"),"embedder.profile",64,r"[A-Za-z0-9._-]+")
+        pool=_text(emb.get("pooling","cls"),"embedder.pooling",16,r"[a-z]+")
+        _require(pool=="cls","embedder.pooling must be cls")
+        tout=_number(emb.get("timeout_seconds",2.0),"embedder.timeout_seconds",0.1,15.0)
+        embedder_cfg={"endpoint":ep,"profile":prof,"pooling":pool,"timeout_seconds":tout}
+        if "model_id" in emb:_text(emb["model_id"],"embedder.model_id",128);embedder_cfg["model_id"]=emb["model_id"]
+        if emb.get("ca_file") is not None:
+            ca_f=_path(emb["ca_file"],"embedder.ca_file");_require(os.path.isfile(ca_f),"embedder.ca_file")
+            embedder_cfg["ca_file"]=ca_f
+        if emb.get("api_key_file") is not None:
+            key_f=_path(emb["api_key_file"],"embedder.api_key_file");read_password_file(key_f,"embedder.api_key_file")
+            embedder_cfg["api_key_file"]=key_f
+    clamav_cfg=None
+    if "clamav" in d and d["clamav"] is not None:
+        from ...clamav import parse_clamav_config
+        try:clamav_cfg=parse_clamav_config(d["clamav"])
+        except ValueError:raise ConfigRefused("clamav") from None
+    codemap_cfg=None
+    if "codemap" in d and d["codemap"] is not None:
+        cm=_object(d["codemap"],"codemap",("enabled",),("guardian_socket","expected_supervisor_uid","hmac_secret_file","timeout_seconds"))
+        cm_enabled=cm["enabled"];_require(type(cm_enabled) is bool,"codemap.enabled")
+        if cm_enabled:
+            cm_sock=_path(cm.get("guardian_socket"),"codemap.guardian_socket") if cm.get("guardian_socket") is not None else _require(False,"codemap.guardian_socket")
+            cm_uid=_int(cm["expected_supervisor_uid"],"codemap.expected_supervisor_uid",0,2**31-1) if cm.get("expected_supervisor_uid") is not None else None
+            cm_sec=_path(cm["hmac_secret_file"],"codemap.hmac_secret_file") if cm.get("hmac_secret_file") is not None else None
+            cm_tout=_number(cm.get("timeout_seconds",5.0),"codemap.timeout_seconds",0.1,30.0)
+            codemap_cfg={"enabled":True,"guardian_socket":cm_sock,"expected_supervisor_uid":cm_uid,"hmac_secret_file":cm_sec,"timeout_seconds":cm_tout}
+        else:
+            codemap_cfg={"enabled":False}
     return ApiConfig(deployment,chain,database,native_user,native_password,channel_user,channel_password,
         channel_secret,keys,cas,categories,resources,bounds,helper,helper_sha256,container,network,address,
         postmaster,server_host,server_port,startup,ready_wait,clockd_socket,clockd_uid,documents,
         clock_profile,k8s_remote,s3,drivers_cfg,kf_cfg,gov_cfg,query_rules,enable_mcp,
-        governor_user=governor_user,governor_password=governor_password)
+        embedder=embedder_cfg,governor_user=governor_user,governor_password=governor_password,clamav=clamav_cfg,codemap=codemap_cfg)
 
 @dataclass(frozen=True,repr=False)
 class LifecycleConfig:

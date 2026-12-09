@@ -539,7 +539,10 @@ The commit (C.8): the write-intent event is appended first, in its own transacti
 day, held to the commit) and counts both daily caps under it (the relay cap and the account's 100), re-checks that the
 store compartment is still the one the proposal resolved (else `target_not_writable`), writes the CAS bytes and
 commitment, the head (create-only, or the compare-and-set), the revision, the note row and an outbox row
-`notes/index`, and closes the proposal. The write-commit event is appended after the read-back verified the note, as
+`notes/index`, and closes the proposal. `relaybrain-ingest` consumes that outbox row (`ingest.NoteIndexWorker`, as
+`relaybrain_ingest`): it adopts the row into a job, keyword-indexes every live note head whose current revision has no
+`rb_lexical.lexical_chunks` row (CAS bytes, sha256 verified, the pipeline's parser and chunker), and completes the job,
+so a committed note is found by keyword search within one ingest poll. The write-commit event is appended after the read-back verified the note, as
 on the kf target; one difference stays declared: the proposal's status is `committed` inside the write transaction
 (so a duplicate commit finds it), and a failed read-back moves it to `unverified`. A concurrent commit of the same proposal waits on the row lock and answers the stored result after
 its own read-back (100 commits of one proposal write once). The read-back uses the READ login
@@ -565,6 +568,16 @@ Configuration (`governor` block): `{"target": "native", "native": {"write_connin
 "private_markers": [...], "daily_commits_total": 400, "connect_timeout_seconds": 3}}` plus the ceilings above. No
 `credential_file` (no broker). The two files are distinct, neither is the kf driver's read credential, and each
 connection's session user must be its login (`relaybrain_governor`, `relaybrain_governor_reader`).
+
+Documents on the native target keep the split's posture (stand-alone design v0.2 G1, slice S2), so moving
+`governor.target` from `kf` to `native` changes no document admission. `governor.documents.accounts` (no `store` key
+under `native`) is read with the split's rule: a list of distinct Account ids admits documents from those Accounts
+only and to their personal targets only; `"*"` admits every Account and starts only with document erasure on; any
+other value refuses start-up. Absent, every Account may write documents, as before. In every case, a binary document
+(any admitted type that is not text: PDF, office files, images, audio, video, archives) goes to a personal target only,
+at propose and again at commit (`target_not_writable`): the private-marker scan reads a non-personal original as text
+at commit, and a binary original has no text before digestion. The rule is keyed on the document store being native
+(split or native target), not on the split; widening it waits for a post-commit scan of derived text.
 
 Slice D-2 (notes design v1.2 sections 3 and 4; E499 (2)) adds, on the same wire: the 256 KiB note body and the 1 MiB
 write request; the `via` claim and the `authority` stamp; the retire flag; governed links with `rb:link/<32 hex>`

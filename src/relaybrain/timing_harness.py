@@ -1278,7 +1278,7 @@ def _prompt_operator_accept(prompt_text, input_fn):
 
 
 def accept_clock_bounds(measurement, api_config_path, *, input_fn=input, output=sys.stdout,
-                        euid=None, service_uid=None, service_gid=None):
+                        euid=None, service_uid=None, service_gid=None, auto_accept=False):
     """Compute ClockBounds, show them to the operator, and write api.json only if accepted."""
     bounds = compute_clock_bounds(measurement)
     doc = _load_json_config(api_config_path, euid=euid, service_uid=service_uid, service_gid=service_gid)
@@ -1288,10 +1288,14 @@ def accept_clock_bounds(measurement, api_config_path, *, input_fn=input, output=
     )
     output.write(format_clock_proposal(measurement, bounds))
     output.flush()
-    _prompt_operator_accept(
-        "Accept these clock bounds and write them to %s? Type 'yes' to accept: " % api_config_path,
-        input_fn,
-    )
+    if auto_accept:
+        output.write("Accepted measured clock bounds with --accept-measured-bounds.\n")
+        output.flush()
+    else:
+        _prompt_operator_accept(
+            "Accept these clock bounds and write them to %s? Type 'yes' to accept: " % api_config_path,
+            input_fn,
+        )
     doc["clock"]["bounds"] = {
         "primary_uncertainty_ns": bounds.primary_uncertainty_ns,
         "verifier_uncertainty_ns": bounds.verifier_uncertainty_ns,
@@ -1313,6 +1317,7 @@ def accept_lifecycle_budgets(
     euid=None,
     service_uid=None,
     service_gid=None,
+    auto_accept=False,
 ):
     """Compute (Admission, renewal_seconds), show them to the operator, and write lifecycle.json only if accepted."""
     clock_bounds = read_accepted_clock_bounds(
@@ -1328,10 +1333,14 @@ def accept_lifecycle_budgets(
     )
     output.write(format_lifecycle_proposal(measurement, clock_bounds, admission, renewal_seconds))
     output.flush()
-    _prompt_operator_accept(
-        "Accept these lifecycle budgets and write them to %s? Type 'yes' to accept: " % lifecycle_config_path,
-        input_fn,
-    )
+    if auto_accept:
+        output.write("Accepted measured lifecycle budgets with --accept-measured-bounds.\n")
+        output.flush()
+    else:
+        _prompt_operator_accept(
+            "Accept these lifecycle budgets and write them to %s? Type 'yes' to accept: " % lifecycle_config_path,
+            input_fn,
+        )
     doc["admission"] = {
         "minimum_lifetime": admission.minimum_lifetime,
         "measured_renewal_seconds": admission.measured_renewal_seconds,
@@ -1718,6 +1727,7 @@ def main(argv=None):
     p_clock.add_argument("--out", required=True)
     p_clock.add_argument("--duration", type=float, default=None)
     p_clock.add_argument("--accept", action="store_true")
+    p_clock.add_argument("--accept-measured-bounds", action="store_true")
     _daemon_arguments(p_clock)
     _service_identity_arguments(p_clock)
 
@@ -1727,17 +1737,20 @@ def main(argv=None):
     p_lc.add_argument("--out", required=True)
     p_lc.add_argument("--duration", type=float, default=MIN_LIFECYCLE_SOAK_SECONDS)
     p_lc.add_argument("--accept", action="store_true")
+    p_lc.add_argument("--accept-measured-bounds", action="store_true")
     _service_identity_arguments(p_lc)
 
     p_acc_clock = sub.add_parser("accept-clock", help="Compute clock bounds from a Part 1 measurement and prompt to accept")
     p_acc_clock.add_argument("--api-config", required=True)
     p_acc_clock.add_argument("--measurement", required=True)
+    p_acc_clock.add_argument("--accept-measured-bounds", action="store_true")
     _service_identity_arguments(p_acc_clock)
 
     p_acc_lc = sub.add_parser("accept-lifecycle", help="Compute lifecycle budgets from a Part 2 measurement and prompt to accept")
     p_acc_lc.add_argument("--api-config", required=True)
     p_acc_lc.add_argument("--lifecycle-config", required=True)
     p_acc_lc.add_argument("--measurement", required=True)
+    p_acc_lc.add_argument("--accept-measured-bounds", action="store_true")
     _service_identity_arguments(p_acc_lc)
 
     p_doc = sub.add_parser("doctor", help="Report drift between fresh measurements and accepted configuration budgets")
@@ -1760,21 +1773,21 @@ def main(argv=None):
             m = live_clock_soak(args.api_config, duration_seconds=args.duration, daemon_detector=_daemon_from_args(args), **id_kw)
             _atomic_write_json_config(args.out, m.to_dict(), **id_kw)
             if args.accept:
-                accept_clock_bounds(m, args.api_config, **id_kw)
+                accept_clock_bounds(m, args.api_config, auto_accept=bool(getattr(args, "accept_measured_bounds", False)), **id_kw)
             sys.exit(0)
         elif args.command == "lifecycle":
             m = live_lifecycle_soak(args.api_config, args.lifecycle_config, duration_seconds=args.duration, **id_kw)
             _atomic_write_json_config(args.out, m.to_dict(), **id_kw)
             if args.accept:
-                accept_lifecycle_budgets(m, args.api_config, args.lifecycle_config, **id_kw)
+                accept_lifecycle_budgets(m, args.api_config, args.lifecycle_config, auto_accept=bool(getattr(args, "accept_measured_bounds", False)), **id_kw)
             sys.exit(0)
         elif args.command == "accept-clock":
             m = _load_measurement_file(args.measurement, ClockMeasurement, **id_kw)
-            accept_clock_bounds(m, args.api_config, **id_kw)
+            accept_clock_bounds(m, args.api_config, auto_accept=bool(getattr(args, "accept_measured_bounds", False)), **id_kw)
             sys.exit(0)
         elif args.command == "accept-lifecycle":
             m = _load_measurement_file(args.measurement, LifecycleMeasurement, **id_kw)
-            accept_lifecycle_budgets(m, args.api_config, args.lifecycle_config, **id_kw)
+            accept_lifecycle_budgets(m, args.api_config, args.lifecycle_config, auto_accept=bool(getattr(args, "accept_measured_bounds", False)), **id_kw)
             sys.exit(0)
         elif args.command == "doctor":
             cm = (

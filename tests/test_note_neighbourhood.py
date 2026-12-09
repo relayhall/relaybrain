@@ -11,6 +11,8 @@ The statements themselves run in tests/test_note_neighbourhood_live.py. Here:
 - the route: POST /knowledge/notes/neighbourhood is channel-protected, audits a malformed body as a private 'request'
   denial, answers a refused start note with the get refusal's exact bytes, and hands finalize a 'get' attempt.
 """
+import unittest.mock as _s0b_mock
+from relaybrain.foundation.postgres import native as _s0b_native
 import hashlib
 import json
 import tempfile
@@ -33,6 +35,7 @@ from relaybrain.foundation.postgres import final_access as fa
 from relaybrain.foundation.postgres import migrations
 from relaybrain.foundation.postgres import native as n
 from relaybrain.foundation.postgres import neighbourhood as nb
+from relaybrain.foundation.postgres import owner_only
 from relaybrain.foundation.postgres.channel_samples import ChannelSamples
 from relaybrain.foundation.postgres.protocols import Deployment, PrefilterScope, VerifiedClaims
 
@@ -86,7 +89,7 @@ class ProposalTests(unittest.TestCase):
 
     def test_20_is_registered_after_19_and_nothing_is_reserved(self):
         self.assertEqual(dict(migrations.RESERVED), {})   # 0024 (E854) registered at its approved bytes (P-2718)
-        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 29)))
+        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 38)))
         snapshot = json.loads((SQL_DIR / "schema-snapshots.json").read_text("utf-8"))["versions"]["20"]
         self.assertEqual(snapshot["file"], "0020_note_neighbourhood.sql")
         self.assertEqual(sorted(p.name for p in PROPOSAL_DIR.iterdir()), ["README.md"])
@@ -171,7 +174,7 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(fa, "_transaction", transaction), patch.object(fa, "_one", one), \
                 patch.object(fa, "_existing", return_value=None), \
                 patch.object(fa, "resolve_current", return_value=scope or self.scope), \
-                patch.object(fa, "_head", side_effect=lambda c, d, ref, repository=None: current.get(ref)):
+                patch.object(fa, "_head", side_effect=lambda c, d, ref, repository=None: current.get(ref)),                 patch.object(owner_only, "is_hidden", return_value=False):      # no imported object here (E1439 (1))
             try:
                 return fa.finalize(object(), self.deployment, CHAIN, attempt or self.attempt, self.prepared,
                                    assertion_current=lambda: True), inserts
@@ -210,6 +213,7 @@ class ReleaseTests(unittest.TestCase):
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
+        _s0b = _s0b_mock.patch.object(_s0b_native, "wire_catalog", lambda _source, _ids: {}); _s0b.start(); self.addCleanup(_s0b.stop)  # S0b: this fake checkout serves no compartment catalog read
         self.key = Ed25519PrivateKey.generate()
         self.samples = ChannelSamples(DEP, CHAIN, lambda: None)
         self.g = Guardian(None, {"k": self.key.public_key()}, "iss", "aud", "secret", channel_sink=self.samples)
@@ -278,7 +282,7 @@ class RouteTests(unittest.TestCase):
         with patch.object(self.s, "prefilter", return_value=scope), patch.object(self.s, "hydrate", return_value=(start, b"data")), \
                 patch.object(n, "_transaction", transaction), \
                 patch.object(nb, "walk", return_value=([(NEAR, 1, True, False)], [{"kind": "task", "id": COMP, "revision": OTHER}])), \
-                patch.object(fa, "_head", return_value=near), patch.object(fa, "finalize", side_effect=final):
+                patch.object(fa, "_head", return_value=near), patch.object(fa, "finalize", side_effect=final),                 patch.object(owner_only, "hidden_compartments", return_value=frozenset()):
             owner = n.RequestOwner(self.s, "get", self.body(), False, "neighbourhood")
             failure = owner.run()
         self.assertEqual((failure.status, failure.body), (200, REFUSED))

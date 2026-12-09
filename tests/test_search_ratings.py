@@ -26,7 +26,11 @@ SCHEMA = pathlib.Path(__file__).resolve().parents[1] / "src" / "relaybrain" / "c
 # (backend/src/__tests__/knowledgeSelectorSchemaPin.test.ts, docs/contracts/knowledge-v2/selector-amendment-v1.4.md;
 # the core re-pins in its CodeMap slice RM-1b): one contract, two readers, one value. A constant, never computed from
 # the file. The bytes before CM-2a: 0b2aff22c784bdc8e35c9c0fc8a33fc933106dfe4063b2093649a3b39ea2d704.
-SELECTOR_V2_SCHEMA_SHA256 = "ce96989a324cbd5f2fd89ede55191a89d0f586cb9e13c54bfcf7f69984b27ecd"
+# MOVED with S0b (card 029705b4, design v0.2 section 3 G2/C1): $defs.compartment gains kind/project. The source's
+# copy moves first (as in CM-2a); the core moves its copy, its pin and the amendment (v1.8) beside it in S0a.
+# Round 2 (V-169 B1) made `project` required with kind project; round 1's a441293d... never shipped.
+# v1.7 was ce96989a324cbd5f2fd89ede55191a89d0f586cb9e13c54bfcf7f69984b27ecd.
+SELECTOR_V2_SCHEMA_SHA256 = "6fc2835f4e96ff8832cb59c40dd1546a43e78cadf2a6aa9a6266d4c76e22b563"
 NEWER = "knowledge/sources/clawboard/00000000-0000-4000-8000-0000000000aa/2026-10-10--bcdef123.md"
 MISSING = "knowledge/sources/clawboard/00000000-0000-4000-8000-0000000000aa/2026-10-11--cdef1234.md"
 ONE = 1.0 / 61
@@ -224,7 +228,7 @@ class SearchRatingsTests(unittest.TestCase):
         _answer, rows = self.search([hit(SOURCE, round(1 / 61, 6), superseded_by=NEWER)])
         by = rows[SOURCE]["superseded"]["by"]
         self.assertEqual(by, {"ref": note_ref(NEWER), "compartment": {"id": self.driver.base_ids["sources"],
-                                                                        "label": "Knowledge Fabric: sources"}})
+                                                                        "label": "Knowledge Fabric: sources", "kind": "base"}})
         released = [json.loads(r)["refs"] for r in self.audit_rows()[before:] if json.loads(r).get("decision") == "allow"]
         self.assertIn([note_ref(NEWER)], released)  # the link's release is audited like a hit
 

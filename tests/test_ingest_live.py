@@ -808,7 +808,7 @@ class IngestLive(unittest.TestCase):
         self.assertIn("rb_notes.notes", tables)
         path = self.su.execute("SELECT rb_erasure.path()").fetchone()[0]
         expected_steps = list(self.erasure.DOCUMENTS_STEPS)
-        expected_tables = tables + ["rb_lexical.lexical_chunks", "rb_documents.documents"]
+        expected_tables = tables + ["rb_lexical.lexical_chunks", "rb_documents.documents", "rb_documents.large_media_chunks"]
         self.assertEqual(path, {"steps": expected_steps, "affected_tables": expected_tables})
         listed = [row[0] for row in self.owner.execute(self.erasure.AFFECTED_SQL).fetchall()]
         self.assertEqual(listed, path["affected_tables"])

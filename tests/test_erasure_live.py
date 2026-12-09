@@ -365,7 +365,7 @@ class ErasureLive(unittest.TestCase):
             self.assertEqual(ef.live_statistics_hits(self.su, words), {name: [] for name in words})
             # No extended statistics object exists on the store's tables (pg_statistic_ext_data holds nothing of them).
             self.assertEqual(self.su.execute("SELECT count(*) FROM pg_statistic_ext WHERE stxrelid=ANY(%s::regclass[])",
-                                             (list(self.erasure.DOCUMENTS_AFFECTED_TABLES),)).fetchone()[0], 0)
+                                             (list(self.erasure.LARGE_MEDIA_AFFECTED_TABLES),)).fetchone()[0], 0)
             # The neighbour is untouched and readable.
             self.assertIn(neighbour, vdriver.search(vector_search.VectorQuery(self.big, tuple(marker_vector(SHARED))), {self.comp},
                                                    FILTER, 10, time.monotonic() + 10)[1])
@@ -421,7 +421,7 @@ class ErasureLive(unittest.TestCase):
         eraser._cas_step(c.deployment, request)
         eraser._mark_horizon(c.deployment, request, time.monotonic() + 30)
         # The design's plain VACUUM, as the table owner, after the horizon passed.
-        for table in self.erasure.DOCUMENTS_AFFECTED_TABLES:
+        for table in self.erasure.LARGE_MEDIA_AFFECTED_TABLES:
             self.owner.execute("VACUUM " + table)
         hits = ef.page_hits(self.su, patterns)
         self.assertIn("rb_lexical.lexical_entries_terms", hits["word"])          # GIN keeps the deleted lexeme
@@ -479,7 +479,7 @@ class ErasureLive(unittest.TestCase):
             self.refused(self.eraser_login, "SELECT rb_erasure.mark_horizon(%s,%s)", (d, request), "older than the erasure deletes")
             self.refused(self.eraser_login, "SELECT rb_erasure.record_compaction(%s,%s)", (d, request), "compaction refused")
             # What the horizon guards against: a rewrite while the snapshot is open copies the erased rows.
-            for table in self.erasure.DOCUMENTS_AFFECTED_TABLES:
+            for table in self.erasure.LARGE_MEDIA_AFFECTED_TABLES:
                 self.owner.execute("VACUUM (FULL) " + table)
             carried = ef.page_hits(self.su, patterns)
             self.assertTrue(carried["title"], carried)
@@ -589,7 +589,7 @@ class ErasureLive(unittest.TestCase):
             with self.su.transaction():
                 self.su.execute("INSERT INTO rb_erasure.horizons(deployment_id,request_id,evidence,filenodes)"
                                 " VALUES(%s,%s,jsonb_build_object('phase','compact','forged',true),rb_erasure.filenodes())", (d, request))
-            for table in self.erasure.DOCUMENTS_AFFECTED_TABLES:
+            for table in self.erasure.LARGE_MEDIA_AFFECTED_TABLES:
                 self.owner.execute("VACUUM (FULL) " + table)
             carried = ef.page_hits(self.su, patterns)
             self.assertTrue(carried["title"], carried)
@@ -844,7 +844,7 @@ class ErasureLive(unittest.TestCase):
         for step in self.erasure.DOCUMENTS_DB_STEPS:
             eraser._db_step(c.deployment, request, step)
         eraser._cas_step(c.deployment, request)
-        eraser._compact_step(c.deployment, request, self.erasure.DOCUMENTS_AFFECTED_TABLES)
+        eraser._compact_step(c.deployment, request, self.erasure.LARGE_MEDIA_AFFECTED_TABLES)
         # A row written behind every guard (triggers off, superuser): close must notice it.
         with self.su.transaction():
             self.su.execute("SET LOCAL session_replication_role = replica")

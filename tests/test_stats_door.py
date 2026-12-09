@@ -739,3 +739,474 @@ class StatsDoorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatsV2AndProdRegressionTests(StatsDoorTests):
+    """E1120 & E1122: Paulina's production config shape (legacy v1 /knowledge/stats without stats_version) remains
+    BYTE-IDENTICAL; stats_version=2 returns native PG stats and validates bounds."""
+
+    def test_paulina_prod_config_shape_estate_and_own_are_byte_identical(self):
+        # Paulina PROD config shape: kf driver + native governor (documents) + legacy stats requests (no stats_version)
+        estate_req = {"protocol_version": 2, "audience": "estate"}
+        expected_estate = {
+            "protocol_version": 2,
+            "audience": "estate",
+            "broker": stats_door._shape_broker_stats(sample_broker_stats()),
+            "digestion": {"available": True, "working": 3, "digested": 3, "reviewPaused": 1, "failed": 1},
+        }
+        r_est = self.client.post("/knowledge/stats", json=estate_req, headers={"Authorization": "Bearer " + self.secret})
+        self.assertEqual(r_est.status_code, 200)
+        self.assertEqual(
+            r_est.content,
+            json.dumps(expected_estate, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"),
+        )
+        self.assertNotIn("stats_version", r_est.json())
+        self.assertNotIn("nativeStore", r_est.json())
+
+        own_req = {
+            "protocol_version": 2,
+            "audience": "own",
+            "assertion": self.assertion("owner"),
+            "filter": {"version": 2, "kinds": ["docs"]},
+        }
+        r_own = self.client.post("/knowledge/stats", json=own_req, headers={"Authorization": "Bearer " + self.secret})
+        self.assertEqual(r_own.status_code, 200)
+        own_body = r_own.json()
+        self.assertEqual(own_body["protocol_version"], 2)
+        self.assertEqual(own_body["audience"], "own")
+        self.assertNotIn("stats_version", own_body)
+        self.assertIn("indexComplete", own_body)
+        self.assertIn("readable", own_body)
+        self.assertIn("digestion", own_body)
+
+    def test_stats_version_validation_and_v2_on_legacy_fallback(self):
+        for bad_sv in (1, 4, "2", True, None):
+            r = self.client.post(
+                "/knowledge/stats",
+                json={"protocol_version": 2, "audience": "estate", "stats_version": bad_sv},
+                headers={"Authorization": "Bearer " + self.secret},
+            )
+            self.assertEqual(r.status_code, 400, f"bad stats_version={bad_sv!r}")
+            self.assertEqual(r.json(), {"error": "invalid_request"})
+
+        r_est2 = self.client.post(
+            "/knowledge/stats",
+            json={"protocol_version": 2, "audience": "estate", "stats_version": 2},
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual(r_est2.status_code, 200)
+        body = r_est2.json()
+        self.assertEqual(body["stats_version"], 2)
+        self.assertEqual(body["nativeStore"], {"available": False})
+        self.assertEqual(body["digestion"]["digested"], 3)
+
+        r_own2 = self.client.post(
+            "/knowledge/stats",
+            json={
+                "protocol_version": 2,
+                "audience": "own",
+                "stats_version": 2,
+                "assertion": self.assertion("owner"),
+                "filter": {"version": 2, "kinds": ["docs"]},
+            },
+            headers={"Authorization": "Bearer " + self.secret},
+        )
+        self.assertEqual(r_own2.status_code, 200)
+        self.assertEqual(r_own2.json()["stats_version"], 2)
+        self.assertTrue(r_own2.json()["indexComplete"])
+
+
+# ---- E1126: the stats_version 2 wire contract agreed with Core (board #482/#483) ----------------------------------------
+# Clean-room E1126 FAIL 1: Core 3e669ad4 answered 502 SOURCE_PROTOCOL_ERROR on the Overview because its validator
+# expected `broker` + `native` while RelayBrain's v2 estate answer carries `nativeStore` (and own v2 `readable.byTier` is
+# a note-type map). Ruling #482: RelayBrain's v2 shape is the contract, byte for byte; Core's adapter accepts it. These
+# tests pin that shape so neither side drifts again, and apply Core's generic fail-closed text rules
+# (KnowledgeContentStatistics.ts hasUnsafeStatsText: no '/', '\\', '.md', control character or > 128 characters in any key
+# or string, depth <= 12; MAX_RESPONSE_BYTES 256 KiB) to the REAL bytes the door emits.
+import datetime as _dt
+import re as _re
+import uuid as _uuid
+
+V2_ESTATE_KEYS = {"protocol_version", "stats_version", "audience", "nativeStore", "digestion"}
+V2_NATIVE_STORE_KEYS = {"available", "asOf", "notes", "mocs", "documents", "wikilinkEdges", "compartments", "vectors"}
+V2_VECTOR_KEYS = {"activeGeneration", "dimensions", "metric", "indexed", "projectionsCount", "coverageRatio"}
+V2_DIGESTION_KEYS = {"available", "working", "digested", "reviewPaused", "failed"}
+V2_OWN_KEYS = {"protocol_version", "stats_version", "audience", "indexComplete", "indexUpdatedAt", "readable", "digestion"}
+V2_READABLE_KEYS = {"notes", "mocs", "documents", "wikilinkEdges", "orphans", "byTier"}
+_CORE_SLUG = _re.compile(r"^[a-z0-9_-]{1,64}$", _re.I)
+_CORE_CONTROL = _re.compile(r"[\x00-\x1f\x7f]")
+_ISO_Z = _re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def core_unsafe_text(value, depth=0):
+    """Python mirror of Core's hasUnsafeStatsText (KnowledgeContentStatistics.ts)."""
+    def bad(text):
+        return len(text) > 128 or "/" in text or "\\" in text or ".md" in text.lower() or bool(_CORE_CONTROL.search(text))
+    if depth > 12:
+        return True
+    if isinstance(value, str):
+        return bad(value)
+    if isinstance(value, list):
+        return any(core_unsafe_text(v, depth + 1) for v in value)
+    if isinstance(value, dict):
+        return any(bad(k) or core_unsafe_text(v, depth + 1) for k, v in value.items())
+    return False
+
+
+def _nonneg_int(value):
+    return type(value) is int and 0 <= value <= 1_000_000_000
+
+
+def validate_v2_digestion(d):
+    assert isinstance(d, dict) and type(d.get("available")) is bool, d
+    if not d["available"]:
+        assert d == {"available": False}, d
+        return
+    assert set(d) == V2_DIGESTION_KEYS, d
+    assert all(_nonneg_int(d[k]) for k in V2_DIGESTION_KEYS - {"available"}), d
+
+
+def validate_v2_estate(body):
+    """The agreed stats_version 2 estate contract (#483); raises AssertionError on any drift."""
+    assert set(body) == V2_ESTATE_KEYS, sorted(body)
+    assert body["protocol_version"] == 2 and body["stats_version"] == 2 and body["audience"] == "estate"
+    assert "broker" not in body and "native" not in body
+    ns = body["nativeStore"]
+    assert isinstance(ns, dict) and type(ns.get("available")) is bool
+    if not ns["available"]:
+        assert ns == {"available": False}, ns
+    else:
+        assert set(ns) == V2_NATIVE_STORE_KEYS, sorted(ns)
+        assert ns["asOf"] is None or _ISO_Z.fullmatch(ns["asOf"]), ns["asOf"]
+        assert all(_nonneg_int(ns[k]) for k in ("notes", "mocs", "documents", "wikilinkEdges", "compartments")), ns
+        v = ns["vectors"]
+        assert set(v) == V2_VECTOR_KEYS, sorted(v)
+        assert type(v["activeGeneration"]) is bool and type(v["indexed"]) is bool
+        assert v["dimensions"] is None or _nonneg_int(v["dimensions"])
+        assert v["metric"] is None or (isinstance(v["metric"], str) and _CORE_SLUG.fullmatch(v["metric"]))
+        assert _nonneg_int(v["projectionsCount"])
+        assert type(v["coverageRatio"]) in (int, float) and 0 <= v["coverageRatio"] <= 1
+        assert round(float(v["coverageRatio"]), 4) == float(v["coverageRatio"])
+    validate_v2_digestion(body["digestion"])
+    assert not core_unsafe_text(body)
+
+
+def validate_v2_own(body):
+    """The agreed stats_version 2 own contract (#483)."""
+    assert set(body) == V2_OWN_KEYS, sorted(body)
+    assert body["protocol_version"] == 2 and body["stats_version"] == 2 and body["audience"] == "own"
+    assert "broker" not in body
+    assert type(body["indexComplete"]) is bool
+    assert body["indexUpdatedAt"] is None or _ISO_Z.fullmatch(body["indexUpdatedAt"]), body["indexUpdatedAt"]
+    r = body["readable"]
+    if not body["indexComplete"]:
+        assert r is None
+    else:
+        assert set(r) == V2_READABLE_KEYS, sorted(r)
+        assert all(_nonneg_int(r[k]) for k in V2_READABLE_KEYS - {"byTier"}), r
+        assert isinstance(r["byTier"], dict) and len(r["byTier"]) <= 64
+        assert all(_CORE_SLUG.fullmatch(k) and _nonneg_int(n) for k, n in r["byTier"].items()), r["byTier"]
+    validate_v2_digestion(body["digestion"])
+    assert not core_unsafe_text(body)
+
+
+class _AuditGuardian:
+    def __init__(self, sub="sub-owner", compartments=()):
+        self.audits, self.bound = [], []
+        self.sub, self.compartments = sub, tuple(compartments)
+
+    def bind_response(self, payload):
+        self.bound.append(payload)
+
+    def audit(self, *args):
+        self.audits.append(args[:3])
+
+    def verify(self, assertion, tool="get"):
+        if assertion != "signed":
+            from relaybrain.control import Denied
+            raise Denied()
+        return {"sub": self.sub, "adm": False}
+
+    def scope(self, a, tool):
+        return SimpleNamespace(compartment_ids=frozenset(self.compartments), principal_id="acct")
+
+
+def _native_source(chain="cccccccc-cccc-4ccc-8ccc-cccccccccccc"):
+    return SimpleNamespace(checkout=lambda: None, deployment=SimpleNamespace(id="dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+                           chain=chain, repository=object())
+
+
+class StatsV2ContractTests(unittest.TestCase):
+    """E1126 FAIL 1: the exact stats_version 2 JSON the native PostgreSQL store emits, pinned to the Core contract."""
+
+    ESTATE_ROW = {
+        "as_of": _dt.datetime(2026, 11, 29, 3, 30, 55, tzinfo=_dt.timezone.utc),
+        "notes_total": 4, "mocs_total": 1, "documents_total": 2, "links_total": 3, "compartments_total": 9,
+        "active_generation_id": _uuid.UUID("12345678-1234-4234-8234-123456789abc"), "vector_dimensions": 1024,
+        "vector_metric": "cosine", "vector_indexed": True, "vectors_count": 12, "vector_coverage_ratio": 0.75,
+        "digestion_working": 1, "digestion_digested": 2, "digestion_paused": 0, "digestion_failed": 0,
+    }
+    KEYWORD_ONLY_ROW = dict(ESTATE_ROW, active_generation_id=None, vector_dimensions=None, vector_metric=None,
+                            vector_indexed=False, vectors_count=0, vector_coverage_ratio=0.0)
+    OWN_ROW = {
+        "index_updated_at": _dt.datetime(2026, 11, 29, 3, 20, 1, tzinfo=_dt.timezone.utc),
+        "notes_count": 5, "mocs_count": 1, "documents_count": 2, "wikilink_edges_count": 3, "orphans_count": 1,
+        "tier_counts": {"note": 2, "moc": 1, "document": 2},
+        "digestion_working": 0, "digestion_digested": 2, "digestion_paused": 0, "digestion_failed": 0,
+    }
+
+    def _estate(self, row):
+        guardian = _AuditGuardian()
+        service = SimpleNamespace(source=_native_source(), guardian=guardian, drivers=())
+        with mock.patch.object(stats_door, "_run_pg_stats", return_value=dict(row)) as run:
+            status, body = stats_door.handle(service, SimpleNamespace(native=None),
+                                             {"protocol_version": 2, "audience": "estate", "stats_version": 2})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(run.call_args.args[1], stats_door._ESTATE_STATS_CAP_SQL)
+        self.assertEqual(guardian.audits, [("get", "allow", "allowed")])
+        wire = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        self.assertEqual(guardian.bound[0], wire)       # the audited bytes are the bytes on the wire
+        return body, wire
+
+    def test_estate_v2_exact_json_with_active_generation(self):
+        body, wire = self._estate(self.ESTATE_ROW)
+        validate_v2_estate(body)
+        self.assertEqual(body, {
+            "protocol_version": 2, "stats_version": 2, "audience": "estate",
+            "nativeStore": {
+                "available": True, "asOf": "2026-11-29T03:30:55Z", "notes": 4, "mocs": 1, "documents": 2,
+                "wikilinkEdges": 3, "compartments": 9,
+                "vectors": {"activeGeneration": True, "dimensions": 1024, "metric": "cosine", "indexed": True,
+                            "projectionsCount": 12, "coverageRatio": 0.75},
+            },
+            "digestion": {"available": True, "working": 1, "digested": 2, "reviewPaused": 0, "failed": 0},
+        })
+        self.assertLess(len(wire), stats_door.MAX_RESPONSE_BYTES)
+
+    def test_estate_v2_keyword_only_clean_room_shape_is_valid_and_about_401_bytes(self):
+        """The acceptance run (--keyword-only, no generation) logged `POST /knowledge/stats` 200 with 401 bytes."""
+        body, wire = self._estate(self.KEYWORD_ONLY_ROW)
+        validate_v2_estate(body)
+        self.assertEqual(body["nativeStore"]["vectors"], {"activeGeneration": False, "dimensions": None, "metric": None,
+                                                          "indexed": False, "projectionsCount": 0, "coverageRatio": 0.0})
+        self.assertTrue(300 <= len(wire) <= 450, len(wire))
+
+    def test_estate_v2_without_pg_source_is_valid(self):
+        service = SimpleNamespace(guardian=_AuditGuardian(), drivers=())
+        status, body = stats_door.handle(service, SimpleNamespace(native=None),
+                                         {"protocol_version": 2, "audience": "estate", "stats_version": 2})
+        self.assertEqual(status, 200)
+        validate_v2_estate(body)
+        self.assertEqual(body["nativeStore"], {"available": False})
+        self.assertEqual(body["digestion"], {"available": False})
+
+    def _own(self, row, compartments):
+        guardian = _AuditGuardian(compartments=compartments)
+        service = SimpleNamespace(source=_native_source(), guardian=guardian, drivers=(), categories=frozenset())
+        req = {"protocol_version": 2, "audience": "own", "stats_version": 2, "assertion": "signed",
+               "filter": {"version": 2, "kinds": ["docs"]}}
+        with mock.patch.object(stats_door, "_run_pg_stats", return_value=dict(row)) as run:
+            status, body = stats_door.handle(service, SimpleNamespace(native=None), req)
+        self.assertEqual(status, 200, body)
+        return body, run
+
+    def test_own_v2_exact_json_note_type_by_tier(self):
+        body, run = self._own(self.OWN_ROW, ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"])
+        validate_v2_own(body)
+        self.assertEqual(run.call_args.args[1], stats_door._OWN_STATS_CAP_SQL)
+        self.assertEqual(body, {
+            "protocol_version": 2, "stats_version": 2, "audience": "own", "indexComplete": True,
+            "indexUpdatedAt": "2026-11-29T03:20:01Z",
+            "readable": {"notes": 5, "mocs": 1, "documents": 2, "wikilinkEdges": 3, "orphans": 1,
+                         "byTier": {"note": 2, "moc": 1, "document": 2}},
+            "digestion": {"available": True, "working": 0, "digested": 2, "reviewPaused": 0, "failed": 0},
+        })
+
+    def test_own_v2_zero_compartments_is_valid_with_empty_by_tier(self):
+        body, run = self._own(self.OWN_ROW, [])
+        validate_v2_own(body)
+        run.assert_not_called()
+        self.assertEqual(body["readable"]["byTier"], {})
+        self.assertEqual(body["readable"]["notes"], 0)
+
+    def test_contract_mirror_refuses_the_shapes_core_must_refuse(self):
+        good, _ = self._estate(self.ESTATE_ROW)
+        for mutate in (
+            lambda b: b.update(broker={"reachable": False, "asOf": None}),
+            lambda b: b.update(native={"available": False}),
+            lambda b: b["nativeStore"].update(extra=1),
+            lambda b: b["nativeStore"]["vectors"].update(activeGeneration="12345678-1234-4234-8234-123456789abc"),
+            lambda b: b["nativeStore"].update(asOf="knowledge/private/x.md"),
+            lambda b: b["digestion"].update(working=-1),
+        ):
+            bad = json.loads(json.dumps(good))
+            mutate(bad)
+            with self.assertRaises(AssertionError):
+                validate_v2_estate(bad)
+        own, _ = self._own(self.OWN_ROW, ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"])
+        bad = json.loads(json.dumps(own))
+        bad["readable"]["byTier"]["notes/private"] = 1
+        with self.assertRaises(AssertionError):
+            validate_v2_own(bad)
+
+
+class StatsV2LegacyFallbackContractTests(StatsDoorTests):
+    """The v2 answers of a deployment WITHOUT a PostgreSQL source (vault fallback) satisfy the same contract; the v1
+    (no stats_version) PROD answer never carries a v2 key (E1122 byte-identity is pinned above)."""
+
+    def test_vault_fallback_v2_estate_and_own_satisfy_the_contract(self):
+        r_est = self.client.post("/knowledge/stats", json={"protocol_version": 2, "audience": "estate", "stats_version": 2},
+                                 headers={"Authorization": "Bearer " + self.secret})
+        self.assertEqual(r_est.status_code, 200)
+        validate_v2_estate(r_est.json())
+        r_own = self.client.post("/knowledge/stats", json={
+            "protocol_version": 2, "audience": "own", "stats_version": 2, "assertion": self.assertion("owner"),
+            "filter": {"version": 2, "kinds": ["docs"]}}, headers={"Authorization": "Bearer " + self.secret})
+        self.assertEqual(r_own.status_code, 200)
+        validate_v2_own(r_own.json())
+        r_v1 = self.client.post("/knowledge/stats", json={"protocol_version": 2, "audience": "estate"},
+                                headers={"Authorization": "Bearer " + self.secret})
+        self.assertFalse({"stats_version", "nativeStore"} & set(r_v1.json()))
+        self.assertIn("broker", r_v1.json())
+
+
+class KfPgSourceOverviewPreservedTests(StatsDoorTests):
+    """Item 14: Paulina's PROD Knowledge Fabric pg-source runs on PostgreSQL (`source.checkout` exists) WITH a `kf`
+    driver (`drivers: [lexical, kf]`). Even with `stats_version: 2`, it must NOT answer from `_native_estate_stats_v2`
+    or `_native_own_stats_v2`, so Core falls back to v1 broker stats and keeps the exact KF Overview."""
+
+    def test_kf_pg_source_keeps_broker_estate_and_kf_own_shape_under_v1_and_v2(self):
+        pg_source = _native_source()
+        pg_source.drivers = self.s.drivers
+        pg_source.categories = self.s.categories
+        pg_source.checkout = lambda: (_ for _ in ()).throw(AssertionError("native PG stats SQL must not run on KF"))
+        adapter = SimpleNamespace(
+            source=pg_source,
+            drivers=self.s.drivers,
+            categories=self.s.categories,
+            control=self.c,
+            guardian=self.s.guardian,
+        )
+
+        with mock.patch.object(stats_door, "_native_estate_stats_v2",
+                               side_effect=AssertionError("native estate stats must not run on KF")), \
+                mock.patch.object(stats_door, "_native_own_stats_v2",
+                                  side_effect=AssertionError("native own stats must not run on KF")):
+            st_v1, body_v1 = stats_door.handle(adapter, self.gov, {"protocol_version": 2, "audience": "estate"})
+            self.assertEqual(st_v1, 200)
+            self.assertIn("broker", body_v1)
+            self.assertEqual(body_v1["broker"]["vaultNotes"]["total"], sample_broker_stats()["notes"]["total"])
+
+            st_v2, body_v2 = stats_door.handle(adapter, self.gov,
+                                               {"protocol_version": 2, "audience": "estate", "stats_version": 2})
+            self.assertEqual(st_v2, 200)
+            validate_v2_estate(body_v2)
+            # Core KnowledgeContentStatistics.ts falls back to v1 when nativeStore.available === false
+            self.assertEqual(body_v2["nativeStore"], {"available": False})
+            self.assertEqual(body_v2["digestion"]["digested"], 3)
+
+            own_v2_req = {
+                "protocol_version": 2,
+                "audience": "own",
+                "stats_version": 2,
+                "assertion": self.assertion("owner"),
+                "filter": {"version": 2, "kinds": ["docs"]},
+            }
+            st_own2, body_own2 = stats_door.handle(adapter, self.gov, own_v2_req)
+            self.assertEqual(st_own2, 200)
+            validate_v2_own(body_own2)
+            self.assertEqual(set(body_own2["readable"]["byTier"]),
+                             {"shared", "public", "groups", "projects", "personal", "sources"})
+
+
+import datetime as _v3_dt
+import uuid as _v3_uuid
+
+
+class StatsV3UnitTests(unittest.TestCase):
+    ESTATE_V3_ROW = {
+        "as_of": _v3_dt.datetime(2026, 12, 8, 12, 0, 0, tzinfo=_v3_dt.timezone.utc),
+        "notes_total": 10, "mocs_total": 2, "documents_total": 3, "links_total": 7,
+        "orphans_total": 4, "compartments_total": 5,
+        "by_tier": {"projects": 8, "personal": 3, "shared": 2},
+        "by_note_type": {"note": 8, "moc": 2, "document": 3},
+        "cas_objects": 12, "cas_bytes": 65536,
+        "active_generation_id": _v3_uuid.UUID("3cc9226f-c865-5065-97a4-57b33a4bcedd"),
+        "vector_dimensions": 1024, "vector_metric": "cosine", "vector_indexed": True,
+        "vector_model_id": "gpustack/bge-m3-GGUF",
+        "vector_indexed_items": 12, "vector_chunks": 48, "vectors_count": 48,
+        "vector_coverage_ratio": 0.9231,
+        "digestion_working": 0, "digestion_digested": 3, "digestion_paused": 0, "digestion_failed": 0,
+    }
+    GROWTH_ROW = {
+        "prior_baseline_notes": 7, "prior_baseline_documents": 1, "prior_baseline_total": 8,
+        "buckets": [
+            {"bucket_date": "2026-12-07", "new_notes": 2, "new_documents": 1, "new_total": 3},
+            {"bucket_date": "2026-12-08", "new_notes": 1, "new_documents": 1, "new_total": 2},
+        ],
+        "compartments_facet": [{"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "label": "RelayHall / Core", "kind": "project", "count": 9}],
+        "types_facet": [{"key": "note", "label": "note", "count": 8}],
+        "authors_facet": [{"key": "acct-1", "display_name": "acct-1", "count": 9}],
+    }
+    OWN_V3_ROW = {
+        "index_updated_at": _v3_dt.datetime(2026, 12, 8, 12, 0, 0, tzinfo=_v3_dt.timezone.utc),
+        "notes_count": 6, "mocs_count": 1, "documents_count": 2, "wikilink_edges_count": 3,
+        "orphans_count": 2, "compartments_count": 2,
+        "by_tier": {"projects": 5, "personal": 3},
+        "by_note_type": {"note": 5, "moc": 1, "document": 2},
+        "digestion_working": 0, "digestion_digested": 2, "digestion_paused": 0, "digestion_failed": 0,
+    }
+
+    def test_estate_v3_fills_native_kpis_sanitizes_model_and_computes_cumulative_growth(self):
+        guardian = _AuditGuardian()
+        service = SimpleNamespace(source=_native_source(), guardian=guardian, drivers=(), categories=frozenset())
+        req = {
+            "protocol_version": 2, "audience": "estate", "stats_version": 3,
+            "growth": {"granularity": "week", "windowDays": 30},
+        }
+        with mock.patch.object(stats_door, "_run_pg_stats_v3", return_value=(dict(self.ESTATE_V3_ROW), dict(self.GROWTH_ROW))):
+            status, body = stats_door.handle(service, SimpleNamespace(native=None), req)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["stats_version"], 3)
+        ns = body["nativeStore"]
+        self.assertEqual(ns["orphans"], 4)
+        self.assertEqual(ns["byTier"], {"projects": 8, "personal": 3, "shared": 2})
+        self.assertEqual(ns["byNoteType"], {"note": 8, "moc": 2, "document": 3})
+        self.assertEqual(ns["storage"], {"casObjects": 12, "casBytes": 65536})
+        self.assertEqual(ns["vectors"]["activeGeneration"], "3cc9226f")
+        self.assertEqual(ns["vectors"]["modelId"], "bge-m3-GGUF")
+        self.assertEqual(ns["vectors"]["indexedItems"], 12)
+        self.assertEqual(ns["vectors"]["chunks"], 48)
+        g = ns["growth"]
+        self.assertEqual((g["granularity"], g["windowDays"], g["priorBaselineTotal"]), ("week", 30, 8))
+        self.assertEqual(g["buckets"][0]["cumulativeTotal"], 11)
+        self.assertEqual(g["buckets"][1]["cumulativeTotal"], 13)
+        self.assertEqual(g["facets"]["compartments"][0]["label"], "RelayHall   Core")
+
+    def test_own_v3_omits_estate_keys_and_forbids_unsafe_growth_params(self):
+        guardian = _AuditGuardian(compartments=["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"])
+        service = SimpleNamespace(source=_native_source(), guardian=guardian, drivers=(), categories=frozenset())
+        req = {
+            "protocol_version": 2, "audience": "own", "stats_version": 3, "assertion": "signed",
+            "filter": {"version": 2, "kinds": ["docs"]},
+        }
+        with mock.patch.object(stats_door, "_run_pg_stats_v3", return_value=(dict(self.OWN_V3_ROW), dict(self.GROWTH_ROW))):
+            status, body = stats_door.handle(service, SimpleNamespace(native=None), req)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["stats_version"], 3)
+        self.assertEqual(body["readable"]["compartments"], 2)
+        self.assertEqual(body["readable"]["byTier"], {"projects": 5, "personal": 3})
+        self.assertEqual(body["readable"]["byNoteType"], {"note": 5, "moc": 1, "document": 2})
+        self.assertNotIn("storage", body["readable"])
+        self.assertNotIn("vectors", body["readable"])
+
+        for bad_growth in (
+            {"granularity": "hour"},
+            {"windowDays": 14},
+            {"compartment": "not-a-uuid"},
+            {"author": "a/b"},
+            {"unknown": 1},
+        ):
+            bad_req = dict(req, growth=bad_growth)
+            st_bad, _ = stats_door.handle(service, SimpleNamespace(native=None), bad_req)
+            self.assertEqual(st_bad, 400, bad_growth)

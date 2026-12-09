@@ -31,6 +31,7 @@ PROVISION_VECTOR = Path(__file__).resolve().parents[2] / "deployment" / "target-
 
 DSN_ENV = "RB_TEST_PG_DSN"
 SERVICE_HOST_ENV = "RB_TEST_PG_SERVICE_HOST"
+CI_MARKERS = ("CI", "GITEA_ACTIONS", "GITHUB_ACTIONS")
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # A CI service container is addressed by one DNS label (its alias on the job network), never by a dotted name.
 SERVICE_LABEL = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
@@ -44,10 +45,16 @@ def dsn():
     return os.environ.get(DSN_ENV)
 
 
+def _is_ci(environ):
+    return any(str(environ.get(name, "")).strip().lower() in ("1", "true", "yes") for name in CI_MARKERS)
+
+
 def _service_host(environ):
     value = environ.get(SERVICE_HOST_ENV, "")
     if not value:
         return None
+    if not _is_ci(environ):
+        raise UnsafeTarget(SERVICE_HOST_ENV + " is allowed only in CI (requires CI/GITEA_ACTIONS/GITHUB_ACTIONS)")
     if SERVICE_LABEL.fullmatch(value) is None:
         raise UnsafeTarget(SERVICE_HOST_ENV + " must be a single lower-case DNS label")
     return value
@@ -209,7 +216,7 @@ STORE_LOGINS = ("relaybrain_ingest", "relaybrain_store_reader")
 # provision-store-capabilities.sql), the Governor's write login (0017, provision-notes.sql) and its read login
 # (0019, provision-governor.sql).
 CAPABILITY_ROLES = ("relaybrain_erasure", "relaybrain_vector_owner", "relaybrain_governor",
-                    "relaybrain_governor_reader", "relaybrain_archive_auditor")
+                    "relaybrain_governor_reader", "relaybrain_archive_auditor", "relaybrain_codemap")
 # The provisioning files past migration 8, in the order docs/migration-runner.md gives (the capabilities file after the
 # notes file: it revokes and re-grants the vector owner's rights, so a re-run keeps that owner's ACL entries in place;
 # the ingest file of 0018 after its migration, re-stating the ingest writer's head rights the same way; the Governor
@@ -219,7 +226,8 @@ CAPABILITY_ROLES = ("relaybrain_erasure", "relaybrain_vector_owner", "relaybrain
 # A build that stops below 0022 or 0023 leaves out the files of the versions it does not carry (DOCUMENTS_PROVISIONING).
 STORE_PROVISIONING = ("provision-store.sql", "provision-erasure.sql", "provision-notes.sql", "provision-neighbourhood.sql",
                       "provision-store-capabilities.sql", "provision-ingest.sql", "provision-governor.sql", "provision-documents.sql",
-                      "provision-documents-ingest.sql", "provision-cutover.sql")
+                      "provision-documents-ingest.sql", "provision-cutover.sql",
+                      "provision-native-notes-stats.sql")
 DOCUMENTS_PROVISIONING = ("provision-documents.sql", "provision-documents-ingest.sql")
 # Mutation proofs only (scripts/sql_mutant.py): a file of CREATE OR REPLACE FUNCTION statements, each a registered
 # function's definition with one guard removed, applied to the disposable database after it is built and verified.
@@ -329,6 +337,8 @@ class OperatorDatabase(DisposableDatabase):
             )
             for name in self.PROVISIONING:
                 if name == "provision-cutover.sql" and self.upgraded["version"] < 27:
+                    continue
+                if name == "provision-native-notes-stats.sql" and self.upgraded["version"] < 29:
                     continue
                 self.superuser_script(name)
             for login in STORE_LOGINS + ("relaybrain_erasure",):

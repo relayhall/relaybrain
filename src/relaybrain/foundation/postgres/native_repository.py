@@ -62,6 +62,13 @@ class NativeRepository:
             self._args(claims.subject,list(claims.groups),claims.issuer,claims.audience))
         return scope_from_row(row,deployment)
 
+    def codemap_scope(self,c,claims,deployment):
+        validate_claims(claims,deployment)
+        require(deployment.id==self.deployment,"repository deployment")
+        row=_one(c,"SELECT * FROM rb_access.codemap_scope(%s,%s,%s,%s,%s,%s)",
+            self._args(claims.subject,list(claims.groups),claims.issuer,claims.audience))
+        return scope_from_row(row,deployment)
+
     def catalog(self,c):
         return c.execute("SELECT id::text AS id, kind, stable_id, label, state FROM rb_access.native_compartment_catalog(%s,%s)",
             self._args()).fetchall()

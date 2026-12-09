@@ -50,11 +50,11 @@ class QdrantDriver:
         # Vector generation shares the same deadline as the store request.
         remaining=deadline-time.monotonic()
         if remaining<=0:raise TimeoutError()
-        body={"vector":vector,"limit":limit,"filter":{"must":must},"with_payload":["ref"]}
+        body={"query":vector,"limit":limit,"filter":{"must":must},"with_payload":["ref"]}
         self.calls+=1
-        req=urllib.request.Request(self.url+"/collections/"+self.collection+"/points/search",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+        req=urllib.request.Request(self.url+"/collections/"+self.collection+"/points/query",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
         with urllib.request.urlopen(req,timeout=min(remaining,3)) as response:
             raw=response.read(262145)
             if len(raw)>262144:raise ValueError("oversize")
-            rows=json.loads(raw)["result"]
+            rows=json.loads(raw)["result"]["points"]
         return [r["payload"]["ref"] for r in rows[:limit]]

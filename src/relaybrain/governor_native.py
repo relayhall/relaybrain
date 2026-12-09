@@ -75,7 +75,7 @@ PARITY = {
     "reserved_name": ("reserved_name", "the Governor's title-stem check before any store call"),
     "preview_unknown": ("proposal_expired", "no proposal row, or no bytes cached in this process"),
     "preview_expired": ("proposal_expired", "the proposal TTL (540 s)"),
-    "egress_blocked": ("egress_blocked", "the private-marker scan at commit (governor.native.private_markers)"),
+    "egress_blocked": ("egress_blocked", "the private-marker scan at commit (governor.native.private_markers; notes and split non-personal documents)"),
     "daily_cap": ("daily_cap", "the daily relay cap per store deployment and UTC day (governor.native.daily_commits_total)"),
     "content_invalid": ("content_invalid", "the Governor's request validation (unchanged)"),
     "content_has_frontmatter": ("content_invalid", "the Governor's frontmatter refusal (unchanged)"),
@@ -461,12 +461,28 @@ class NativeStore:
                 " coalesce(sum(byte_length) FILTER (WHERE account=%s), 0) AS mine_bytes,"
                 " coalesce(sum(byte_length), 0) AS total_bytes"
                 " FROM rb_governor.document_proposals"
-                " WHERE deployment_id=%s AND state IN ('open','committing') AND staging_name IS NOT NULL"
+                " WHERE deployment_id=%s AND upload_class='document'"
+                " AND state IN ('open','committing') AND staging_name IS NOT NULL"
                 " AND expires_at > clock_timestamp()",
                 (account, account, dep),
             ).fetchone()
             c.rollback()
         return int(row["mine_count"]), int(row["mine_bytes"]), int(row["total_bytes"])
+
+    def open_large_media_counts(self, account):
+        dep = self.store_deployment
+        with self.writer() as c:
+            row = c.execute(
+                "SELECT count(*) FILTER (WHERE account=%s) AS mine_count,"
+                " count(*) AS total_count"
+                " FROM rb_governor.document_proposals"
+                " WHERE deployment_id=%s AND upload_class='large_media'"
+                " AND state IN ('open','committing') AND staging_name IS NOT NULL"
+                " AND expires_at > clock_timestamp()",
+                (account, dep),
+            ).fetchone()
+            c.rollback()
+        return int(row["mine_count"]), int(row["total_count"])
 
     def daily_document_bytes(self, account, day):
         dep = self.store_deployment
@@ -479,6 +495,45 @@ class NativeStore:
             c.rollback()
         return int(row["b"])
 
+    def check_document_quotas(
+        self,
+        account,
+        project_id,
+        add_bytes,
+        *,
+        lifetime_bytes_default=10 * 1024 * 1024 * 1024,
+        project_quotas_fallback=None,
+    ):
+        from .foundation.postgres import quotas  # noqa: PLC0415
+
+        dep = self.store_deployment
+        fb = dict(project_quotas_fallback or {})
+        try:
+            with self.writer() as c:
+                policy = quotas.get_policy(c, dep)
+                row_exists = c.execute(
+                    "SELECT 1 FROM rb_documents.quota_policies WHERE deployment_id=%s", (dep,)
+                ).fetchone() is not None
+                eff_lifetime = policy["accountLifetimeBytes"] if row_exists else int(lifetime_bytes_default)
+                proj_limit = quotas.effective_project_quota(c, dep, project_id) if project_id is not None else None
+                if proj_limit is None and project_id is not None:
+                    proj_limit = fb.get(project_id)
+                refusal = quotas.check_storage_quotas(
+                    c,
+                    dep,
+                    account,
+                    project_id,
+                    int(add_bytes),
+                    account_lifetime_limit=eff_lifetime,
+                    project_limit=proj_limit,
+                )
+                c.rollback()
+                return refusal
+        except Exception as error:
+            if sqlstate(error) in (UNDEFINED_TABLE, "42883"):
+                return None
+            raise
+
     def insert_document_proposal(
         self,
         v,
@@ -488,36 +543,60 @@ class NativeStore:
         max_open_proposals_per_account: int = 8,
         max_staged_bytes_per_account: int = 128 * 1024 * 1024,
         max_staged_bytes_global: int = 512 * 1024 * 1024,
+        max_open_large_media_per_account: int = 1,
+        max_open_large_media_global: int = 2,
     ):
         from .governor import Refusal  # noqa: PLC0415
 
         dep = self.store_deployment
         account = v["account"]
         byte_len = int(v["byte_length"])
+        upload_class = v.get("upload_class") or "document"
         with self.writer() as c:
             with c.transaction():
                 c.execute(CAP_LOCK_SQL, ("rb_governor.staging_global/%s" % (dep,),))
                 if v.get("staging_name") is not None:
-                    row = c.execute(
-                        "SELECT count(*) FILTER (WHERE account=%s) AS mine_count,"
-                        " coalesce(sum(byte_length) FILTER (WHERE account=%s), 0) AS mine_bytes,"
-                        " coalesce(sum(byte_length), 0) AS total_bytes"
-                        " FROM rb_governor.document_proposals"
-                        " WHERE deployment_id=%s AND state IN ('open','committing') AND staging_name IS NOT NULL"
-                        " AND expires_at > clock_timestamp()",
-                        (account, account, dep),
-                    ).fetchone()
-                    if (
-                        int(row["mine_count"]) >= max_open_proposals_per_account
-                        or int(row["mine_bytes"]) + byte_len > max_staged_bytes_per_account
-                        or int(row["total_bytes"]) + byte_len > max_staged_bytes_global
-                    ):
-                        raise Refusal("staging_full")
+                    if upload_class == "large_media":
+                        lm_row = c.execute(
+                            "SELECT count(*) FILTER (WHERE account=%s) AS mine_count, count(*) AS total_count"
+                            " FROM rb_governor.document_proposals"
+                            " WHERE deployment_id=%s AND upload_class='large_media'"
+                            " AND state IN ('open','committing') AND staging_name IS NOT NULL"
+                            " AND expires_at > clock_timestamp()",
+                            (account, dep),
+                        ).fetchone()
+                        if (
+                            int(lm_row["mine_count"]) >= max_open_large_media_per_account
+                            or int(lm_row["total_count"]) >= max_open_large_media_global
+                        ):
+                            raise Refusal("staging_full")
+                    else:
+                        row = c.execute(
+                            "SELECT count(*) FILTER (WHERE account=%s) AS mine_count,"
+                            " coalesce(sum(byte_length) FILTER (WHERE account=%s), 0) AS mine_bytes,"
+                            " coalesce(sum(byte_length), 0) AS total_bytes"
+                            " FROM rb_governor.document_proposals"
+                            " WHERE deployment_id=%s AND upload_class='document'"
+                            " AND state IN ('open','committing') AND staging_name IS NOT NULL"
+                            " AND expires_at > clock_timestamp()",
+                            (account, account, dep),
+                        ).fetchone()
+                        if (
+                            int(row["mine_count"]) >= max_open_proposals_per_account
+                            or int(row["mine_bytes"]) + byte_len > max_staged_bytes_per_account
+                            or int(row["total_bytes"]) + byte_len > max_staged_bytes_global
+                        ):
+                            raise Refusal("staging_full")
+                manifest_chunks_json = (
+                    json.dumps(v["manifest_chunks"], separators=(",", ":"), sort_keys=True)
+                    if v.get("manifest_chunks") is not None else None
+                )
                 c.execute(
                     "INSERT INTO rb_governor.document_proposals("
                     "deployment_id,proposal_id,sub,account,acting_principal,target_compartment,sha256,byte_length,"
-                    "media_type,staging_name,original_filename,probe_verdicts,sample,preview_digest,state,expires_at"
-                    ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,'open',to_timestamp(%s))",
+                    "media_type,staging_name,original_filename,probe_verdicts,sample,preview_digest,state,expires_at,"
+                    "upload_class,manifest_sha256,manifest_chunks"
+                    ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,'open',to_timestamp(%s),%s,%s,%s::jsonb)",
                     (
                         dep,
                         v["proposal_id"],
@@ -534,6 +613,9 @@ class NativeStore:
                         v.get("sample"),
                         v["preview_digest"],
                         int(v["expires"]),
+                        upload_class,
+                        v.get("manifest_sha256"),
+                        manifest_chunks_json,
                     ),
                 )
                 state_ledger.write_event(event, c)
@@ -596,6 +678,23 @@ class NativeStore:
             ).fetchone()
             c.rollback()
         return dict(row) if row else None
+
+    def documents_by_sha256(self, content_sha256: str) -> list[dict]:
+        dep = self.store_deployment
+        with self.writer() as c:
+            rows = c.execute(
+                "SELECT d.*, h.publication_version, h.content_sha256,"
+                " rb_documents.erasure_open(d.deployment_id, d.ref) AS erasure_open"
+                " FROM rb_documents.documents d"
+                " JOIN rb_publication.heads h ON h.deployment_id=d.deployment_id AND h.ref=d.ref"
+                " WHERE d.deployment_id=%s AND h.content_sha256=%s"
+                " AND NOT d.tombstoned AND NOT d.erased"
+                " AND NOT rb_documents.erasure_open(d.deployment_id, d.ref)"
+                " ORDER BY d.created_at DESC, d.ref ASC",
+                (dep, content_sha256),
+            ).fetchall()
+            c.rollback()
+        return [dict(r) for r in rows]
 
     def document_digestion_counts(self, *, admitted_targets=None, owner_account=None, include_paused_others=True):
         """Count live native document digestion states across the deployment (or caller-admitted compartments)."""
@@ -682,11 +781,29 @@ class NativeStore:
         deadline,
         *,
         max_bytes: int = blobstore.MAX_OBJECT_BYTES,
+        lifetime_bytes_limit: int = 10 * 1024 * 1024 * 1024,
+        project_quotas_fallback: dict | None = None,
     ):
         from .governor import Refusal  # noqa: PLC0415
-        from .foundation.postgres import publication, revisions  # noqa: PLC0415
+        from .foundation.postgres import publication, quotas, revisions  # noqa: PLC0415
 
         dep = self.store_deployment
+        is_large_media = (p.get("upload_class") == "large_media")
+        manifest_bytes = None
+        manifest_chunks = None
+        head_digest = p["sha256"]
+        head_category = "relaybrain:large-media" if is_large_media else "relaybrain:document"
+        if is_large_media:
+            manifest_chunks = list(p.get("manifest_chunks") or [])
+            manifest_bytes, computed_manifest_sha = blobstore.canonical_large_media_manifest(
+                whole_sha256=p["sha256"],
+                total_bytes=int(p["byte_length"]),
+                media_type=p["media_type"],
+                chunks=manifest_chunks,
+            )
+            if computed_manifest_sha != p.get("manifest_sha256"):
+                raise Refusal("internal_error")
+            head_digest = computed_manifest_sha
         day = int(time.time()) // 86400 * 86400
         try:
             connection = self.writer()
@@ -705,7 +822,7 @@ class NativeStore:
                     (dep, p["proposal_id"]),
                 ).fetchone()
                 if row is None or row["state"] != "open" or row["is_expired"]:
-                    raise Refusal("proposal_expired", status=409)
+                    raise Refusal("proposal_expired")
                 connection.execute(
                     "UPDATE rb_governor.document_proposals SET state='committing'"
                     " WHERE deployment_id=%s AND proposal_id=%s",
@@ -722,7 +839,7 @@ class NativeStore:
                     (dep, p["proposal_id"]),
                 ).fetchone()
                 if prow is None or prow["state"] != "committing" or prow["is_expired"]:
-                    raise Refusal("proposal_expired", status=409)
+                    raise Refusal("proposal_expired")
 
                 conn.execute(CAP_LOCK_SQL, ("rb_governor.daily/%s/%d" % (dep, day),))
                 note_total = conn.execute(
@@ -755,6 +872,35 @@ class NativeStore:
                 ).fetchone()["b"]
                 if int(bytes_today) + int(p["byte_length"]) > daily_bytes_limit:
                     raise Refusal("daily_bytes")
+                try:
+                    row_exists = conn.execute(
+                        "SELECT 1 FROM rb_documents.quota_policies WHERE deployment_id=%s", (dep,)
+                    ).fetchone() is not None
+                except Exception as err:
+                    if sqlstate(err) in (UNDEFINED_TABLE, "42883"):
+                        row_exists = None
+                    else:
+                        raise
+                if row_exists is not None:
+                    policy = quotas.get_policy(conn, dep)
+                    eff_lifetime = policy["accountLifetimeBytes"] if row_exists else int(lifetime_bytes_limit)
+                    eff_daily = min(int(daily_bytes_limit), int(policy["accountDailyBytes"])) if row_exists else int(daily_bytes_limit)
+                    proj_limit = quotas.effective_project_quota(conn, dep, project_id) if project_id is not None else None
+                    if proj_limit is None and project_id is not None and project_quotas_fallback:
+                        proj_limit = project_quotas_fallback.get(project_id)
+                    q_refusal = quotas.check_storage_quotas(
+                        conn,
+                        dep,
+                        p["account"],
+                        project_id,
+                        int(p["byte_length"]),
+                        account_daily_used_bytes=int(bytes_today),
+                        account_daily_limit=eff_daily,
+                        account_lifetime_limit=eff_lifetime,
+                        project_limit=proj_limit,
+                    )
+                    if q_refusal is not None:
+                        raise Refusal("daily_bytes", reason=q_refusal)
                 now_cid = conn.execute(
                     "SELECT rb_governor.store_compartment(%s,%s,%s) AS id",
                     (dep, target_key[0], target_key[1]),
@@ -765,17 +911,18 @@ class NativeStore:
                 conn.execute(
                     "INSERT INTO rb_publication.heads("
                     "deployment_id,ref,compartment_id,content_sha256,byte_length,title,kind,category,publication_version,tombstoned"
-                    ") VALUES (%s,%s,%s,%s,%s,%s,'docs','relaybrain:document',1,false)",
-                    (dep, ref, store_cid, p["sha256"], int(p["byte_length"]), title),
+                    ") VALUES (%s,%s,%s,%s,%s,%s,'docs',%s,1,false)",
+                    (dep, ref, store_cid, head_digest, int(p["byte_length"]), title, head_category),
                 )
                 revisions.record(
-                    conn, dep, ref, 1, p["sha256"], publication.revision_id(dep, ref, 1, p["sha256"])
+                    conn, dep, ref, 1, head_digest, publication.revision_id(dep, ref, 1, head_digest)
                 )
                 conn.execute(
                     "INSERT INTO rb_documents.documents("
                     "deployment_id,ref,compartment_id,owner_account,captured_by,authority,project_id,task_id,"
-                    "media_type,byte_length,page_count,original_filename,probe_verdicts,digestion_state,tombstoned,erased"
-                    ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,false,false)",
+                    "media_type,byte_length,page_count,original_filename,probe_verdicts,digestion_state,tombstoned,erased,"
+                    "is_large_media,manifest_sha256,whole_sha256"
+                    ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,false,false,%s,%s,%s)",
                     (
                         dep,
                         ref,
@@ -791,8 +938,19 @@ class NativeStore:
                         p.get("original_filename"),
                         json.dumps(probe_verdicts) if probe_verdicts is not None else None,
                         digestion_state,
+                        is_large_media,
+                        head_digest if is_large_media else None,
+                        p["sha256"] if is_large_media else None,
                     ),
                 )
+                if is_large_media:
+                    for ch in manifest_chunks:
+                        conn.execute(
+                            "INSERT INTO rb_documents.large_media_chunks("
+                            "deployment_id,manifest_ref,chunk_index,chunk_sha256,byte_length"
+                            ") VALUES (%s,%s,%s,%s,%s)",
+                            (dep, ref, int(ch["index"]), ch["sha256"], int(ch["length"])),
+                        )
                 conn.execute(
                     "INSERT INTO rb_jobs.outbox(id,effect_kind) VALUES(%s,%s)",
                     (str(uuid.uuid4()), doc_digest_kind(dep, ref)),
@@ -804,15 +962,28 @@ class NativeStore:
                 )
                 state_ledger.write_event(event, conn)
 
-            self.cas.commit_staged(
-                connection,
-                staging_path,
-                digest=p["sha256"],
-                byte_length=int(p["byte_length"]),
-                media_type=p["media_type"],
-                db_work=db_work,
-                max_bytes=max_bytes,
-            )
+            if is_large_media:
+                self.cas.commit_staged_chunked(
+                    connection,
+                    staging_path,
+                    whole_digest=p["sha256"],
+                    whole_length=int(p["byte_length"]),
+                    manifest_digest=head_digest,
+                    manifest_bytes=manifest_bytes,
+                    chunks=manifest_chunks,
+                    media_type=p["media_type"],
+                    db_work=db_work,
+                )
+            else:
+                self.cas.commit_staged(
+                    connection,
+                    staging_path,
+                    digest=p["sha256"],
+                    byte_length=int(p["byte_length"]),
+                    media_type=p["media_type"],
+                    db_work=db_work,
+                    max_bytes=max_bytes,
+                )
             marked_committing = False
         except Refusal:
             raise
@@ -861,7 +1032,7 @@ class NativeStore:
                     (dep, p["proposal_id"]),
                 ).fetchone()
                 if prow is None or prow["state"] != "open" or prow["is_expired"]:
-                    raise Refusal("proposal_expired", status=409)
+                    raise Refusal("proposal_expired")
                 doc = connection.execute(
                     "SELECT owner_account, tombstoned, erased FROM rb_documents.documents"
                     " WHERE deployment_id=%s AND ref=%s FOR UPDATE",
@@ -882,6 +1053,11 @@ class NativeStore:
                     "UPDATE rb_publication.heads SET tombstoned=true, publication_version=publication_version+1"
                     " WHERE deployment_id=%s AND ref=%s RETURNING publication_version",
                     (dep, ref + ".text"),
+                )
+                connection.execute(
+                    "UPDATE rb_publication.heads SET tombstoned=true, publication_version=publication_version+1"
+                    " WHERE deployment_id=%s AND ref=%s RETURNING publication_version",
+                    (dep, ref + ".transcript"),
                 )
                 connection.execute(
                     "UPDATE rb_documents.documents SET tombstoned=true WHERE deployment_id=%s AND ref=%s",
@@ -923,7 +1099,7 @@ class NativeStore:
                     (dep, p["proposal_id"]),
                 ).fetchone()
                 if prow is None or prow["state"] != "open" or prow["is_expired"]:
-                    raise Refusal("proposal_expired", status=409)
+                    raise Refusal("proposal_expired")
                 doc = connection.execute(
                     "SELECT owner_account, tombstoned, erased, review_paused, digestion_state, quarantine_sha256"
                     " FROM rb_documents.documents WHERE deployment_id=%s AND ref=%s FOR UPDATE",

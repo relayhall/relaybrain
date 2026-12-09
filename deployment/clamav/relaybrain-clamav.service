@@ -1,0 +1,36 @@
+# Optional ClamAV scanner host unit (E1261, Attachments §7). Off by default.
+# Own user (never RelayBrain service user, PUID, or CAS owner), PrivateNetwork=yes,
+# all capabilities dropped, no access to RelayBrain store/staging/config/secrets,
+# signature DB mounted read-only.
+[Unit]
+Description=RelayBrain optional ClamAV malware scanner (isolated socket service)
+
+[Service]
+Type=simple
+User=relaybrain-clamav
+Group=relaybrain-clamav
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateIPC=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+InaccessiblePaths=/var/lib/relaybrain /etc/relaybrain /run/relaybrain /run/secrets
+ReadOnlyPaths=/var/lib/relaybrain-clamav-db
+RuntimeDirectory=relaybrain-clamav
+RuntimeDirectoryMode=0711
+ExecStart=/usr/sbin/clamd --config-file=/etc/relaybrain-clamav/clamd.conf
+Restart=on-failure
+RestartSec=2s
+MemoryMax=1536M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

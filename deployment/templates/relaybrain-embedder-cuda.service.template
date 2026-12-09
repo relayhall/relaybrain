@@ -1,0 +1,33 @@
+# RelayBrain embedder CUDA template (E1516, zero hardware hardcoding in app code).
+# Render via: relaybrain install embedder --accelerator cuda --gpu-device 0 --embedder-image <pinned-server-cuda@sha256:...>
+[Unit]
+Description=RelayBrain embedder (llama.cpp llama-server CUDA, loopback TLS and Bearer)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm --force relaybrain-embedder
+ExecStart=/usr/bin/docker run --rm --name relaybrain-embedder --pull never \
+  --gpus device=RELAYBRAIN_GPU_DEVICE \
+  --user RELAYBRAIN_PUID:RELAYBRAIN_PGID --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --publish 127.0.0.1:RELAYBRAIN_EMBEDDER_PORT:RELAYBRAIN_EMBEDDER_PORT \
+  --health-cmd="curl -sf --cacert /run/relaybrain-embedder/server.pem https://127.0.0.1:RELAYBRAIN_EMBEDDER_PORT/health || exit 1" \
+  --health-interval=30s --health-timeout=5s --health-retries=3 --health-start-period=75s \
+  --cpus RELAYBRAIN_EMBEDDER_THREADS --memory 4g --pids-limit 64 \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --volume RELAYBRAIN_EMBEDDER_WEIGHTS:/models/model.gguf:ro \
+  --volume RELAYBRAIN_ESTATE/tls/embedder.pem:/run/relaybrain-embedder/server.pem:ro \
+  --volume RELAYBRAIN_ESTATE/tls/embedder-key.pem:/run/relaybrain-embedder/server-key.pem:ro \
+  --volume RELAYBRAIN_ESTATE/secrets/embedder.pw:/run/relaybrain-embedder/api-key:ro \
+  RELAYBRAIN_LLAMACPP_CUDA_IMAGE \
+  --model /models/model.gguf --embeddings --pooling cls --host 0.0.0.0 --port RELAYBRAIN_EMBEDDER_PORT \
+  --ctx-size 2048 --batch-size 2048 --ubatch-size 2048 --threads RELAYBRAIN_EMBEDDER_THREADS --n-gpu-layers 99 \
+  --ssl-cert-file /run/relaybrain-embedder/server.pem --ssl-key-file /run/relaybrain-embedder/server-key.pem \
+  --api-key-file /run/relaybrain-embedder/api-key
+ExecStop=/usr/bin/docker stop --time 10 relaybrain-embedder
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

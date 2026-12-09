@@ -6,9 +6,15 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
 WORKDIR /app
 ARG TESSERACT_VERSION=5.3.0-2
 ARG TESSDATA_ENG_VERSION=1:4.1.0-2
+# Polish scans are read: the supervisor refuses to start without the pol pack (parsers.OCR_REQUIRED_PACKS)
+ARG TESSDATA_POL_VERSION=1:4.1.0-2
+# ffmpeg (GPL-2.0-or-later) runs only as an isolated CLI subprocess (execve) for audio/video probe & extraction
+ARG FFMPEG_VERSION=7:5.1.9-0+deb12u1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        "tesseract-ocr=${TESSERACT_VERSION}" "tesseract-ocr-eng=${TESSDATA_ENG_VERSION}" \
+       "tesseract-ocr-pol=${TESSDATA_POL_VERSION}" \
+       "ffmpeg=${FFMPEG_VERSION}" \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements-digest.txt dependency-policy.digest.json ./
 RUN python -m pip install --no-cache-dir --require-hashes -r requirements-digest.txt
@@ -21,8 +27,10 @@ RUN python -m pip install --no-cache-dir --no-build-isolation --no-deps . \
     && python scripts/build_sbom.py --policy dependency-policy.digest.json --dpkg-status /var/lib/dpkg/status \
        --output /app/sbom.digest.cdx.json \
     && python -I -c "import relaybrain.digester, relaybrain.digest_worker, relaybrain.digest_reaper" \
+    && ffmpeg -version >/dev/null && ffprobe -version >/dev/null \
     && rm -rf /app/src /app/scripts /app/build
 RUN mkdir -p /run/relaybrain-digest /work && chmod 0711 /run/relaybrain-digest /work
 ENV DIGEST_UID_BASE=64100
+ENV RB_DIGEST_OCR_LANGS=eng+pol
 USER 0:0
 ENTRYPOINT ["relaybrain-digest"]

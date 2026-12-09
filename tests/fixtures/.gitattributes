@@ -1,0 +1,2 @@
+# Document fixtures are bytes: never converted, never diffed as text (a PDF xref line ends in a space).
+digest/** binary

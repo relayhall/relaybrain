@@ -2,7 +2,7 @@
 namespace: relaybrain
 
 core:
-  replicas: 2
+  replicas: 1
   image: registry.example.com/relayhall/core:0.1.0
   port: 3001
   internalPort: 3002
@@ -15,16 +15,16 @@ core:
 
 relaybrain:
   api:
-    replicas: 2
+    replicas: 1
     image: registry.example.com/relaybrain/api:0.1.0
     port: 8769
   lifecycle:
     # Bounded 1..4 matching provision-k8s.sql ALTER ROLE relaybrain_lifecycle CONNECTION LIMIT 4
-    replicas: 2
+    replicas: 1
     image: registry.example.com/relaybrain/lifecycle:0.1.0
     port: 8770
   ingest:
-    replicas: 2
+    replicas: 1
     image: registry.example.com/relaybrain/ingest:0.1.0
 
 postgres:

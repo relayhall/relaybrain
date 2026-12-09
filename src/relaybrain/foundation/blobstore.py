@@ -43,6 +43,52 @@ from .postgres.cas_files import cas_locations, open_cas_file  # noqa: F401 (the 
 from .postgres.erasure import cas_lock_key
 from .postgres.native import hydrate
 
+LARGE_MEDIA_CHUNK_BYTES = 4 * 1024 * 1024
+LARGE_MEDIA_MAX_BYTES = 256 * 1024 * 1024
+LARGE_MEDIA_READ_CHUNK = 262144
+
+
+def canonical_large_media_manifest(*, whole_sha256: str, total_bytes: int, media_type: str, chunks) -> tuple[bytes, str]:
+    """Build deterministic canonical JSON manifest for <= 4 MiB CAS chunked large media."""
+    if not isinstance(whole_sha256, str) or DIGEST_PATTERN.fullmatch(whole_sha256) is None:
+        raise BlobRefused("manifest whole_sha256 shape")
+    if type(total_bytes) is not int or not 1 <= total_bytes <= LARGE_MEDIA_MAX_BYTES:
+        raise BlobRefused("manifest total_bytes bounds")
+    if not isinstance(media_type, str) or not media_type.strip():
+        raise BlobRefused("manifest media_type shape")
+    norm_chunks = []
+    cursor = 0
+    for expected_idx, item in enumerate(chunks):
+        if not isinstance(item, dict):
+            raise BlobRefused("manifest chunk shape")
+        idx = item.get("index")
+        ch_sha = item.get("sha256")
+        ch_off = item.get("offset")
+        ch_len = item.get("length")
+        if (type(idx) is not int or idx != expected_idx
+                or not isinstance(ch_sha, str) or DIGEST_PATTERN.fullmatch(ch_sha) is None
+                or type(ch_off) is not int or ch_off != cursor
+                or type(ch_len) is not int or not 1 <= ch_len <= LARGE_MEDIA_CHUNK_BYTES):
+            raise BlobRefused("manifest chunk continuity")
+        norm_chunks.append({"index": idx, "sha256": ch_sha, "offset": ch_off, "length": ch_len})
+        cursor += ch_len
+    if cursor != total_bytes or not norm_chunks:
+        raise BlobRefused("manifest total_bytes mismatch")
+    raw = json.dumps(
+        {
+            "version": 1,
+            "whole_sha256": whole_sha256,
+            "total_bytes": total_bytes,
+            "media_type": media_type,
+            "chunks": norm_chunks,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    if len(raw) > MAX_OBJECT_BYTES:
+        raise BlobRefused("manifest exceeds CAS object limit")
+    return raw, hashlib.sha256(raw).hexdigest()
+
 LOCK_SQL = "SELECT pg_advisory_xact_lock(%s)"
 # The document door's lock: session level, so it survives the COMMIT (design 6.1 steps 3-7). Session and transaction
 # advisory locks on one key conflict, so the erasure executor, `put`, the scrub and the reclaim all wait on it.
@@ -406,6 +452,166 @@ class CasWriter:
             raise CommitUnverified('post-commit read-back sha256 mismatch')
         return CommitResult(digest=digest, byte_length=byte_length, media_type=media_type, created=created,
                             object_ref=ref)
+
+    def _store_cas_bytes(self, conn, digest: str, payload: bytes, media_type: str, anomaly_sink,
+                         created_targets: list, created_backend: list) -> dict:
+        """Write one <=16 MiB CAS payload under an already-held session lock and ensure rb_content.objects."""
+        from psycopg.rows import dict_row
+        if self.cas_backend is not None:
+            if not self.cas_backend.exists(digest):
+                self.cas_backend.put(digest, payload)
+                created_backend.append(digest)
+        else:
+            target = self.cas_path(digest)
+            shard_dir = ensure_shard_dirs(self.root, digest)
+            if target.exists():
+                self._dedupe(target, digest, anomaly_sink)
+            else:
+                tmp_fd, tmp_name = tempfile.mkstemp(prefix=".chunk-", dir=str(shard_dir))
+                tmp_path = Path(tmp_name)
+                try:
+                    with os.fdopen(tmp_fd, "wb") as tfh:
+                        tfh.write(payload)
+                        tfh.flush()
+                        os.fchmod(tfh.fileno(), 0o400)
+                        os.fsync(tfh.fileno())
+                    try:
+                        os.link(tmp_path, target, follow_symlinks=False)
+                    except FileExistsError:
+                        self._dedupe(target, digest, anomaly_sink)
+                    else:
+                        linked_ino = os.lstat(target).st_ino
+                        _fsync_dir(shard_dir)
+                        created_targets.append((target, linked_ino, shard_dir))
+                finally:
+                    try:
+                        tmp_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        return cas.ensure_object(conn.cursor(row_factory=dict_row), digest, len(payload), media_type)
+
+    def commit_staged_chunked(
+        self,
+        conn,
+        staging_path,
+        *,
+        whole_digest: str,
+        whole_length: int,
+        manifest_digest: str,
+        manifest_bytes: bytes,
+        chunks: list[dict],
+        media_type: str,
+        db_work=None,
+        anomaly_sink=None,
+    ) -> CommitResult:
+        """Commit a <=256 MiB staged media file as <=4 MiB deduplicated CAS chunks plus a manifest CAS object."""
+        if not isinstance(whole_digest, str) or DIGEST_PATTERN.fullmatch(whole_digest) is None:
+            raise BlobRefused("whole_digest shape")
+        if not isinstance(manifest_digest, str) or DIGEST_PATTERN.fullmatch(manifest_digest) is None:
+            raise BlobRefused("manifest_digest shape")
+        if type(whole_length) is not int or not 1 <= whole_length <= LARGE_MEDIA_MAX_BYTES:
+            raise BlobRefused("whole_length exceeds large media limit")
+        if not isinstance(manifest_bytes, bytes) or len(manifest_bytes) > MAX_OBJECT_BYTES:
+            raise BlobRefused("manifest exceeds CAS object limit")
+        if hashlib.sha256(manifest_bytes).hexdigest() != manifest_digest:
+            raise BlobRefused("manifest bytes do not match manifest_digest")
+        if int(conn.info.transaction_status) != 0:
+            raise BlobRefused("commit_staged_chunked needs a connection with no open transaction")
+        staging = Path(staging_path)
+        try:
+            descriptor = os.open(staging, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            raise BlobRefused("staging file must be a regular file") from None
+        unique_chunks: dict[str, tuple[int, int]] = {}
+        with os.fdopen(descriptor, "rb") as handle:
+            staged = os.fstat(handle.fileno())
+            if not stat.S_ISREG(staged.st_mode):
+                raise BlobRefused("staging file must be a regular file")
+            whole_hasher = hashlib.sha256()
+            cursor = 0
+            for idx, item in enumerate(chunks):
+                if (not isinstance(item, dict) or item.get("index") != idx
+                        or item.get("offset") != cursor
+                        or type(item.get("length")) is not int
+                        or not 1 <= item["length"] <= LARGE_MEDIA_CHUNK_BYTES
+                        or not isinstance(item.get("sha256"), str)
+                        or DIGEST_PATTERN.fullmatch(item["sha256"]) is None):
+                    raise BlobRefused("chunk metadata shape")
+                ch_len = item["length"]
+                ch_sha = item["sha256"]
+                ch_hasher = hashlib.sha256()
+                remaining = ch_len
+                while remaining > 0:
+                    buf = handle.read(min(LARGE_MEDIA_READ_CHUNK, remaining))
+                    if not buf:
+                        raise BlobRefused("staging file truncated")
+                    whole_hasher.update(buf)
+                    ch_hasher.update(buf)
+                    remaining -= len(buf)
+                if ch_hasher.hexdigest() != ch_sha:
+                    raise BlobRefused("staging chunk sha256 mismatch")
+                unique_chunks.setdefault(ch_sha, (cursor, ch_len))
+                cursor += ch_len
+            if handle.read(1) or cursor != whole_length or whole_hasher.hexdigest() != whole_digest:
+                raise BlobRefused("staging file does not match whole digest or length")
+            os.fsync(handle.fileno())
+
+        lock_keys = sorted({cas_lock_key(d) for d in (*unique_chunks.keys(), manifest_digest)})
+        with conn.transaction():
+            for key in lock_keys:
+                conn.execute(SESSION_LOCK_SQL, (key,)).fetchone()
+        created_targets: list[tuple[Path, int, Path]] = []
+        created_backend: list[str] = []
+        manifest_created = False
+        try:
+            try:
+                with conn.transaction():
+                    with open(staging, "rb") as s_fh:
+                        for ch_sha, (ch_off, ch_len) in sorted(unique_chunks.items()):
+                            s_fh.seek(ch_off)
+                            chunk_bytes = s_fh.read(ch_len)
+                            if len(chunk_bytes) != ch_len or hashlib.sha256(chunk_bytes).hexdigest() != ch_sha:
+                                raise BlobRefused("staging chunk changed while committing")
+                            self._store_cas_bytes(conn, ch_sha, chunk_bytes, "application/octet-stream",
+                                                  anomaly_sink, created_targets, created_backend)
+                    before_len = len(created_targets) + len(created_backend)
+                    manifest_ref = self._store_cas_bytes(conn, manifest_digest, manifest_bytes, "application/json",
+                                                         anomaly_sink, created_targets, created_backend)
+                    manifest_created = (len(created_targets) + len(created_backend)) > before_len
+                    if db_work is not None:
+                        db_work(conn, manifest_ref)
+            except BaseException:
+                if self._connection_alive(conn):
+                    for target, linked_ino, shard_dir in reversed(created_targets):
+                        self._rollback_unlink(conn, target, linked_ino, shard_dir)
+                    for dig in reversed(created_backend):
+                        try:
+                            self.cas_backend.delete_verified(dig)
+                        except Exception:
+                            pass
+                raise
+        finally:
+            for key in reversed(lock_keys):
+                self._unlock(conn, key)
+        try:
+            os.unlink(staging)
+            _fsync_dir(staging.parent)
+        except FileNotFoundError:
+            pass
+        try:
+            readback = self.cas_backend.get(manifest_digest) if self.cas_backend is not None else hydrate(self.root, manifest_digest)
+            if len(readback) != len(manifest_bytes) or hashlib.sha256(readback).hexdigest() != manifest_digest:
+                raise CommitUnverified("post-commit manifest read-back mismatch")
+            for ch_sha, (_off, ch_len) in unique_chunks.items():
+                ch_rb = self.cas_backend.get(ch_sha) if self.cas_backend is not None else hydrate(self.root, ch_sha)
+                if len(ch_rb) != ch_len or hashlib.sha256(ch_rb).hexdigest() != ch_sha:
+                    raise CommitUnverified("post-commit chunk read-back mismatch")
+        except CommitUnverified:
+            raise
+        except Exception as error:
+            raise CommitUnverified("post-commit read-back failed") from error
+        return CommitResult(digest=manifest_digest, byte_length=whole_length, media_type=media_type,
+                            created=manifest_created, object_ref=manifest_ref)
 
     @staticmethod
     def _dedupe(target: Path, digest: str, anomaly_sink) -> None:

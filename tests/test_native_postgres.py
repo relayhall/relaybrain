@@ -1,4 +1,6 @@
 """Pure/native adapter tests. Actual PG/source SQL require separate harness review."""
+import unittest.mock as _s0b_mock
+from relaybrain.foundation.postgres import native as _s0b_native
 import asyncio,hashlib,json,tempfile,time,threading,unittest
 from contextlib import contextmanager
 from dataclasses import replace
@@ -25,6 +27,7 @@ def checkout():yield object()
 
 class Tests(unittest.TestCase):
  def setUp(self):
+  _s0b = _s0b_mock.patch.object(_s0b_native, "wire_catalog", lambda _source, _ids: {}); _s0b.start(); self.addCleanup(_s0b.stop)  # S0b: this fake checkout serves no compartment catalog read
   self.key=Ed25519PrivateKey.generate();self.samples=ChannelSamples(DEP,CHAIN,lambda:None)
   self.g=Guardian(None,{"k":self.key.public_key()},"iss","aud","secret",channel_sink=self.samples)
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
@@ -317,5 +320,117 @@ class Tests(unittest.TestCase):
    self.assertTrue(semaphore.acquire(False));self.assertFalse(semaphore.acquire(False));self.assertFalse(owner.wanted())
    semaphore.release()
   asyncio.run(run())
+
+ def test_native_search_collapses_snapshots_filters_moc_and_applies_authority_weights(self):
+  bodies = {
+   "moc.md": b"---\ncategory: relaybrain:note-moc\n---\nMOC index",
+   "snap1.md": b"---\ncategory: relaybrain:note-relayhall-report-snapshot\nrelayhall-report-id: rpt-1\n---\nSnap 1",
+   "snap2.md": b"---\ncategory: relaybrain:note-relayhall-report-snapshot\nrelayhall-report-id: rpt-1\n---\nSnap 2",
+   "canon.md": b"---\ncategory: relaybrain:note-canonical\n---\nCanonical decision",
+   "plain.md": b"Plain note",
+  }
+  cats = {
+   "moc.md": "relaybrain:note-moc",
+   "snap1.md": "relaybrain:note-relayhall-report-snapshot",
+   "snap2.md": "relaybrain:note-relayhall-report-snapshot",
+   "canon.md": "relaybrain:note-canonical",
+   "plain.md": "relaybrain:note",
+  }
+  heads = {}
+  for ref, body in bodies.items():
+   h = enc.sha(body)
+   Path(self.tmp.name, h).write_bytes(body)
+   heads[ref] = enc.Head(ref, COMP, 1, h, len(body), ref, "Label", "docs", cats[ref])
+
+  seen_limits = []
+  class SemDriver:
+   leg = "semantic"
+   ref_prefix = None
+   compartments = None
+   def query(self, q, scope_ids, f, limit, deadline):
+    seen_limits.append(limit)
+    return ["moc.md", "snap1.md", "snap2.md", "canon.md", "plain.md"]
+  class LexDriver:
+   leg = "lexical"
+   ref_prefix = None
+   compartments = None
+   def query(self, q, scope_ids, f, limit, deadline):
+    seen_limits.append(limit)
+    return ["canon.md"]
+
+  src = n.Source(
+   self.g, Deployment(DEP, "iss", "aud"), CHAIN, checkout, self.tmp.name,
+   [SemDriver(), LexDriver()], list(set(cats.values())),
+   rel.ClockBounds(0, 0, 0, 1000, 500000000), lambda: True,
+  )
+  self.addCleanup(src.dispatch.close)
+  scope = PrefilterScope(DEP, "A", (COMP,), 1, 1, 1, 1, datetime.now(timezone.utc), "read")
+
+  r = {"protocol_version": 2, "assertion": self.token(), "q": "decision", "limit": 5, "filter": {"version": 2, "kinds": ["docs"]}}
+  o = n.RequestOwner(src, "search", json.dumps(r).encode(), False)
+  o.assertion = r["assertion"]; o.admitted = n.admit_claims(self.g, o.assertion)
+  with patch.object(src, "prefilter", return_value=scope), patch.object(n, "_transaction", lambda c: checkout()), patch.object(fa, "_head", side_effect=lambda cur, dep, ref, cid: heads[ref]):
+   prepared = src.prepare(o, r, r["filter"])
+  refs = [item["ref"] for item in json.loads(prepared.body)["results"]]
+  self.assertEqual(seen_limits, [25, 25])
+  self.assertEqual(refs, ["canon.md", "plain.md", "snap1.md"])
+
+  # Explicitly requesting relaybrain:note-moc preserves MOC notes.
+  r_moc = {"protocol_version": 2, "assertion": self.token(), "q": "decision", "limit": 5, "filter": {"version": 2, "kinds": ["docs"], "categories": ["relaybrain:note-moc"]}}
+  o_moc = n.RequestOwner(src, "search", json.dumps(r_moc).encode(), False)
+  o_moc.assertion = r_moc["assertion"]; o_moc.admitted = n.admit_claims(self.g, o_moc.assertion)
+  with patch.object(src, "prefilter", return_value=scope), patch.object(n, "_transaction", lambda c: checkout()), patch.object(fa, "_head", side_effect=lambda cur, dep, ref, cid: heads[ref]):
+   prepared_moc = src.prepare(o_moc, r_moc, r_moc["filter"])
+  refs_moc = [item["ref"] for item in json.loads(prepared_moc.body)["results"]]
+  self.assertIn("moc.md", refs_moc)
+
+ def test_native_snippet_strips_frontmatter_comments_links_and_prefers_matching_chunk(self):
+  note_body = (
+   "---\n"
+   "title: Long Metadata Note\n"
+   "date: 2026-12-08\n"
+   "type: report-snapshot\n"
+   "tags: [alpha, beta, gamma, delta, epsilon, zeta, eta, theta, iota, kappa]\n"
+   "captured-by: system-worker\n"
+   "report-id: rpt-1234567890-extra-padding-to-exceed-380-bytes-easily-" + ("x" * 240) + "\n"
+   "---\n"
+   "<!-- hidden HTML generator note -->\n\n"
+   "# Executive Summary\n\n"
+   "Initial intro mentioning [20260710T205230--c4c4f3c1|WireGuard Mesh](rb:link/" + "a" * 32 + ") and [[beta|Alias [Bracket]].\n\n"
+   "Deep operational root cause: selective lexical fallback recovers lost questions cleanly.\n"
+  ).encode("utf-8")
+  h = enc.sha(note_body)
+  Path(self.tmp.name, h).write_bytes(note_body)
+  head = enc.Head("note/" + "a" * 32, COMP, 1, h, len(note_body), "Long Metadata Note", "Label", "docs", "relaybrain:note-relayhall-report-snapshot")
+  scope = PrefilterScope(DEP, "A", (COMP,), 1, 1, 1, 1, datetime.now(timezone.utc), "read")
+
+  class OneDriver:
+   leg = "semantic"
+   ref_prefix = None
+   compartments = None
+   def query(self, q, scope_ids, f, limit, deadline):
+    return [head.reference]
+
+  src = n.Source(
+   self.g, Deployment(DEP, "iss", "aud"), CHAIN, checkout, self.tmp.name,
+   [OneDriver()], ["relaybrain:note-relayhall-report-snapshot"],
+   rel.ClockBounds(0, 0, 0, 1000, 500000000), lambda: True,
+  )
+  self.addCleanup(src.dispatch.close)
+  r = {"protocol_version": 2, "assertion": self.token(), "q": "selective lexical fallback", "filter": {"version": 2, "kinds": ["docs"]}}
+  o = n.RequestOwner(src, "search", json.dumps(r).encode(), False)
+  o.assertion = r["assertion"]; o.admitted = n.admit_claims(self.g, o.assertion)
+  with patch.object(src, "prefilter", return_value=scope), patch.object(n, "_transaction", lambda c: checkout()), patch.object(fa, "_head", return_value=head), patch.object(n.owner_only, "is_hidden", return_value=False):
+   prepared = src.prepare(o, r, r["filter"])
+  snip = json.loads(prepared.body)["results"][0]["snippet"]
+  self.assertNotIn("captured-by:", snip)
+  self.assertNotIn("hidden HTML", snip)
+  self.assertIn("selective lexical fallback recovers lost questions cleanly", snip)
+
+  cleaned_intro = n._native_snippet(note_body.decode("utf-8"), query="WireGuard")
+  self.assertIn("WireGuard Mesh", cleaned_intro)
+  self.assertIn("Alias [Bracket", cleaned_intro)
+  self.assertNotIn("rb:link/", cleaned_intro)
+  self.assertNotIn("20260710T205230--c4c4f3c1|", cleaned_intro)
 
 if __name__=="__main__":unittest.main()

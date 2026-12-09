@@ -102,7 +102,7 @@ class TestPerImageSbomsAndPgvectorPin(unittest.TestCase):
         verifier = load_verifier()
         report = verifier.verify_image_sboms(ROOT)
         self.assertTrue(report["ok"])
-        for image_key in ("relaybrain", "relaybrain-clockd", "relaybrain-digest", "pgvector"):
+        for image_key in ("relaybrain", "relaybrain-clockd", "relaybrain-digest", "pgvector", "llamacpp"):
             self.assertIn(image_key, report["images"])
 
         # Digester policy exists at both root and deployment/digester/ and is byte-identical
@@ -124,6 +124,8 @@ class TestPerImageSbomsAndPgvectorPin(unittest.TestCase):
             "python-docx",
             "tesseract-ocr",
             "tesseract-ocr-eng",
+            "tesseract-ocr-pol",
+            "ffmpeg",
             "libpdfium",
         ):
             self.assertIn(expected, comp_names)
@@ -147,6 +149,40 @@ class TestPerImageSbomsAndPgvectorPin(unittest.TestCase):
         ):
             with self.subTest(bad_pin=bad_pin), self.assertRaisesRegex(ValueError, r"pgvector.*pin|digest|version"):
                 verifier.validate_pgvector_pin_value(bad_pin, expected_pin=pin_report["pin"])
+
+    def test_llamacpp_image_is_digest_pinned_and_unpinned_is_refused(self):
+        verifier = load_verifier()
+        pin_report = verifier.verify_llamacpp_image_pin(ROOT)
+        self.assertTrue(pin_report["ok"])
+        self.assertIn("@sha256:472fde764c6c0d48d76f6563aeef68fedb7bb3514b2e2b5b71997cae26412ccb", pin_report["pin"])
+        for bad_pin in (
+            "ghcr.io/ggml-org/llama.cpp:server",
+            "ghcr.io/ggml-org/llama.cpp:server@sha256:" + "0" * 64,
+        ):
+            with self.subTest(bad_pin=bad_pin), self.assertRaisesRegex(ValueError, r"llamacpp.*pin|digest"):
+                verifier.validate_llamacpp_pin_value(bad_pin, expected_pin=pin_report["pin"])
+
+    def test_dockerfile_and_sbom_base_image_mismatch_is_refused(self):
+        verifier = load_verifier()
+        import shutil
+        with tempfile.TemporaryDirectory(prefix="rb-n8-base-mismatch-") as td:
+            tmp_root = Path(td)
+            for rel in ("deployment", "dependency-policy.digest.json", "scripts"):
+                src = ROOT / rel
+                if src.is_dir():
+                    shutil.copytree(src, tmp_root / rel)
+                else:
+                    shutil.copy2(src, tmp_root / rel)
+            (tmp_root / "Dockerfile.digest").write_text(
+                "FROM python:3.12-slim-bookworm@sha256:" + ("0" * 64) + "\n",
+                encoding="utf-8",
+            )
+            shutil.copy2(ROOT / "Dockerfile", tmp_root / "Dockerfile")
+            (tmp_root / "src" / "relaybrain" / "foundation").mkdir(parents=True)
+            shutil.copy2(ROOT / "src" / "relaybrain" / "installer.py", tmp_root / "src" / "relaybrain" / "installer.py")
+            shutil.copy2(ROOT / "src" / "relaybrain" / "foundation" / "embedding_models.py", tmp_root / "src" / "relaybrain" / "foundation" / "embedding_models.py")
+            with self.assertRaisesRegex(ValueError, r"base_image mismatch"):
+                verifier.verify_image_sboms(tmp_root)
 
 
 class TestNoticeAndSourceOffer(unittest.TestCase):
@@ -185,6 +221,146 @@ class TestNoticeAndSourceOffer(unittest.TestCase):
             verifier.check_source_offer_contents(notice_text, broken_mpl_json)
 
 
+class TestShippedImagesAreAllInThePack(unittest.TestCase):
+    """F1-F4 of the N8 verdict: the gateway image, ffmpeg and the base layers."""
+
+    @staticmethod
+    def _manifest():
+        return json.loads((ROOT / "deployment" / "sbom" / "images-manifest.json").read_text(encoding="utf-8"))
+
+    def test_every_installer_image_constant_has_a_manifest_entry(self):
+        verifier = load_verifier()
+        references = verifier.installer_image_references(ROOT)
+        self.assertEqual(set(references["pins"]), {"PG_IMAGE", "GATEWAY_IMAGE", "LLAMACPP_IMAGE", "CODEMAP_QDRANT_IMAGE"})
+        self.assertEqual({service for service, _, _ in references["builds"]},
+                         {"relaybrain-api", "relaybrain-lifecycle", "relaybrain-ingest", "relaybrain-digest"})
+        verifier.check_installer_images_in_manifest(references, self._manifest())
+        report = verifier.verify_installer_images_and_inventories(ROOT)
+        self.assertTrue(report["ok"])
+        self.assertIn("gateway", report["inventory_packages"])
+
+    def test_removing_any_manifest_image_entry_fails_the_check(self):
+        verifier = load_verifier()
+        references = verifier.installer_image_references(ROOT)
+        for key in ("gateway", "pgvector", "llamacpp", "codemap-qdrant", "relaybrain", "relaybrain-digest"):
+            manifest = self._manifest()
+            del manifest["images"][key]
+            with self.assertRaisesRegex(ValueError, r"no images-manifest\.json (entry|target)", msg=key):
+                verifier.check_installer_images_in_manifest(references, manifest)
+        manifest = self._manifest()
+        manifest["images"]["relaybrain"]["targets"].remove("relaybrain-ingest")
+        with self.assertRaisesRegex(ValueError, "relaybrain-ingest"):
+            verifier.check_installer_images_in_manifest(references, manifest)
+
+    def test_a_new_installer_image_constant_without_an_entry_fails_the_tree_check(self):
+        verifier = load_verifier()
+        import shutil
+        with tempfile.TemporaryDirectory(prefix="rb-n8-new-image-") as td:
+            tmp_root = Path(td)
+            shutil.copytree(ROOT / "deployment", tmp_root / "deployment")
+            (tmp_root / "src" / "relaybrain" / "foundation").mkdir(parents=True)
+            shutil.copy2(ROOT / "src" / "relaybrain" / "foundation" / "embedding_models.py",
+                         tmp_root / "src" / "relaybrain" / "foundation" / "embedding_models.py")
+            shutil.copy2(ROOT / "NOTICE", tmp_root / "NOTICE")
+            (tmp_root / "docs").mkdir()
+            shutil.copy2(ROOT / "docs" / "source-offer.md", tmp_root / "docs" / "source-offer.md")
+            installer = (ROOT / "src" / "relaybrain" / "installer.py").read_text(encoding="utf-8")
+            (tmp_root / "src" / "relaybrain" / "installer.py").write_text(
+                installer + "\nCACHE_IMAGE = \"redis:7-alpine@sha256:" + "0" * 64 + "\"\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"CACHE_IMAGE .* has no images-manifest\.json entry"):
+                verifier.verify_installer_images_and_inventories(tmp_root)
+
+    def test_every_shipped_image_has_a_full_package_inventory_bound_to_its_pin(self):
+        verifier = load_verifier()
+        manifest = self._manifest()
+        for key, spec in manifest["images"].items():
+            if "unit" in spec:
+                continue
+            inventory = json.loads((ROOT / spec["package_inventory"]).read_text(encoding="utf-8"))
+            self.assertGreater(verifier.check_package_inventory(inventory, spec, key, spec["package_inventory"]), 20, key)
+            broken = copy.deepcopy(spec)
+            if broken.get("base_image"):
+                broken["base_image"] = broken["base_image"][:-1] + "0"
+            else:
+                broken["image_pin"] = broken["image_pin"][:-1] + "0"
+            with self.assertRaisesRegex(ValueError, "inventory image mismatch"):
+                verifier.check_package_inventory(inventory, broken, key, "x")
+            empty = copy.deepcopy(inventory)
+            empty["components"] = []
+            with self.assertRaisesRegex(ValueError, "no packages"):
+                verifier.check_package_inventory(empty, spec, key, "x")
+        digest = json.loads((ROOT / manifest["images"]["relaybrain-digest"]["package_inventory"]).read_text(encoding="utf-8"))
+        names = {c["name"] for c in digest["components"]}
+        self.assertTrue({"ffmpeg", "bash", "coreutils"} <= names)
+
+    def test_manifest_image_without_an_inventory_is_refused(self):
+        verifier = load_verifier()
+        import shutil
+        with tempfile.TemporaryDirectory(prefix="rb-n8-no-inventory-") as td:
+            tmp_root = Path(td)
+            shutil.copytree(ROOT / "deployment", tmp_root / "deployment")
+            (tmp_root / "src" / "relaybrain" / "foundation").mkdir(parents=True)
+            for rel in ("installer.py", "foundation/embedding_models.py"):
+                shutil.copy2(ROOT / "src" / "relaybrain" / rel, tmp_root / "src" / "relaybrain" / rel)
+            shutil.copy2(ROOT / "NOTICE", tmp_root / "NOTICE")
+            (tmp_root / "docs").mkdir()
+            shutil.copy2(ROOT / "docs" / "source-offer.md", tmp_root / "docs" / "source-offer.md")
+            path = tmp_root / "deployment" / "sbom" / "images-manifest.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            del manifest["images"]["gateway"]["package_inventory"]
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "gateway has no package_inventory"):
+                verifier.verify_installer_images_and_inventories(tmp_root)
+
+    def test_notice_or_manifest_digest_that_differs_from_the_installer_pin_fails(self):
+        verifier = load_verifier()
+        references = verifier.installer_image_references(ROOT)
+        manifest = self._manifest()
+        texts = {name: (ROOT / rel).read_text(encoding="utf-8") for name, rel in (
+            ("NOTICE", "NOTICE"), ("docs/source-offer.md", "docs/source-offer.md"),
+            ("deployment/sbom/source-offer.json", "deployment/sbom/source-offer.json"))}
+        verifier.check_pin_digests_agree(references, manifest, texts)
+        pg = references["pins"]["PG_IMAGE"]
+        digest = pg.split("@sha256:")[1]
+        planted = dict(texts, NOTICE=texts["NOTICE"].replace(digest, "f1447071" + digest[8:]))
+        with self.assertRaisesRegex(ValueError, r"NOTICE cites pgvector/pgvector:0\.8\.7-pg16 at sha256:f1447071"):
+            verifier.check_pin_digests_agree(references, manifest, planted)
+        gw = references["pins"]["GATEWAY_IMAGE"].split("@sha256:")[1]
+        planted = dict(texts, **{"docs/source-offer.md": texts["docs/source-offer.md"].replace(gw, "0" * 64)})
+        with self.assertRaisesRegex(ValueError, "docs/source-offer.md cites nginx:1.27-alpine"):
+            verifier.check_pin_digests_agree(references, manifest, planted)
+        broken = copy.deepcopy(manifest)
+        broken["images"]["gateway"]["repo_digest"] = "sha256:" + "0" * 64
+        with self.assertRaisesRegex(ValueError, "repo_digest of gateway"):
+            verifier.check_pin_digests_agree(references, broken, texts)
+        with self.assertRaisesRegex(ValueError, "NOTICE does not cite the installer pin of PG_IMAGE"):
+            verifier.check_pin_digests_agree(references, manifest, dict(texts, NOTICE=texts["NOTICE"].replace(pg, "")))
+
+    def test_source_offer_names_the_ffmpeg_exception_and_the_gateway_image(self):
+        verifier = load_verifier()
+        md = (ROOT / "docs" / "source-offer.md").read_text(encoding="utf-8")
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        offer = json.loads((ROOT / "deployment" / "sbom" / "source-offer.json").read_text(encoding="utf-8"))
+        self.assertNotIn("All GPL, AGPL, and SSPL components are strictly refused", md)
+        self.assertIn("with exactly one named exception", md)
+        for token in ("apt-get source ffmpeg=7:5.1.9-0+deb12u1",
+                      offer["gpl_2_0_or_later_separate_process"]["ffmpeg"]["source_files"]["ffmpeg_5.1.9.orig.tar.xz"],
+                      "## 6. Base Layers of Shipped Images", "packages.gateway.json"):
+            self.assertIn(token, md)
+        verifier.check_source_offer_contents(notice, offer)
+        for needle, label in (("7:5.1.9-0+deb12u1", "ffmpeg"), ("nginx:1.27-alpine@sha256:", "gateway")):
+            with self.assertRaisesRegex(ValueError, "missing source offer token"):
+                verifier.check_source_offer_contents(notice.replace(needle, "removed"), offer)
+        broken = copy.deepcopy(offer)
+        del broken["gpl_2_0_or_later_separate_process"]["ffmpeg"]
+        with self.assertRaisesRegex(ValueError, "ffmpeg block"):
+            verifier.check_source_offer_contents(notice, broken)
+        broken = copy.deepcopy(offer)
+        del broken["gateway_image"]
+        with self.assertRaisesRegex(ValueError, "gateway_image"):
+            verifier.check_source_offer_contents(notice, broken)
+
+
 class TestGplAgplSsplRefusal(unittest.TestCase):
     def test_any_gpl_agpl_or_sspl_component_in_any_sbom_is_refused(self):
         verifier = load_verifier()
@@ -212,6 +388,15 @@ class TestGplAgplSsplRefusal(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, r"refused copyleft licence.*(GPL|AGPL|SSPL)"):
                     verifier.check_sbom_no_copyleft(mutated, label="test-sbom")
 
+        # Stripping the separate-process exception from ffmpeg in sbom.digest.json must also be refused
+        digest_sbom = json.loads((ROOT / "deployment" / "digester" / "sbom.digest.json").read_text(encoding="utf-8"))
+        tampered = copy.deepcopy(digest_sbom)
+        for comp in tampered["components"]:
+            if comp.get("name") == "ffmpeg":
+                comp["properties"] = [{"name": "relaybrain:dependency-purpose", "value": "os-runtime"}]
+        with self.assertRaisesRegex(ValueError, r"refused copyleft licence.*GPL"):
+            verifier.check_sbom_no_copyleft(tampered, label="sbom.digest.json")
+
 
 class TestThreatNotesAndResidueTerminologyGates(unittest.TestCase):
     def test_threat_notes_document_all_four_trust_boundaries(self):
@@ -226,6 +411,35 @@ class TestThreatNotesAndResidueTerminologyGates(unittest.TestCase):
         self.assertTrue(report["ok"], report.get("violations"))
         self.assertEqual(report["violations"], [])
         self.assertGreaterEqual(report["checked_files"], 350)
+
+    def test_only_the_recorded_docx_fixture_is_exempt_from_the_text_scan(self):
+        # The .docx fixture is exempt by exact path AND sha256; a .docx elsewhere, or the fixture with other bytes, is
+        # not exempt and fails the gate.
+        verifier = load_verifier()
+        rel = "tests/fixtures/digest/polish.docx"
+        raw = (ROOT / rel).read_bytes()
+        self.assertNotIn(".docx", verifier.BINARY_SUFFIXES)
+        self.assertEqual(verifier.archive_exemption(rel, raw), "exempt")
+        self.assertIsNone(verifier.archive_exemption("tests/fixtures/digest/other.docx", raw))
+        self.assertIn("exempt archive changed", verifier.archive_exemption(rel, raw + b"\0"))
+
+        def gate(files):
+            with tempfile.TemporaryDirectory() as tmp:
+                for name, data in files.items():
+                    (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / name).write_bytes(data)
+                return verifier.verify_residue_and_terminology(Path(tmp))
+
+        self._clean_env(verifier.residue_patterns)
+        self.assertTrue(gate({rel: raw})["ok"])
+        cases = {
+            "the same bytes at another path": {"docs/other.docx": raw},
+            "the fixture modified": {rel: raw[:-1] + bytes([raw[-1] ^ 1])},
+        }
+        for label, files in cases.items():
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(ValueError, "NUL byte|exempt archive changed"):
+                    gate(files)
 
     def _clean_env(self, rp):
         """Remove every residue-set variable for the test and restore them afterwards."""
@@ -547,6 +761,27 @@ class TestThreatNotesAndResidueTerminologyGates(unittest.TestCase):
             with self.subTest(rel=rel):
                 found = set(verifier.IP_PATTERN.findall((ROOT / rel).read_text("utf-8")))
                 self.assertEqual(values - found, set())
+
+    def test_public_allowlist_matches_tracked_tree_and_refuses_unclassified_path(self):
+        verifier = load_verifier()
+        report = verifier.verify_public_allowlist(ROOT)
+        self.assertTrue(report["ok"])
+        self.assertTrue(report["checked"])
+        with tempfile.TemporaryDirectory(prefix="rb-n8-allowlist-") as td:
+            tmp = Path(td)
+            subprocess.run(["git", "init", "-q", str(tmp)], check=True, stdin=subprocess.DEVNULL, timeout=30)
+            (tmp / "AGENTS.md").write_text("private\n", encoding="utf-8")
+            (tmp / "README.md").write_text("# Public\n", encoding="utf-8")
+            (tmp / "unlisted.py").write_text("x = 1\n", encoding="utf-8")
+            (tmp / ".relaybrain-public-allowlist").write_text(
+                ".relaybrain-public-allowlist\nREADME.md\n", encoding="utf-8"
+            )
+            subprocess.run(
+                ["git", "-C", str(tmp), "add", ".relaybrain-public-allowlist", "AGENTS.md", "README.md", "unlisted.py"],
+                check=True, stdin=subprocess.DEVNULL, timeout=30,
+            )
+            with self.assertRaisesRegex(ValueError, r"Unclassified path.*unlisted\.py"):
+                verifier.verify_public_allowlist(tmp)
 
     def test_cli_entrypoint_passes_end_to_end(self):
         proc = subprocess.run(

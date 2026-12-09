@@ -1,9 +1,14 @@
 # The embedder adapter and re-embedding of generations (default store N3a)
 
-Status: **private candidate, tested against a disposable PostgreSQL 16 + pgvector and a stub https server only.** No
-weights and no runtime are downloaded or called; the runtime choice of section 6.2 (b) and (c) is configuration plus a
-parity harness (below, "The runtime choice and its evidence"), and its figures come from a dispatcher run; nothing is
-wired into the native Source or the Governor; no DEV, TST or production database has run it. Authority: the ratified default
+Status: **wired into the native Source and the ingest worker; on wherever `embedder` has run.** The PostgreSQL API
+builds a `vector` driver from an `embedder` block and embeds each query inside the search deadline
+(`runtime_pg.py` `_build_drivers`, `semantic_query.NativeSemanticQueryDriver`; no active generation, a timeout or an
+unreachable embedder answers keyword results with `retrieval.status: "partial"`), and the ingest worker embeds every
+published document chunk and native note under the active generation. `relaybrain install embedder` turns it on: the
+default pin `bge-m3-Q8_0.gguf` on llama.cpp, CPU, local hardware only, over TLS and Bearer (`docs/installer.md`,
+"Embedder and Search by Meaning"; `--adopt` for a hand-built host-units estate). The tests below run against a
+disposable PostgreSQL 16 + pgvector and a stub https server; the runtime choice of section 6.2 (b) and (c) is
+configuration plus a parity harness (below, "The runtime choice and its evidence"). Authority: the ratified default
 store design (sha256 `8b3df2f5...663f`), section 6.1 [C2] (one adapter), section 6.3 (re-embedding), section 8.3 (pipeline
 hook points), the N3 row of section 13 and rules R-e, R-b, R-d.
 No migration and no new dependency: the adapter uses the standard library (`http.client`, `ssl`) and the tests use

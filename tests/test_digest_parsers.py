@@ -202,22 +202,29 @@ def make_png_bytes(width: int = 16, height: int = 16, *, header_only_dimensions:
 
 
 class MediaTypeAndMagicBytesTests(unittest.TestCase):
-    def test_allowed_media_types_exact_set(self):
-        expected = {
-            "application/pdf",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "image/png",
-            "image/jpeg",
-            "image/webp",
-            "image/gif",
-            "text/markdown",
-            "text/plain",
-        }
+    def test_allowed_media_types_covers_att_b4_classes(self):
+        expected = (
+            set(parsers.TEXT_MEDIA_TYPES)
+            | set(parsers.IMAGE_MEDIA_TYPES)
+            | set(parsers.AUDIO_VIDEO_MEDIA_TYPES)
+            | {"application/pdf", parsers.DOCX_MEDIA_TYPE, parsers.XLSX_MEDIA_TYPE, parsers.PPTX_MEDIA_TYPE}
+            | set(parsers.STORED_ONLY_MEDIA_TYPES)
+        )
         self.assertEqual(set(parsers.ALLOWED_MEDIA_TYPES), expected)
+        for required in (
+            parsers.XLSX_MEDIA_TYPE,
+            parsers.PPTX_MEDIA_TYPE,
+            "text/csv",
+            "application/json",
+            "application/yaml",
+            "text/x-python",
+            "application/zip",
+        ):
+            self.assertIn(required, parsers.ALLOWED_MEDIA_TYPES)
 
-    def test_svg_and_unlisted_media_types_refused_as_unsupported(self):
+    def test_svg_html_and_unlisted_media_types_refused_as_unsupported(self):
         svg_bytes = b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>'
-        for mt in ("image/svg+xml", "audio/mpeg", "video/mp4", "text/html", "application/zip"):
+        for mt in ("image/svg+xml", "video/x-msvideo", "audio/basic", "text/html"):
             with self.subTest(media_type=mt):
                 res = parsers.probe_document(svg_bytes, mt)
                 self.assertEqual(res.status, "refused")
@@ -545,6 +552,184 @@ class ParserSeamAndDoclingAdapterTests(unittest.TestCase):
         self.assertTrue(res.truncated)
         self.assertLessEqual(len(res.text.encode("utf-8")), 1001)
         self.assertEqual(len(res.text.encode("utf-8")) % 2, 0)
+
+
+class OcrLanguageSettingTests(unittest.TestCase):
+    """OCR languages are an operator setting (design 7.2): RB_DIGEST_OCR_LANGS reaches Tesseract's `-l` unchanged when
+    it is a language list, "eng+pol" when unset, and a malformed value never reaches the command line."""
+
+    def test_the_language_list_is_validated(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(parsers.OCR_LANGS_ENV, None)
+            self.assertEqual(parsers.ocr_languages(), "eng+pol")
+        for good in ("eng", "eng+pol", "pol", "chi_sim", "eng+pol+deu"):
+            self.assertEqual(parsers.ocr_languages(good), good)
+        self.assertEqual(parsers.ocr_languages(""), "eng+pol")
+        for bad in ("ENG", "eng pol", "eng;id", "eng+", "+pol", "../eng", "eng\n", "en", "eng+pol+eng+pol+eng+pol+eng+pol+eng",
+                    "eng+pol+deu+fra+spa+ita+por+nld+swe"):
+            self.assertIsNone(parsers.ocr_languages(bad), bad)
+
+    def _fake_tesseract(self, tmp):
+        tool = Path(tmp) / "tesseract"
+        tool.write_text("#!/bin/sh\necho \"$@\"\n", encoding="utf-8")
+        tool.chmod(0o755)
+        return tmp
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a POSIX shell stands in for Tesseract")
+    def test_the_setting_reaches_the_tesseract_command_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._fake_tesseract(tmp)
+            with patch.dict(os.environ, {"PATH": path, parsers.OCR_LANGS_ENV: "eng+pol"}):
+                self.assertIn("-l eng+pol ", parsers._run_ocr_bytes(b"img"))
+            with patch.dict(os.environ, {"PATH": path}):
+                os.environ.pop(parsers.OCR_LANGS_ENV, None)
+                self.assertIn("-l eng+pol ", parsers._run_ocr_bytes(b"img"))
+            with patch.dict(os.environ, {"PATH": path, parsers.OCR_LANGS_ENV: "eng;touch"}):
+                with self.assertRaises(parsers.ParserUnavailable):
+                    parsers._run_ocr_bytes(b"img")
+
+    def test_the_supervisor_passes_the_setting_and_refuses_a_malformed_one(self):
+        from relaybrain import digester
+
+        self.assertIn(parsers.OCR_LANGS_ENV, digester.WORKER_ENV_PASS)
+        with patch.dict(os.environ, {parsers.OCR_LANGS_ENV: "eng pol"}):
+            with patch.object(digester, "DigesterSupervisor", side_effect=AssertionError("must not start")):
+                with patch.object(sys, "stderr", io.StringIO()) as err:
+                    self.assertEqual(digester.main([]), 2)
+        self.assertIn(parsers.OCR_LANGS_ENV + " is not a language list", err.getvalue())
+
+
+def _pdf_text_page_then_blank_page(text: str) -> bytes:
+    """Page 1 carries a text layer, page 2 has none (a scanned page: OCR must read it)."""
+    stream = f"BT /F1 12 Tf 50 750 Td ({text}) Tj ET".encode("ascii")
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> >>",
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for n, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
+_PNG_16x16 = (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (16).to_bytes(4, "big") + (16).to_bytes(4, "big")
+              + b"\x08\x02\x00\x00\x00" + b"\x00" * 4 + b"\x00\x00\x00\x00IEND\xaeB`\x82")
+
+# A stand-in for Tesseract: `--list-langs` lists LANGS (one per line), any OCR call fails with exit 1 (as Tesseract
+# does when a requested language pack is missing).
+_FAKE_TESSERACT = """#!/bin/sh
+if [ "$1" = "--list-langs" ]; then
+  echo "List of available languages (2):"
+  for l in LANGS; do echo "$l"; done
+  exit 0
+fi
+echo "Failed loading language" >&2
+exit 1
+"""
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "a POSIX shell stands in for Tesseract")
+class OcrPackAndFailureTests(unittest.TestCase):
+    """A missing language pack refuses the digester's start-up, naming the language; an OCR failure at run time is a
+    parser failure (`parse-error`, detail `ocr_failed`), never a document published without the pages OCR missed."""
+
+    def _tesseract(self, tmp, langs):
+        tool = Path(tmp) / "tesseract"
+        tool.write_text(_FAKE_TESSERACT.replace("LANGS", " ".join(langs)), encoding="utf-8")
+        tool.chmod(0o755)
+        return tmp
+
+    def test_a_missing_language_pack_refuses_start_up_and_names_it(self):
+        from relaybrain import digester
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._tesseract(tmp, ["eng", "osd"])
+            with patch.object(digester, "WORKER_PATH", path), patch.dict(os.environ, {parsers.OCR_LANGS_ENV: "eng+pol"}):
+                self.assertEqual(parsers.missing_ocr_languages(str(Path(path) / "tesseract"), "eng+pol"), ["pol"])
+                with patch.object(digester, "DigesterSupervisor", side_effect=AssertionError("must not start")):
+                    with patch.object(sys, "stderr", io.StringIO()) as err:
+                        self.assertEqual(digester.main([]), 2)
+                self.assertIn("missing for: pol", err.getvalue())
+                self.assertNotIn("eng", err.getvalue().split("missing for:", 1)[1])
+
+    def test_installed_packs_or_no_explicit_setting_let_the_supervisor_start(self):
+        from relaybrain import digester
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._tesseract(tmp, ["eng", "pol"])
+            with patch.object(digester, "WORKER_PATH", path), patch.dict(os.environ, {parsers.OCR_LANGS_ENV: "eng+pol"}):
+                self.assertIsNone(digester.ocr_start_refusal())
+                with patch.object(digester, "DigesterSupervisor", side_effect=RuntimeError("reached the supervisor")):
+                    with self.assertRaisesRegex(RuntimeError, "reached the supervisor"):
+                        digester.main([])
+        with tempfile.TemporaryDirectory() as empty:
+            with patch.object(digester, "WORKER_PATH", empty):
+                with patch.dict(os.environ, {parsers.OCR_LANGS_ENV: "eng+pol"}):
+                    self.assertIn("not installed", digester.ocr_start_refusal())
+                with patch.dict(os.environ, {}):
+                    os.environ.pop(parsers.OCR_LANGS_ENV, None)
+                    self.assertIsNone(digester.ocr_start_refusal())    # no OCR configured: PDF/DOCX still digest
+
+    # Polish scans are read: with Tesseract installed, a digester without the `pol` pack refuses to start, even when
+    # RB_DIGEST_OCR_LANGS names English only or is unset; with eng and pol installed it starts. (A comment, not a
+    # docstring: scripts/split_digester_mutation_proof.py reads the one-line `-v` verdict.)
+    def test_the_polish_pack_is_required_whatever_the_setting_names(self):
+        from relaybrain import digester
+
+        self.assertEqual(parsers.OCR_REQUIRED_PACKS, ("eng", "pol"))
+        for setting in (None, "eng", "eng+deu"):
+            with self.subTest(setting=setting), tempfile.TemporaryDirectory() as tmp:
+                path = self._tesseract(tmp, ["eng", "deu", "osd"])
+                env = {} if setting is None else {parsers.OCR_LANGS_ENV: setting}
+                with patch.object(digester, "WORKER_PATH", path), patch.dict(os.environ, env):
+                    if setting is None:
+                        os.environ.pop(parsers.OCR_LANGS_ENV, None)
+                    self.assertEqual(digester.ocr_start_refusal(), "the Tesseract language pack is missing for: pol")
+                    with patch.object(digester, "DigesterSupervisor", side_effect=AssertionError("must not start")):
+                        with patch.object(sys, "stderr", io.StringIO()) as err:
+                            self.assertEqual(digester.main([]), 2)
+                    self.assertIn("missing for: pol", err.getvalue())
+            with self.subTest(setting=setting, packs="eng+pol"), tempfile.TemporaryDirectory() as tmp:
+                path = self._tesseract(tmp, ["eng", "pol", "deu"])
+                env = {} if setting is None else {parsers.OCR_LANGS_ENV: setting}
+                with patch.object(digester, "WORKER_PATH", path), patch.dict(os.environ, env):
+                    if setting is None:
+                        os.environ.pop(parsers.OCR_LANGS_ENV, None)
+                    self.assertIsNone(digester.ocr_start_refusal())
+        # English is required as well: a pol-only Tesseract refuses, naming eng
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._tesseract(tmp, ["pol"])
+            with patch.object(digester, "WORKER_PATH", path), patch.dict(os.environ, {parsers.OCR_LANGS_ENV: "pol"}):
+                self.assertEqual(digester.ocr_start_refusal(), "the Tesseract language pack is missing for: eng")
+
+    def test_an_ocr_error_on_an_image_is_a_parser_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._tesseract(tmp, ["eng"])
+            with patch.dict(os.environ, {"PATH": path, parsers.OCR_LANGS_ENV: "eng"}):
+                with self.assertRaises(parsers.OcrFailed):
+                    parsers._run_ocr_bytes(b"img")
+                res = parsers.safe_parse(_PNG_16x16, "image/png", ocr=True)
+        self.assertEqual(res, parsers.Absent("parse-error", detail="ocr_failed"))
+
+    @needs(HAS_PDFIUM and HAS_PIL, "pypdfium2 and pillow")
+    def test_an_ocr_error_on_a_scanned_page_fails_the_document_instead_of_dropping_the_page(self):
+        def failing(_img):
+            raise parsers.OcrFailed("tesseract exit 1")
+
+        pdf = _pdf_text_page_then_blank_page("TextLayerPageOne")
+        res = parsers.safe_parse(pdf, "application/pdf", ocr=True, use_docling=False, ocr_runner=failing)
+        self.assertEqual(res, parsers.Absent("parse-error", detail="ocr_failed"))
+        # the control: OCR that answers keeps both pages
+        ok = parsers.safe_parse(pdf, "application/pdf", ocr=True, use_docling=False, ocr_runner=lambda _i: "PageTwoOcr")
+        self.assertIsInstance(ok, parsers.Derived)
+        self.assertIn("TextLayerPageOne", ok.text)
+        self.assertIn("PageTwoOcr", ok.text)
 
 
 class ParserAvailabilityTests(unittest.TestCase):

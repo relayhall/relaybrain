@@ -40,3 +40,41 @@ A configured source may have zero internal drivers. This permits the accepted ze
 
 ## Note neighbourhood (notes design v1.2 section 6)
 The native source also serves POST /knowledge/notes/neighbourhood: `{protocol_version: 2, assertion, ref, compartment_id, filter, depth?: 1|2, after?}` for a start note the caller may get, answered `{protocol_version: 2, status: "neighbourhood", start: {ref, title, contentKind, category, compartment, references: [{kind: report|task, id, revision}]}, nodes: [{ref, title, contentKind, category, compartment, depth, linked, backlinked}], truncated, after?, retrieval}` with at most 24 nodes, or the get refusal. The rules (scope on every step of the walk, cap after the filter, current-version links only, release through the finalizer, audit as tool get with the released refs) are stated in `src/relaybrain/foundation/postgres/neighbourhood.py`. Titles are not fenced, so two equal answers are equal bytes. A filter that names no category is narrowed to the declared categories (a note of a free, undeclared type is answered as unreadable, since the core refuses a page carrying a category it does not know). Capability mode needs migration `0020_note_neighbourhood` (registered under owner ruling E613; the review record stays in `docs/proposals/0020-note-neighbourhood/`) and `deployment/target-roles/provision-neighbourhood.sql`; on a store without them the route answers 503 there. The core relays the read only to a source whose descriptor declares `knowledgeSource.notes = {protocol_version: 1, neighbourhood: true}`.
+
+## Compartment kind and Project on released items (S0b, design v0.2 section 3 G2/C1)
+Contract change, additive (`contracts/selector-v2.schema.json` `$defs.compartment`). Every compartment object a
+knowledge answer releases keeps `{id, label}` and also carries:
+
+| field | value | when |
+|---|---|---|
+| `kind` | `personal`, `project`, `group` or `base` | the compartment's kind in the deployment's catalog is one of these four |
+| `project` | the Project's stable id (the core's Project UUID), canonical lower-case UUID | always, and only, when `kind` is `project` |
+
+It applies to every released item: search hits and their `superseded.by` pointer, get answers (native and external
+stores, alias answers included once they exist), notes-door nodes (`start`, `links`, `backlinks`, `notes` of
+`/knowledge/notes/*`), neighbourhood nodes (`start`, `nodes`), on the native PostgreSQL source and on the legacy
+SQLite service alike, and the document status answer (`POST /knowledge/document/status`), which now carries a
+top-level `compartment {id, label, kind, project?}` for the document's compartment (the core already reads an optional
+`compartment` there and decides a Project-only caller by its placement). Both values come from the deployment's compartment catalog (`rb_authority.compartments`
+through the native repository's catalog capability, or the SQLite control's `compartments` table), keyed by the
+compartment id the answer already releases; never from a driver, a note or its front matter. A compartment the catalog
+does not name, a kind outside the four (for example `repository`), or a Project compartment whose stable id is not a
+canonical UUID gets NEITHER field: `kind: "project"` is never sent alone, because the core reads that pair as a
+malformed placement and rejects the item for every caller (V-169 B1); with no placement the core sees today's wire
+(a Project-only caller is refused, everyone else unaffected). A `kind`/`project` already on the object is replaced or
+removed. The schema requires `project` when `kind` is `project`, and refuses `project` without `kind: "project"`, an
+upper-case or non-UUID `project`, and any other `kind`. A catalog
+read that fails answers unavailable (503) rather than an answer whose compartments cannot be stated.
+
+Why: the core's Project-coverage allow-list (slice S0a) admits an item for a caller covered only through a Project
+when `compartment.kind` is `project` and `compartment.project` is one of the Projects that coverage matched, and
+refuses everything else, including an item with either field missing. The relay does not decide this: the Guardian,
+the scope, the assertions and which items are released are unchanged; the fields only state facts the core needs.
+Not annotated, and so refused for a Project-only caller (the design names no wire shape for them): the notes-door list
+clusters (`compartment` is an id string or null, counts aggregated over compartments), the own-statistics `byTier`
+counts (aggregated over the caller's whole scope), the notes `edges` answer (pairs of refs, no compartment object) and
+`/knowledge/documents/resolve` (a live copy's ref, no compartment object). Each would need a new per-compartment shape
+agreed with the core first.
+
+Deploy order: the served core before S0a refuses any compartment key other than `id`/`label` on notes answers, so core
+S0a must be live (and read back) on an environment before RelayBrain S0b; rollback goes the other way, RelayBrain first.

@@ -33,21 +33,27 @@ class A2BootLive(unittest.TestCase):
     def _renew(cls):
         # The singleton's renewal, which this module can pause (cls.paused) to let the checkpoint expire.
         while not cls.renew_stop.wait(2):
-            if cls.paused.is_set():
-                continue
-            if time.time() < cls.next_renewal:
-                continue
-            try:
-                cls._apply()
-                cls.next_renewal = time.time() + 10
-            except Exception as error:
-                cls.renew_errors.append(type(error).__name__)
+            with cls.renew_lock:
+                if cls.paused.is_set():
+                    continue
+                if time.time() < cls.next_renewal:
+                    continue
+                try:
+                    cls._apply()
+                    cls.next_renewal = time.time() + 10
+                except Exception as error:
+                    cls.renew_errors.append(type(error).__name__)
 
     def setUp(self):
         self.resume()
 
-    def pause_until_expired(self):
+    def pause_renewal(self):
         type(self).paused.set()
+        with type(self).renew_lock:
+            pass  # wait for any in-flight _apply() in _renew to complete before proceeding
+
+    def pause_until_expired(self):
+        self.pause_renewal()
         end = time.monotonic() + EXPIRY_BOUND
         while time.monotonic() < end:
             if self.admin("SELECT authority_expires_at<clock_timestamp() FROM rb_authority.deployments WHERE id=%s",
@@ -106,7 +112,7 @@ class A2BootLive(unittest.TestCase):
         from types import SimpleNamespace  # noqa: PLC0415
         # A snapshot signed shortly before the checkpoint expires, applied only after the expired observation below:
         # still unexpired then, but issued before that start.
-        type(self).paused.set()
+        self.pause_renewal()
         end = time.monotonic() + EXPIRY_BOUND
         while time.monotonic() < end and self.admin(
                 "SELECT authority_expires_at-clock_timestamp()>interval '8 seconds' FROM rb_authority.deployments"
@@ -169,6 +175,7 @@ for _name in ("setUpClass", "tearDownClass", "_build", "_inspect", "_snapshot", 
     setattr(A2BootLive, _name, arl.AssociationRecoveryLive.__dict__[_name])
 del _name
 A2BootLive.paused = threading.Event()
+A2BootLive.renew_lock = threading.Lock()
 A2BootLive.next_renewal = 0
 
 

@@ -125,6 +125,31 @@ class InstallerDatabaseStepsLive(unittest.TestCase):
     def password(self, filename):
         return self.estate.read("secrets/" + filename).decode().strip()
 
+    def test_codemap_login_is_absent_by_default_and_provisioned_when_enabled(self):
+        # CodeMap OFF (the default): a base provision creates no CodeMap login, writes no CodeMap password file and
+        # syncs no CodeMap password (CI 9298: the sync of a role the base install never creates failed the install).
+        self.assertIs(self.ops.provision()["ok"], True)
+        with self.db.connect() as connection:
+            self.assertIsNone(connection.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname='relaybrain_codemap'").fetchone())
+        self.assertFalse(os.path.lexists(self.estate.path("secrets/codemap.pw")))
+        self.assertNotIn(("relaybrain_codemap", "codemap.pw"), installer.login_password_files(self.state))
+        # CodeMap ON: the CodeMap login is created with no wide attribute, its password file is written once, and
+        # it authenticates with that password; a re-run keeps the file and the password.
+        self.state["codemap"] = {"enabled": True}
+        self.ops.provision_codemap_login()
+        first = self.password("codemap.pw")
+        self.ops.provision_codemap_login()
+        self.assertEqual(self.password("codemap.pw"), first)
+        with self.db.connect() as connection:
+            row = connection.execute(
+                "SELECT rolcanlogin, rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR rolreplication "
+                "FROM pg_roles WHERE rolname='relaybrain_codemap'").fetchone()
+        self.assertEqual(tuple(row), (True, False))
+        with pg_live.login_retry(lambda: self.db.connect_as("relaybrain_codemap", first)) as connection:
+            self.assertEqual(connection.execute("SELECT session_user").fetchone()[0], "relaybrain_codemap")
+        self.assertIn(("relaybrain_codemap", "codemap.pw"), installer.login_password_files(self.state))
+
     def test_provision_bootstrap_bind_and_checkpoint(self):
         verified = self.ops.provision()
         self.assertIs(verified["ok"], True)

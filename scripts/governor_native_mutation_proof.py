@@ -17,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE, GOV = "src/relaybrain/governor_native.py", "src/relaybrain/governor.py"
 LIVE, UNIT = "test_governor_native_live.NativeTargetLive.", "test_governor_native."
+# S2 (stand-alone design v0.2 G1): the split's document posture carried into the native target
+SPLITU = "test_governor_split.GovernorSplitUnitTests."
 SQL = "SQL"
 
 M6_LEAD = '        except Refusal:\n            raise\n        except AuditUnavailable:\n            raise Refusal("unavailable") from None\n        except Exception as error:\n            code = sqlstate(error)\n            if code in ERASURE_STATES:\n                raise Refusal("target_not_writable") from None\n'
@@ -40,8 +42,8 @@ MUTANTS = [
      [LIVE + "test_an_update_is_a_compare_and_set_and_keeps_the_stored_date"]),
     ("M9", GOV, '            if head["owner_account"] != account:          # parity not_own_note', "            if False:          # parity not_own_note",
      [LIVE + "test_only_the_owner_updates_a_note"]),
-    ("M10", GOV, '        if head["erasure_requested"]:\n            raise Refusal("target_not_writable")\n        with self.control.connect() as c:\n            cid = self._relay_cid(c, head)\n            target',
-     '        if False:\n            raise Refusal("target_not_writable")\n        with self.control.connect() as c:\n            cid = self._relay_cid(c, head)\n            target',
+    ("M10", GOV, '        if head["erasure_requested"]:\n            raise Refusal("target_not_writable")\n        with self._control_conn() as c:\n            cid = self._relay_cid(c, head)\n            target',
+     '        if False:\n            raise Refusal("target_not_writable")\n        with self._control_conn() as c:\n            cid = self._relay_cid(c, head)\n            target',
      [LIVE + "test_an_erased_note_is_never_written_again"]),
     ("M11", NATIVE, 'ERASURE_STATES = ("23514", "55000", "55006")', "ERASURE_STATES = ()",
      [LIVE + "test_a_commit_while_an_erasure_is_open_is_refused"]),
@@ -141,6 +143,28 @@ MUTANTS = [
     ("S7", SQL, " v_hash := encode(sha256(convert_to(v_prev||p_body::text,'UTF8')),'hex');",
      " v_hash := encode(sha256(convert_to(p_body::text,'UTF8')),'hex');",
      [LIVE + "test_propose_preview_commit_writes_one_note_through_the_door_and_reads_it_back"]),
+    # S2 / G1: documents.accounts is read under the native target, and the binary rule follows the document store
+    ("G1a", GOV, '            if doc_cfg_raw is not None and "accounts" in doc_cfg_raw:\n'
+                 '                self.doc_accounts = self._parse_doc_accounts(doc_cfg_raw["accounts"], service)\n',
+     "",
+     [SPLITU + "test_s2_native_and_split_give_the_same_document_admission_under_a_list_and_under_star",
+      SPLITU + "test_s2_native_refuses_the_accounts_values_the_split_refuses",
+      SPLITU + "test_s2_a_native_governor_refuses_non_personal_binary_documents_at_the_door"]),
+    ("G1b", GOV, '        if self.doc_store is not None and media_type not in DOC_TEXT_MEDIA_TYPES and target.kind != "personal":',
+     '        if self.split and media_type not in DOC_TEXT_MEDIA_TYPES and target.kind != "personal":',
+     [SPLITU + "test_s2_native_and_split_give_the_same_document_admission_under_a_list_and_under_star",
+      SPLITU + "test_s2_native_without_accounts_keeps_every_account_but_binary_documents_stay_personal",
+      SPLITU + "test_s2_a_native_governor_refuses_non_personal_binary_documents_at_the_door",
+      SPLITU + "test_t12g_the_personal_only_rule_covers_every_binary_type_and_every_non_personal_kind"]),
+    ("G1c", GOV, """            if getattr(service, "document_erasure", False) is not True:
+                raise ValueError("split document store '*' requires document erasure")
+            return None""", """            return None""",
+     [SPLITU + "test_s2_native_refuses_the_accounts_values_the_split_refuses"]),
+    ("G1d", GOV, """                self._doc_binary_admitted(target, p.get("media_type"))
+            except Refusal:""", """                pass
+            except Refusal:""",
+     [SPLITU + "test_s2_a_native_governor_refuses_non_personal_binary_documents_at_the_door",
+      SPLITU + "test_t12d_a_binary_document_to_a_non_personal_target_is_refused_under_the_split"]),
 ]
 PROPOSAL = ROOT / "src" / "relaybrain" / "foundation" / "postgres" / "sql" / "0019_governor.sql"
 
@@ -157,6 +181,10 @@ def run(tree, tests, env_extra=None):
         hits = [ln for ln in lines if ln.startswith(name + " ")]
         # No result line (an import or setUpClass failure) is never counted as red: such a mutant proves nothing.
         verdict[test] = hits[-1].rsplit(" ... ", 1)[-1].strip() if hits else "missing"
+        # A failing subTest prints its verdict apart from the result line: its FAIL/ERROR header names the test.
+        for kind in ("FAIL", "ERROR"):
+            if any(ln.startswith(f"{kind}: {name} ") for ln in lines):
+                verdict[test] = kind
     return proc.returncode, verdict, proc.stderr[-2000:]
 
 

@@ -110,5 +110,41 @@
   "28": {
     "file": "0028_codemap_foundations.sql",
     "sha256": "501be7091c787cc060906ac3c492878d46b9af594a804490f5a165860887143f"
+  },
+  "29": {
+    "file": "0029_native_notes_and_stats.sql",
+    "sha256": "45b8a7835a706befa8b2e3ba40a8c7e8682f887e55c8d63da48cd14a8ab8379d"
+  },
+  "30": {
+    "file": "0030_provider_kinds_and_digestion_settings.sql",
+    "sha256": "d6b281a7e89ed94bb0b6a6018f9e9da0b8c3988f6a2a97233639ab804d08707f"
+  },
+  "31": {
+    "file": "0031_erasure_extension_and_quotas.sql",
+    "sha256": "5a39d3987e4fa931f0a30d31a0c28c174240610987e81c581c5931844bea0a34"
+  },
+  "32": {
+    "file": "0032_large_media.sql",
+    "sha256": "c28af16fce22489bde0f4f16b0b8febcf03153a8f1e71316bcac5c935ab45ee4"
+  },
+  "33": {
+    "file": "0033_vault_import_map.sql",
+    "sha256": "5d239410f36c7e874bc7f743c814cfacf9bdb6f5b9453385c7fc636b54e4111d"
+  },
+  "34": {
+    "file": "0034_import_owner_only.sql",
+    "sha256": "ba194940f7ad980e7ffb25ebf2f9c6475b43253a2680ab09b0878e15c89b3d1e"
+  },
+  "35": {
+    "file": "0035_overview_stats_v3.sql",
+    "sha256": "c6ec03faa5384e304e7dd9a4471c5a83bf7dbb6eed7c9b0b87479f46fc962bfb"
+  },
+  "36": {
+    "file": "0036_graph_cluster_paging.sql",
+    "sha256": "2ee74d262b0e15efb1f3a5602262899e539e8c35988a864d82fc7135cf6dcebf"
+  },
+  "37": {
+    "file": "0037_codemap_erasure_registry.sql",
+    "sha256": "1a0c7219c0d6cc6064d64329526d97d7f316b6f414c57b6d10857dc9d8a9e894"
   }
 }

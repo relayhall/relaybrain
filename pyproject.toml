@@ -29,9 +29,10 @@ relaybrain-clockd = "relaybrain.clockd:main"
 relaybrain-digest = "relaybrain.digester:main"
 relaybrain-container = "relaybrain.container:main"
 relaybrain-timing-harness = "relaybrain.timing_harness:main"
+relaybrain-import-vault = "relaybrain.vault_import:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-relaybrain = ["licenses/*.txt", "contracts/*.json", "foundation/postgres/sql/*.sql", "foundation/postgres/sql/*.json"]
+relaybrain = ["licenses/*.txt", "contracts/*.json", "templates/*.json", "foundation/postgres/sql/*.sql", "foundation/postgres/sql/*.json"]

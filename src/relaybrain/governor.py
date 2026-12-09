@@ -48,13 +48,14 @@ turns open proposals into `proposal_expired`, as the broker's own previews die w
 The relay credential is read per call from its file, sent only to the configured broker, never logged,
 never returned and never put into an exception.
 """
-import base64, collections, datetime, functools, hashlib, http.client, json, logging, math, os, pathlib, re, secrets, shutil, socket, sqlite3, tempfile, threading, time
+import base64, collections, contextlib, datetime, functools, hashlib, http.client, json, logging, math, os, pathlib, re, secrets, shutil, socket, sqlite3, tempfile, threading, time
 import urllib.error, urllib.request, uuid
 from pathlib import Path
 from .control import Denied, AuditUnavailable, StoreUnavailable, BASIS_KINDS
 from .security import AssertionRefused, admits, WRITE_OPS
 from .drivers.fabric import note_ref, ref_path, excluded, split_frontmatter, _OPENER
 from . import governor_native
+from . import compartment_fields as _compartment_fields
 from .governor_native import NATIVE_SENTENCE, NATIVE_WRITERS
 from .foundation import blobstore
 from .foundation.blobstore import CasWriter
@@ -82,7 +83,8 @@ _NOTE_TYPE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _FM = re.compile(rb"^---\r?\n(.*?\n)---\r?\n", re.S)
 _ACCOUNT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-_GOV_LINK = re.compile(r"\[([^\[\]\r\n]*)\]\(((?:rh-handle:|relayhall:|sha256:|rb:link/)[^()\s]*)\)")
+_GOV_LINK = re.compile(r"\[((?:\\[\[\]\\]|[^\[\]\r\n])*)\]\(((?:rh-handle:|relayhall:|sha256:|rb:link/)[^()\s]*)\)")
+_UNESCAPE_ANCHOR = re.compile(r"\\([\\\[\]])")
 RETIRE_EFFECT = "this note will disappear from search and reading"
 # The D-2 propose fields. A core that signs the `via` claim speaks the D-2 door (it sends these fields only to a source
 # whose registered descriptor declares the D-2 door, and it knows the D-2 refusal codes). A write assertion without
@@ -143,20 +145,30 @@ KF_KNOWN = ("relay_headers_invalid", "relay_read_refused", "writes_disabled", "s
             "preview_unknown", "preview_expired", "daily_cap", "egress_blocked", "path_escape", "reserved_name")
 SETTINGS = {"credential_file", "proposal_ttl_seconds", "kf_timeout_seconds", "request_deadline_seconds",
             "open_per_account", "open_total", "daily_commits_per_account", "shared_notes", "target", "native",
-            "documents", "digester"}
+            "documents", "digester", "clamav"}
 TARGETS = ("kf", "native")
+DOC_STORES = ("native",)
+SPLIT_FORBIDDEN_DOC_KEYS = frozenset({"cas_root", "staging_dir", "digester_socket", "digester_uid"})
+# The `governor.digester` block: the supervisor socket, its uid (SO_PEERCRED), and the layout path the digester image
+# runs (document door design 7.1: "docling" with layout weights, "text" for the weight-free pypdfium2/python-docx/
+# Tesseract path). The layout is only declared (descriptor 12.1); the digester picks its parser itself.
+DIGESTER_KEYS = frozenset({"socket", "uid", "layout"})
+DOC_LAYOUTS = ("docling", "text")
 DOC_REF_RE = re.compile(r"^doc/[0-9a-f]{32}$")
-DOC_ALLOWED_MEDIA_TYPES = frozenset({
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "image/png",
-    "image/jpeg",
-    "image/webp",
-    "image/gif",
-    "text/markdown",
-    "text/plain",
-})
-DOC_TEXT_MEDIA_TYPES = frozenset({"text/markdown", "text/plain"})
+from . import parsers as _parsers
+
+DOC_ALLOWED_MEDIA_TYPES = _parsers.ALLOWED_MEDIA_TYPES
+DOC_AUDIO_VIDEO_MEDIA_TYPES = _parsers.AUDIO_VIDEO_MEDIA_TYPES
+DOC_TEXT_MEDIA_TYPES = _parsers.TEXT_MEDIA_TYPES
+MEDIA_DEFAULT_MAX_BYTES = 256 * 1024 * 1024
+MEDIA_HARD_MAX_BYTES = 256 * 1024 * 1024
+MEDIA_FLOOR_MAX_BYTES = 1024 * 1024
+MEDIA_CHUNK_BYTES = blobstore.LARGE_MEDIA_CHUNK_BYTES
+MEDIA_DEFAULT_MAX_OPEN_PER_ACCOUNT = 1
+MEDIA_DEFAULT_MAX_OPEN_GLOBAL = 2
+MEDIA_TTL_BASE_SECONDS = 540
+MEDIA_TTL_STEP_BYTES = 16 * 1024 * 1024
+MEDIA_TTL_PER_STEP_SECONDS = 60
 DOC_MAX_META_HEADER_BYTES = 4096
 DOC_MAX_FILENAME_BYTES = 255
 DOC_SAMPLE_MAX_BYTES = 2048
@@ -167,6 +179,7 @@ DOC_DEFAULT_MAX_OPEN_PER_ACCOUNT = 8
 DOC_DEFAULT_MAX_STAGED_ACCOUNT = 128 * 1024 * 1024
 DOC_DEFAULT_MAX_STAGED_GLOBAL = 512 * 1024 * 1024
 DOC_DEFAULT_DAILY_BYTES = 1024 * 1024 * 1024
+DOC_DEFAULT_LIFETIME_BYTES = 10 * 1024 * 1024 * 1024
 DOC_DEFAULT_MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024
 DOC_FLOOR_MIN_FREE_BYTES = 1024 * 1024 * 1024
 _BIDI_CONTROLS = frozenset({
@@ -220,11 +233,13 @@ class Refusal(Exception):
     broker's relay code when the broker refused, `ref` and `compartment` the written ref and its target
     compartment for commit_unverified (the core seals the two into a readable handle)."""
 
-    def __init__(self, code, *, reason=None, kf_code=None, ref=None, compartment=None, status=None):
+    def __init__(self, code, *, reason=None, kf_code=None, ref=None, compartment=None, status=None, detail=None, scan=None):
         super().__init__(code)
         self.code, self.reason, self.kf_code, self.ref = code, reason or code, kf_code, ref
         self.compartment = compartment
         self.status = status
+        self.detail = detail
+        self.scan = scan
 
 
 Target = collections.namedtuple("Target", "cid kind label stable_id actor prefix")
@@ -250,6 +265,8 @@ _BEARER = re.compile(r"Bearer +[A-Za-z0-9._~+/-]{16,}=*")
 # E140: the RelayHall credential shape rh_<env>_<key id>.<secret>, whatever its entropy (a dev or fixture
 # key can be low-entropy and still a credential).
 _RH_CREDENTIAL = re.compile(r"rh_[a-z]{2,8}_[A-Za-z0-9]{6,64}\.[A-Za-z0-9_-]{20,}")
+_AWS_KEY_RE = re.compile(r"(?<![0-9A-Z])(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])")
+_GITHUB_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}(?![A-Za-z0-9])")
 # E140: a bare 64-hex value (the Knowledge Fabric credential shape, and a sha256 digest's): refused unless
 # the block it stands in (its paragraph, list or table) marks digests, or it is a sha256sum line; a
 # credential label right before it refuses it even there. The digest vocabulary is matched as WORDS (r5): a
@@ -418,6 +435,7 @@ def _high_entropy_token(text):
 
 PRESCAN_RULES = (("pem", _PEM.search), ("jwt", _JWT.search), ("kf_credential", _KF_CREDENTIAL.search),
                  ("bearer", _BEARER.search), ("rh_credential", _RH_CREDENTIAL.search),
+                 ("aws_access_key", _AWS_KEY_RE.search), ("github_token", _GITHUB_TOKEN_RE.search),
                  ("bare_hex64", _bare_hex_credential), ("high_entropy", _high_entropy_token))
 
 
@@ -545,20 +563,61 @@ def _decode_doc_meta(meta_header: str) -> dict:
     return meta
 
 
+_ZIP_LEAD = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+_CFBF_LEAD = (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)
 DOC_BINARY_MAGIC = {
     "application/pdf": (b"%PDF-",),
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (b"PK\x03\x04",),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": _ZIP_LEAD,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _ZIP_LEAD,
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": _ZIP_LEAD,
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/jpeg": (b"\xff\xd8\xff",),
     "image/gif": (b"GIF87a", b"GIF89a"),
     "image/webp": (b"RIFF",),
+    "image/tiff": (b"II*\x00", b"MM\x00*"),
+    "application/zip": _ZIP_LEAD,
+    "application/x-zip-compressed": _ZIP_LEAD,
+    "application/vnd.oasis.opendocument.text": _ZIP_LEAD,
+    "application/vnd.oasis.opendocument.spreadsheet": _ZIP_LEAD,
+    "application/vnd.oasis.opendocument.presentation": _ZIP_LEAD,
+    "application/x-7z-compressed": (b"7z\xbc\xaf\x27\x1c",),
+    "application/gzip": (b"\x1f\x8b",),
+    "application/x-gzip": (b"\x1f\x8b",),
+    "application/x-bzip2": (b"BZh",),
+    "application/x-xz": (b"\xfd7zXZ\x00",),
+    "application/msword": _CFBF_LEAD,
+    "application/vnd.ms-excel": _CFBF_LEAD,
+    "application/vnd.ms-powerpoint": _CFBF_LEAD,
+    "image/vnd.adobe.photoshop": (b"8BPS",),
+    "application/postscript": (b"%!",),
 }
+# Stored-only binary types whose magic signature sits past offset 16 (e.g. tar at 257, heic ftyp, raw, octet-stream):
+# validated inside the sandboxed digester (`parsers.probe_document`) rather than a 16-byte head prefix.
+_LATE_OFFSET_MAGIC_TYPES = frozenset({
+    "application/x-tar",
+    "image/heic",
+    "image/heif",
+    "image/x-adobe-dng",
+    "image/x-canon-cr2",
+    "image/x-nikon-nef",
+    "image/x-sony-arw",
+    "application/vnd.sketchup.skp",
+    "application/x-indesign",
+    "application/octet-stream",
+})
 DOC_PROBE_CHECKS = ("type", "structure", "active-content", "encryption", "secret-scan", "malware")
 
 
 def binary_magic_ok(head: bytes, media_type: str) -> bool:
     """Declared binary type vs leading magic bytes only (MM-2 C.6 rule). It says nothing about structure, active
     content or encryption: those verdicts come from the DD-3 digester probe, never from this process."""
+    if _parsers.inspect_refused_magic(head, media_type) is not None:
+        return False
+    if media_type in DOC_AUDIO_VIDEO_MEDIA_TYPES:
+        ok_av, _ = _parsers.verify_magic_bytes(head, media_type)
+        return ok_av
+    if media_type in _LATE_OFFSET_MAGIC_TYPES and head:
+        return True
     prefixes = DOC_BINARY_MAGIC.get(media_type)
     if prefixes is None or not head.startswith(prefixes):
         return False
@@ -566,21 +625,29 @@ def binary_magic_ok(head: bytes, media_type: str) -> bool:
 
 
 def probe_document_file(path: pathlib.Path, media_type: str) -> dict:
-    """In-process probe for TEXT originals only (§5, §8.2): UTF-8 and no NUL as cas_text checks, the whole text
+    """In-process probe for TEXT originals only (§5, §8.2): UTF-8 or UTF-16 as cas_text checks, the whole text
     returned for the governor's full secret pre-scan. Every binary type is refused `media_type_unsupported` here:
-    parsing PDF, DOCX or image bytes is the DD-3 digester's job inside its sandbox (§7.3), and a raw-bytes regex
-    cannot honestly say `clean` about active content, structure or encryption (review round 1, blocker 3)."""
+    parsing PDF, DOCX, XLSX, PPTX or image bytes is the DD-3 digester's job inside its sandbox (§7.3), and a
+    raw-bytes regex cannot honestly say `clean` about active content, structure or encryption (review round 1, blocker 3)."""
     if media_type not in DOC_TEXT_MEDIA_TYPES:
         raise Refusal("media_type_unsupported")
     data = path.read_bytes()
-    if data.startswith((b"%PDF-", b"\x89PNG\r\n\x1a\n", b"PK\x03\x04", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")) or b"\x00" in data:
+    refused = _parsers.inspect_refused_magic(data, media_type)
+    if refused is not None:
+        raise Refusal(refused[0])
+    if data.startswith(_parsers._BINARY_MAGIC_PREFIXES) or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
         raise Refusal("media_mismatch")
     try:
-        full_text = data.decode("utf-8")
-    except UnicodeDecodeError:
+        full_text, enc = _parsers.decode_text_bytes(data)
+    except ValueError:
         raise Refusal("media_mismatch") from None
+    sample_src = (
+        _parsers.cap_csv_rows(full_text, delimiter="\t" if media_type == "text/tab-separated-values" else ",")[0]
+        if media_type in _parsers.CSV_MEDIA_TYPES
+        else full_text
+    )
     scan_list = [
-        {"check": "type", "result": f"verified ({media_type}: UTF-8, no NUL)"},
+        {"check": "type", "result": f"verified ({media_type}: {enc}, no binary NUL)"},
         {"check": "structure", "result": "not applicable (text)"},
         {"check": "active-content", "result": "not applicable (text)"},
         {"check": "encryption", "result": "not applicable (text)"},
@@ -590,7 +657,7 @@ def probe_document_file(path: pathlib.Path, media_type: str) -> dict:
     return {
         "pages": None,
         "dimensions": None,
-        "sample_unfenced": _truncate_utf8(full_text, DOC_SAMPLE_MAX_BYTES),
+        "sample_unfenced": _truncate_utf8(sample_src, DOC_SAMPLE_MAX_BYTES),
         "full_text": full_text,
         "scan": scan_list,
     }
@@ -656,18 +723,28 @@ def _probe_answer_scan(probe) -> list:
 
 
 class Governor:
-    def __init__(self, control, guardian, service, driver, settings, *, transport=None, native_connect=None, cas_backend=None):
+    def __init__(self, control, guardian, service, driver, settings, *, transport=None, native_connect=None, cas_backend=None, clamav_config=None):
         if not isinstance(settings, dict) or set(settings) - SETTINGS:
             raise ValueError("invalid governor settings")
         target = settings.get("target", "kf")
         if target not in TARGETS:
             raise ValueError("invalid governor target")
         self.control, self.guardian, self.service, self.driver = control, guardian, service, driver
+        doc_cfg_raw = settings.get("documents")
+        if doc_cfg_raw is not None and not isinstance(doc_cfg_raw, dict):
+            raise ValueError("invalid governor documents settings")
+        has_doc_store = doc_cfg_raw is not None and "store" in doc_cfg_raw
         self.native = None
+        self.doc_store = None
+        self.doc_state = None
+        self.doc_accounts = None
+        self.split = False                            # notes on the Knowledge Fabric, documents native (_build_split_store)
         if target == "native":
             # N4 (8.1 [C6]): the native store is the write target. No broker credential; the write login and the
             # read login are two files (governor_native.check_settings), and neither may be the kf read credential.
             from .governor_native import NativeStore, PgState
+            if has_doc_store:
+                raise ValueError("invalid governor documents store")
             if "credential_file" in settings or not isinstance(settings.get("native"), dict):
                 raise ValueError("invalid governor native settings")
             eff_dep = control.deployment if getattr(control, "is_pg_authority", False) else guardian.issuer
@@ -679,8 +756,19 @@ class Governor:
             self.broker_url = None
             self.identity = None
             self.deployment = eff_dep
+            # G1 (stand-alone design v0.2, slice S2): the split's document posture carries into native mode. A
+            # `documents.accounts` list keeps documents to those Accounts and to their personal targets; "*" keeps
+            # its split condition (document erasure on). Absent, every Account may write documents, as before; the
+            # personal-only rule for binary documents (_doc_binary_admitted) holds in every case.
+            if doc_cfg_raw is not None and "accounts" in doc_cfg_raw:
+                self.doc_accounts = self._parse_doc_accounts(doc_cfg_raw["accounts"], service)
         else:
-            if "native" in settings:
+            if has_doc_store:
+                if doc_cfg_raw.get("store") not in DOC_STORES:
+                    raise ValueError("invalid governor documents store")
+                if not isinstance(settings.get("native"), dict):
+                    raise ValueError("invalid governor native settings")
+            elif "native" in settings:
                 raise ValueError("invalid governor settings")
             cred = settings.get("credential_file")
             if not isinstance(cred, str) or not cred.startswith("/"):
@@ -715,37 +803,53 @@ class Governor:
         # Proposal state: SQLite beside the relay's lifecycle store (kf), or PostgreSQL schema rb_governor (native, 8.1).
         if self.native is not None:
             self.state = PgState(self.native, control)
+            self.doc_store = self.native
+            self.doc_state = self.state
         elif getattr(control, "is_pg_authority", False):
             from .foundation.postgres.governor_authority import PgKfState  # noqa: PLC0415
             self.state = PgKfState(control)
         else:
             self.state = _SqliteState(control)
+        if self.native is None and has_doc_store:
+            self._build_split_store(
+                control, service, driver, settings, doc_cfg_raw,
+                native_connect=native_connect, cas_backend=cas_backend,
+            )
         # DD-2 Document Door configuration & runtime state (native store only; §4, §5)
         self._doc_meta = {}                           # proposal_id -> envelope metadata for active proposals
         self._inflight_doc_streams = {}               # account -> (count, bytes) currently streaming
         self._inflight_doc_bytes_global = 0           # total bytes currently streaming across all accounts
+        self._inflight_media_streams = {}             # account -> count currently streaming large media
+        self._inflight_media_global = 0               # total count currently streaming large media
         self._free_bytes_fn = None
         # DD-3 wires the sandboxed digester client here: a callable (staged path, media type) -> probe answer
         # ({pages, dimensions, sample_unfenced, scan}) or a Refusal. Until then (None) every binary type is refused
         # `media_type_unsupported` before the body is read, so no un-scanned binary is ever committed (§5).
         self.digester = None
+        self.doc_layout = "docling"
         self._probe_fn = self._probe_document
         self._janitor_stop = threading.Event()
         self._janitor_thread = None
-        doc_cfg = settings.get("documents") or (self.native.documents_cfg if self.native is not None else None) or {}
+        doc_cfg = settings.get("documents") or (self.doc_store.documents_cfg if self.doc_store is not None else None) or {}
         dig_cfg = settings.get("digester")
         if dig_cfg is not None:
-            if not isinstance(dig_cfg, dict) or set(dig_cfg) - {"socket", "uid"} or "socket" not in dig_cfg:
+            if not isinstance(dig_cfg, dict) or set(dig_cfg) - DIGESTER_KEYS or "socket" not in dig_cfg:
                 raise ValueError("invalid governor digester settings")
+            if dig_cfg.get("layout", "docling") not in DOC_LAYOUTS:
+                raise ValueError("invalid governor digester layout")
             dig_socket = dig_cfg["socket"]
             dig_uid = dig_cfg.get("uid", 0)
+            self.doc_layout = dig_cfg.get("layout", "docling")
         else:
             dig_socket = doc_cfg.get("digester_socket")
             dig_uid = doc_cfg.get("digester_uid", 0)
-        cas_root = self.native.cas_root if self.native is not None else getattr(service, "cas", None)
-        staging_dir = self.native.staging_dir if self.native is not None else (
+        cas_root = self.doc_store.cas_root if self.doc_store is not None else getattr(service, "cas", None)
+        staging_dir = self.doc_store.staging_dir if self.doc_store is not None else (
             pathlib.Path(cas_root).parent / "staging" if cas_root else None
         )
+        self.doc_ocr = bool(doc_cfg.get("ocr", True))
+        self.doc_digestion_settings = doc_cfg.get("digestion") if isinstance(doc_cfg.get("digestion"), dict) else None
+        self.doc_writes_enabled = bool(doc_cfg.get("enabled", True))
         self.configure_documents(
             cas_root=doc_cfg.get("cas_root", cas_root),
             staging_dir=doc_cfg.get("staging_dir", staging_dir),
@@ -754,14 +858,48 @@ class Governor:
             max_staged_bytes_per_account=int(doc_cfg.get("max_staged_bytes_per_account", DOC_DEFAULT_MAX_STAGED_ACCOUNT)),
             max_staged_bytes_global=int(doc_cfg.get("max_staged_bytes_global", DOC_DEFAULT_MAX_STAGED_GLOBAL)),
             daily_bytes=int(doc_cfg.get("daily_bytes", DOC_DEFAULT_DAILY_BYTES)),
+            lifetime_bytes=int(doc_cfg.get("lifetime_bytes", DOC_DEFAULT_LIFETIME_BYTES)),
+            project_quotas=doc_cfg.get("project_quotas"),
             min_free_bytes=int(doc_cfg.get("min_free_bytes", DOC_DEFAULT_MIN_FREE_BYTES)),
             digester_socket=dig_socket,
             digester_uid=dig_uid,
+            media_max_bytes=int(doc_cfg.get("media_max_bytes", MEDIA_DEFAULT_MAX_BYTES)),
+            media_max_open_per_account=int(doc_cfg.get("media_max_open_proposals_per_account", MEDIA_DEFAULT_MAX_OPEN_PER_ACCOUNT)),
+            media_max_open_global=int(doc_cfg.get("media_max_open_proposals_global", MEDIA_DEFAULT_MAX_OPEN_GLOBAL)),
         )
+        self.malware_scanner = None
+        self._clamav_explicit_off = False
+        eff_clamav = clamav_config if clamav_config is not None else settings.get("clamav")
+        if eff_clamav is not None:
+            self.configure_clamav(eff_clamav)
         try:
             self.startup_expire_documents()
         except Exception:
             pass
+
+    def descriptor_write(self):
+        """Exact knowledgeSource.write capability block matching current runtime configuration (E1119, E1120)."""
+        if getattr(self, "doc_writes_enabled", True) and self.digester is not None:
+            from .foundation.postgres.digestion_settings import default_settings, descriptor_digestion, validate_settings
+            cfg = (validate_settings(self.doc_digestion_settings, step_up_confirmed=True)
+                   if getattr(self, "doc_digestion_settings", None) is not None else default_settings())
+            if getattr(self, "doc_digestion_settings", None) is None:
+                cfg["ocr"]["enabled"] = bool(getattr(self, "doc_ocr", True))
+            return {
+                "protocol_version": 1,
+                "kinds": ["note", "document"],
+                "door_revision": 2,
+                "document": {
+                    "maxBytes": int(self.doc_max_bytes),
+                    "mediaTypes": sorted(DOC_ALLOWED_MEDIA_TYPES),
+                    "digestion": descriptor_digestion(cfg, layout=getattr(self, "doc_layout", "docling")),
+                },
+                "media": {
+                    "maxBytes": int(getattr(self, "media_max_bytes", MEDIA_DEFAULT_MAX_BYTES)),
+                    "mediaTypes": sorted(DOC_AUDIO_VIDEO_MEDIA_TYPES),
+                },
+            }
+        return {"protocol_version": 1, "kinds": ["note"], "door_revision": 2}
 
     def configure_documents(
         self,
@@ -773,19 +911,31 @@ class Governor:
         max_staged_bytes_per_account: int = DOC_DEFAULT_MAX_STAGED_ACCOUNT,
         max_staged_bytes_global: int = DOC_DEFAULT_MAX_STAGED_GLOBAL,
         daily_bytes: int = DOC_DEFAULT_DAILY_BYTES,
+        lifetime_bytes: int = DOC_DEFAULT_LIFETIME_BYTES,
+        project_quotas: dict | None = None,
         min_free_bytes: int = DOC_DEFAULT_MIN_FREE_BYTES,
         digester_socket=None,
         digester_uid: int = 0,
+        media_max_bytes: int = MEDIA_DEFAULT_MAX_BYTES,
+        media_max_open_per_account: int = MEDIA_DEFAULT_MAX_OPEN_PER_ACCOUNT,
+        media_max_open_global: int = MEDIA_DEFAULT_MAX_OPEN_GLOBAL,
     ):
         if isinstance(max_bytes, bool) or not DOC_FLOOR_MAX_BYTES <= max_bytes <= DOC_HARD_MAX_BYTES:
             raise ValueError("invalid documents.max_bytes")
+        if isinstance(media_max_bytes, bool) or not MEDIA_FLOOR_MAX_BYTES <= media_max_bytes <= MEDIA_HARD_MAX_BYTES:
+            raise ValueError("invalid documents.media_max_bytes")
         if min_free_bytes < DOC_FLOOR_MIN_FREE_BYTES:
             raise ValueError("invalid documents.min_free_bytes")
         self.doc_max_bytes = int(max_bytes)
+        self.media_max_bytes = int(media_max_bytes)
+        self.media_max_open_per_account = int(media_max_open_per_account)
+        self.media_max_open_global = int(media_max_open_global)
         self.doc_max_open_per_account = int(max_open_proposals_per_account)
         self.doc_max_staged_account = int(max_staged_bytes_per_account)
         self.doc_max_staged_global = int(max_staged_bytes_global)
         self.doc_daily_bytes = int(daily_bytes)
+        self.doc_lifetime_bytes = int(lifetime_bytes)
+        self.doc_project_quotas = dict(project_quotas or {})
         self.doc_min_free_bytes = int(min_free_bytes)
         self.doc_cas_root = pathlib.Path(cas_root) if cas_root is not None else None
         self.doc_cas = None
@@ -800,6 +950,217 @@ class Governor:
                 pass
         if digester_socket is not None:
             self.digester = make_digester_probe(digester_socket, expected_supervisor_uid=digester_uid)
+
+    def configure_clamav(self, config):
+        """Wire optional ClamAV scanner (E1261, §7); off by default."""
+        from .clamav import ClamAvClient, ClamAvConfig, parse_clamav_config
+
+        cfg = config if isinstance(config, ClamAvConfig) else parse_clamav_config(config)
+        if not cfg.enabled:
+            self.malware_scanner = None
+            self._clamav_explicit_off = True
+            return
+        self._clamav_explicit_off = False
+        self.malware_scanner = ClamAvClient(
+            cfg.socket,
+            expected_uid=cfg.uid,
+            stream_max_bytes=cfg.stream_max_bytes,
+            timeout_seconds=cfg.timeout_seconds,
+        )
+
+    @staticmethod
+    def _with_malware_result(scan_list, result: str) -> list:
+        out = []
+        replaced = False
+        for item in scan_list:
+            row = dict(item)
+            if row.get("check") == "malware":
+                row["result"] = result
+                replaced = True
+            out.append(row)
+        if not replaced:
+            out.append({"check": "malware", "result": result})
+        return out
+
+    def _apply_malware_scan(self, staging_path, byte_length: int, scan_list: list) -> list:
+        from .clamav import ClamAvHit, ClamAvUnavailable
+
+        if self.malware_scanner is None:
+            if self._clamav_explicit_off:
+                return self._with_malware_result(scan_list, "not scanned")
+            return scan_list
+        try:
+            verdict = self.malware_scanner.scan_path(staging_path, byte_length=byte_length)
+        except ClamAvHit as hit:
+            hit_scan = self._with_malware_result(scan_list, f"refused ({hit.signature})")
+            raise Refusal(
+                "active_content",
+                reason="active_content",
+                detail=f"malware: refused ({hit.signature})",
+                scan=hit_scan,
+            ) from None
+        except ClamAvUnavailable:
+            raise Refusal("unavailable", reason="unavailable") from None
+        return self._with_malware_result(scan_list, verdict.scan_result)
+
+    @staticmethod
+    def _same_file(a, b):
+        try:
+            return os.path.samefile(a, b)
+        except FileNotFoundError:
+            return os.path.realpath(a) == os.path.realpath(b)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _pg_pool_conn(control):
+        ctx = control.connect()
+        if hasattr(ctx, "__enter__"):
+            with ctx as conn:
+                yield conn
+        else:
+            try:
+                yield ctx
+            finally:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _probe_col(row, idx, key):
+        return row[key] if isinstance(row, dict) else row[idx]
+
+    @classmethod
+    def _same_database_probe(cls, control, doc_store):
+        k1 = secrets.randbits(31)
+        k2 = secrets.randbits(31)
+        with cls._pg_pool_conn(control) as pool_conn:
+            locked = False
+            try:
+                row = pool_conn.execute(
+                    "SELECT pg_backend_pid() AS pid,"
+                    " (SELECT oid FROM pg_database WHERE datname = current_database()) AS db_oid"
+                ).fetchone()
+                if row is None:
+                    raise ValueError("split store same-database probe failed")
+                pid = cls._probe_col(row, 0, "pid")
+                db_oid = cls._probe_col(row, 1, "db_oid")
+                if pid is None or db_oid is None:
+                    raise ValueError("split store same-database probe failed")
+                pool_conn.execute("SELECT pg_advisory_lock(%s::int4, %s::int4)", (k1, k2))
+                locked = True
+                try:
+                    pool_conn.rollback()
+                except Exception:
+                    pass
+                for opener in (doc_store.writer, doc_store.reader):
+                    with opener() as conn:
+                        own_row = conn.execute(
+                            "SELECT oid AS db_oid FROM pg_database WHERE datname = current_database()"
+                        ).fetchone()
+                        if own_row is None:
+                            raise ValueError("split store same-database probe failed")
+                        own_oid = cls._probe_col(own_row, 0, "db_oid")
+                        lock_rows = conn.execute(
+                            "SELECT database AS db_oid FROM pg_locks"
+                            " WHERE locktype = 'advisory' AND classid = %s::oid AND objid = %s::oid"
+                            " AND objsubid = 2 AND granted AND pid = %s",
+                            (k1, k2, pid),
+                        ).fetchall()
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
+                    if own_oid != db_oid or len(lock_rows) != 1:
+                        raise ValueError("split store same-database probe failed")
+                    lock_db_oid = cls._probe_col(lock_rows[0], 0, "db_oid")
+                    if lock_db_oid != db_oid:
+                        raise ValueError("split store same-database probe failed")
+            except ValueError:
+                raise
+            except Exception as error:
+                raise ValueError("split store same-database probe failed") from error
+            finally:
+                if locked:
+                    try:
+                        pool_conn.execute("SELECT pg_advisory_unlock(%s::int4, %s::int4)", (k1, k2))
+                        pool_conn.rollback()
+                    except Exception:
+                        pass
+
+    def _build_split_store(self, control, service, driver, settings, doc_cfg, *, native_connect=None, cas_backend=None):
+        from .governor_native import NativeStore, PgState
+
+        if not getattr(control, "is_pg_authority", False):
+            raise ValueError("split document store requires pg authority")
+        if SPLIT_FORBIDDEN_DOC_KEYS & set(doc_cfg):
+            raise ValueError("invalid governor documents override under split")
+        # E1236: `governor.digester` {socket, uid, layout} is admitted under the split (it was refused
+        # while binary types were out of scope). Only through that block: the `documents.digester_*` overrides stay
+        # refused above, so the digester has one source. Binary documents stay personal-only (_doc_binary_admitted).
+        if "accounts" not in doc_cfg:
+            raise ValueError("split document store requires documents.accounts")
+        self.doc_accounts = self._parse_doc_accounts(doc_cfg["accounts"], service)
+
+        native_cfg = settings["native"]
+        raw_markers = native_cfg.get("private_markers")
+        if not isinstance(raw_markers, list) or not [m.strip().casefold() for m in raw_markers if isinstance(m, str) and m.strip()]:
+            raise ValueError("split document store requires non-empty private_markers")
+
+        eff_cas_backend = cas_backend if cas_backend is not None else getattr(service, "cas_backend", None)
+        doc_store = NativeStore(control, control.deployment, native_cfg, connect=native_connect, cas_backend=eff_cas_backend)
+        if str(uuid.UUID(str(doc_store.store_deployment))) != str(control.deployment):
+            raise ValueError("split native deployment_id must match control.deployment")
+        if eff_cas_backend is None:
+            service_cas = getattr(service, "cas", None)
+            if service_cas is None or pathlib.Path(doc_store.cas_root).resolve() != pathlib.Path(service_cas).resolve():
+                raise ValueError("split native.cas_root must match service.cas")
+
+        driver_cred = getattr(driver, "credential_file", None)
+        if not isinstance(driver_cred, str) or not driver_cred.startswith("/"):
+            raise ValueError("invalid kf driver credential_file")
+        cred_paths = [doc_store.write_file, doc_store.credential_file, self.credential_file, driver_cred]
+        for i in range(len(cred_paths)):
+            for j in range(i + 1, len(cred_paths)):
+                if self._same_file(cred_paths[i], cred_paths[j]):
+                    raise ValueError("the governor write credential must not be the read credential")
+
+        self._same_database_probe(control, doc_store)
+        self.doc_store = doc_store
+        self.doc_state = PgState(doc_store, control)
+        self.split = True
+
+    @staticmethod
+    def _parse_doc_accounts(raw_accounts, service):
+        """`documents.accounts`, the same rule under the split and under the native target: a list of distinct Account
+        ids -> that set; "*" -> None (every Account) and only with document erasure on; anything else refuses start-up."""
+        if raw_accounts == "*":
+            if getattr(service, "document_erasure", False) is not True:
+                raise ValueError("split document store '*' requires document erasure")
+            return None
+        if (isinstance(raw_accounts, list) and len(raw_accounts) >= 1
+                and all(isinstance(a, str) and _ACCOUNT_ID.fullmatch(a) for a in raw_accounts)
+                and len(set(raw_accounts)) == len(raw_accounts)):
+            return set(raw_accounts)
+        raise ValueError("invalid governor documents accounts")
+
+    def _doc_account_admitted(self, account):
+        if self.doc_accounts is not None and account not in self.doc_accounts:
+            raise Refusal("target_not_writable")
+
+    def _doc_target_admitted(self, target):
+        if self.doc_accounts is not None and target.kind != "personal":
+            raise Refusal("target_not_writable")
+
+    def _doc_binary_admitted(self, target, media_type):
+        """Wherever documents are native (the split, and the native target: G1 of the stand-alone design v0.2), a
+        binary document (PDF, DOCX, image, audio, video) goes to a personal target only. The private-marker scan that
+        guards every non-personal document commit reads the original as UTF-8 text (split design T8), and a binary
+        original has no text before digestion, so it cannot be scanned at commit. Fail closed until a design scans
+        derived text before a non-personal binary document becomes readable (53e5e0ce, lane-plan L8). Keyed on the
+        document store, not on the note target: flipping `target` from kf to native changes no document admission."""
+        if self.doc_store is not None and media_type not in DOC_TEXT_MEDIA_TYPES and target.kind != "personal":
+            raise Refusal("target_not_writable")
 
     # ---------------------------------------------------------------------------------- entry point
     def handle(self, verb, r):
@@ -830,12 +1191,16 @@ class Governor:
             return STATUS["internal_error"], self._refused("internal_error")
 
     @staticmethod
-    def _refused(code, ref=None, compartment=None):
+    def _refused(code, ref=None, compartment=None, detail=None, scan=None):
         body = {"protocol_version": PROTOCOL_VERSION, "status": "refused", "code": code}
         if ref is not None:
             body["ref"] = ref
         if compartment is not None:
             body["compartment"] = compartment
+        if detail is not None:
+            body["detail"] = detail
+        if scan is not None:
+            body["scan"] = scan
         return body
 
     def _refuse(self, refusal, ev):
@@ -847,7 +1212,7 @@ class Governor:
             except AuditUnavailable:
                 return STATUS["unavailable"], self._refused("unavailable")
         http_status = refusal.status if refusal.status is not None else STATUS[refusal.code]
-        return http_status, self._refused(refusal.code, refusal.ref, refusal.compartment)
+        return http_status, self._refused(refusal.code, refusal.ref, refusal.compartment, refusal.detail, refusal.scan)
 
     # ------------------------------------------------------------------------------ identity (C.3)
     def _verify(self, assertion, verb, ev):
@@ -1003,7 +1368,8 @@ class Governor:
         parsed = []
 
         def _replace(match):
-            anchor, spec = match.group(1), match.group(2)
+            raw_anchor, spec = match.group(1), match.group(2)
+            anchor = _UNESCAPE_ANCHOR.sub(r"\1", raw_anchor)
             if not 1 <= len(anchor) <= MAX_ANCHOR:
                 raise Refusal("content_invalid")
             token = "rb:link/" + secrets.token_hex(16)
@@ -1048,7 +1414,7 @@ class Governor:
                                "anchor_text": anchor})
             else:
                 raise Refusal("content_invalid")
-            return f"[{anchor}]({token})"
+            return f"[{raw_anchor}]({token})"
 
         tokenized = _GOV_LINK.sub(_replace, content)
         if len(parsed) > MAX_LINKS or "rh-handle:" in tokenized:
@@ -1305,7 +1671,7 @@ class Governor:
         return "personal"
 
     def _audience(self, target, basis_kind, task_project, account, groups, resolved, W, writers=frozenset(), link_cids=(),
-                  retire=False):
+                  retire=False, *, native_text=None):
         """-> (ok_kf, ok_rh, audience object, digest inputs). Implicit basis by the basis kind (E854 + K2): `task` -> the
         task's project compartment, `project_write` -> the target project compartment while it is in W(account),
         `group_write` -> the target group compartment while it is in W(account), `shared` -> kf:shared itself,
@@ -1360,6 +1726,7 @@ class Governor:
         # RelayHall plane: A_RH(target) within every basis item's A_RH, over grant subjects; the caller is
         # covered by a group grant bound to one of its own grp claims (N7); everything else is strict.
         ok_rh = all(self._covered(target_rh, rh, account, groups) for rh, _kf in basis)
+        use_native_text = (self.native is not None) if native_text is None else bool(native_text)
         kf_class = "private:" + target.actor if target.kind == "personal" else "base"
         readers = "*" if target_rh is None else sorted(f"{t}:{s}" for t, s in target_rh)
         audience = {
@@ -1368,11 +1735,11 @@ class Governor:
                           "readers": {"accounts": accounts,
                                       "groups": sum(1 for t, _s in (target_rh or ()) if t == "group")},
                           "owner_only": target.kind == "personal"},
-            "knowledge_fabric": {"class": kf_class, "sentence": (NATIVE_SENTENCE if self.native is not None else KF_SENTENCE)[
+            "knowledge_fabric": {"class": kf_class, "sentence": (NATIVE_SENTENCE if use_native_text else KF_SENTENCE)[
                 "private" if target.kind == "personal" else "base"]},
             "basis": {"kind": basis_kind, "implicit": (implicit[3] or "")[:128] if implicit else None, "declared": len(resolved),
                       "resolved": sum(1 for x in resolved if x), "unresolved": sum(1 for x in resolved if not x)},
-            "writers": NATIVE_WRITERS if self.native is not None else WRITERS,
+            "writers": NATIVE_WRITERS if use_native_text else WRITERS,
         }
         if target.kind == "base":
             listed = shared_writer_list(writers)
@@ -1402,9 +1769,9 @@ class Governor:
         return True
 
     def _check_rule(self, target, basis_kind, task_project, account, groups, resolved, W, writers=frozenset(), link_cids=(),
-                    retire=False):
+                    retire=False, *, native_text=None):
         ok_kf, ok_rh, audience, digest_inputs = self._audience(target, basis_kind, task_project, account, groups, resolved,
-                                                               W, writers, link_cids, retire)
+                                                               W, writers, link_cids, retire, native_text=native_text)
         if not ok_kf:
             raise Refusal("audience_exceeds_basis")
         if not ok_rh:
@@ -2105,7 +2472,10 @@ class Governor:
         if digester is None:
             raise Refusal("media_type_unsupported")
         with open(path, "rb") as f:
-            head = f.read(16)
+            head = f.read(64)
+        refused = _parsers.inspect_refused_magic(head, media_type)
+        if refused is not None:
+            raise Refusal(refused[0])
         if not binary_magic_ok(head, media_type):
             raise Refusal("media_mismatch")
         return digester(path, media_type)
@@ -2123,19 +2493,19 @@ class Governor:
     def startup_expire_documents(self):
         """Restart rule (§4, N12): on Governor startup, mark every open document proposal expired (clearing
         sample and original_filename) and unlink its staging file."""
-        if self.native is not None:
-            self.native.startup_expire_documents(self.doc_staging_dir)
+        if self.doc_store is not None:
+            self.doc_store.startup_expire_documents(self.doc_staging_dir)
 
     def run_document_janitor(self, *, orphan_age_seconds: float = 600.0):
         """Janitor (§4, N12): transition open proposals past expires_at -> expired (clearing sample and
         original_filename) under FOR UPDATE row lock and only then unlink the staging file; also unlink
         orphan staging files older than TTL + 60s (600s)."""
-        if self.native is not None:
-            self.native.run_document_janitor(self.doc_staging_dir, orphan_age_seconds=orphan_age_seconds)
+        if self.doc_store is not None:
+            self.doc_store.run_document_janitor(self.doc_staging_dir, orphan_age_seconds=orphan_age_seconds)
 
     def start_janitor(self, interval_seconds: float = 60.0):
         """Start the periodic 60s document proposal janitor thread (§4)."""
-        if self.native is None:
+        if self.doc_store is None:
             return
         with self._lock:
             if self._janitor_thread is not None and self._janitor_thread.is_alive():
@@ -2167,6 +2537,21 @@ class Governor:
     def janitor_running(self) -> bool:
         with self._lock:
             return self._janitor_thread is not None and self._janitor_thread.is_alive()
+
+    def _check_document_quotas(self, account: str, project_id: str | None, add_bytes: int, day: int) -> None:
+        if self.doc_store.daily_document_bytes(account, day) + add_bytes > self.doc_daily_bytes:
+            raise Refusal("daily_bytes")
+        checker = getattr(self.doc_store, "check_document_quotas", None)
+        if checker is not None:
+            refusal = checker(
+                account,
+                project_id,
+                add_bytes,
+                lifetime_bytes_default=getattr(self, "doc_lifetime_bytes", DOC_DEFAULT_LIFETIME_BYTES),
+                project_quotas_fallback=getattr(self, "doc_project_quotas", None),
+            )
+            if refusal is not None:
+                raise Refusal("daily_bytes", reason=refusal)
 
     def _check_free_space(self, needed_bytes: int = 0):
         st_dir = self.doc_staging_dir
@@ -2254,14 +2639,11 @@ class Governor:
                 raise Refusal("content_invalid")
         return basis
 
-    def propose_document_stream(self, *, assertion: str, meta_header: str, content_type: str, stream):
-        """PUT /knowledge/write/document/propose (§3.3, §3.4, §4, §8.1, §8.2).
-        All pre-body checks run BEFORE reading a single byte from `stream`."""
+    def propose_media_stream(self, *, assertion: str, meta_header: str, content_type: str, stream):
+        """PUT /knowledge/write/media/propose (ATT-B8, §9 Sizes; E1258).
+        Audio and video only, up to 256 MiB, chunked <=4 MiB in CAS with independent 1/2 staging ceiling."""
         ev = {"decision_id": str(uuid.uuid4()), "op": "propose"}
-        deadline = time.monotonic() + self.deadline_seconds
-        inflight_reserved = False
-        account = ""
-        dln = 0
+        deadline = time.monotonic() + max(self.deadline_seconds, 300.0)
         try:
             ct = (content_type or "").split(";", 1)[0].strip().lower()
             if ct != "application/octet-stream":
@@ -2269,7 +2651,47 @@ class Governor:
             claims = self._verify(assertion, "propose", ev)
             if claims.get("knd") != "document":
                 raise Refusal("assertion_invalid")
-            if self.native is None:
+            if self.doc_store is None:
+                raise Refusal("media_type_unsupported")
+            dsh = claims.get("dsh")
+            dln = claims.get("dln")
+            if not isinstance(dsh, str) or type(dln) is not int or dln < 1:
+                raise Refusal("assertion_invalid")
+            meta = _decode_doc_meta(meta_header)
+            media_type = meta.get("media_type")
+            if not getattr(self, "doc_writes_enabled", True):
+                raise Refusal("media_type_unsupported")
+            if media_type not in DOC_AUDIO_VIDEO_MEDIA_TYPES:
+                raise Refusal("media_type_unsupported")
+            if self.digester is None:
+                raise Refusal("media_type_unsupported")
+            orig_filename = _sanitize_filename(meta.get("original_filename"))
+            if dln > getattr(self, "media_max_bytes", MEDIA_DEFAULT_MAX_BYTES):
+                raise Refusal("too_large")
+            return self._propose_binary_stream(
+                ev=ev, claims=claims, dsh=dsh, dln=dln, meta=meta, media_type=media_type,
+                orig_filename=orig_filename, stream=stream, deadline=deadline, upload_class="large_media",
+            )
+        except Refusal as refusal:
+            return self._refuse(refusal, ev)
+        except AuditUnavailable:
+            return STATUS["unavailable"], self._refused("unavailable")
+        except Exception:
+            return self._refuse(Refusal("internal_error"), ev)
+
+    def propose_document_stream(self, *, assertion: str, meta_header: str, content_type: str, stream):
+        """PUT /knowledge/write/document/propose (§3.3, §3.4, §4, §8.1, §8.2).
+        All pre-body checks run BEFORE reading a single byte from `stream`."""
+        ev = {"decision_id": str(uuid.uuid4()), "op": "propose"}
+        deadline = time.monotonic() + self.deadline_seconds
+        try:
+            ct = (content_type or "").split(";", 1)[0].strip().lower()
+            if ct != "application/octet-stream":
+                raise Refusal("media_type_unsupported")
+            claims = self._verify(assertion, "propose", ev)
+            if claims.get("knd") != "document":
+                raise Refusal("assertion_invalid")
+            if self.doc_store is None:
                 raise Refusal("media_type_unsupported")
             dsh = claims.get("dsh")
             dln = claims.get("dln")
@@ -2277,6 +2699,10 @@ class Governor:
                 raise Refusal("assertion_invalid")
             meta = _decode_doc_meta(meta_header)
             media_type = meta.get("media_type")
+            if not getattr(self, "doc_writes_enabled", True):
+                raise Refusal("media_type_unsupported")
+            if media_type in _parsers.REFUSED_ACTIVE_OFFICE_MEDIA_TYPES:
+                raise Refusal("active_content")
             if media_type not in DOC_ALLOWED_MEDIA_TYPES:
                 raise Refusal("media_type_unsupported")
             if media_type not in DOC_TEXT_MEDIA_TYPES and self.digester is None:
@@ -2284,8 +2710,26 @@ class Governor:
             orig_filename = _sanitize_filename(meta.get("original_filename"))
             if dln > self.doc_max_bytes:
                 raise Refusal("too_large")
+            return self._propose_binary_stream(
+                ev=ev, claims=claims, dsh=dsh, dln=dln, meta=meta, media_type=media_type,
+                orig_filename=orig_filename, stream=stream, deadline=deadline, upload_class="document",
+            )
+        except Refusal as refusal:
+            return self._refuse(refusal, ev)
+        except AuditUnavailable:
+            return STATUS["unavailable"], self._refused("unavailable")
+        except Exception:
+            return self._refuse(Refusal("internal_error"), ev)
+
+    def _propose_binary_stream(
+        self, *, ev, claims, dsh, dln, meta, media_type, orig_filename, stream, deadline, upload_class: str
+    ):
+        inflight_reserved = False
+        account = ""
+        try:
 
             W, scope, account, groups, writers = self._authority(claims, ev)
+            self._doc_account_admitted(account)
             attached_to = meta.get("attached_to")
             attached_to_ref = None
             att_comp = None
@@ -2304,6 +2748,8 @@ class Governor:
             elif att_comp is not None:
                 target_req = {"kind": "compartment", "id": att_comp}
             target = self._resolve_target(target_req, claims, account)
+            self._doc_target_admitted(target)
+            self._doc_binary_admitted(target, media_type)
             if att_comp is not None and target.cid != att_comp:
                 raise Refusal("target_mismatch")
             if target.cid not in W:
@@ -2314,30 +2760,46 @@ class Governor:
 
             store_kind, stable = (target.kind, target.stable_id)
             try:
-                store_cid = self.native.store_compartment(store_kind, stable)
+                store_cid = self.doc_store.store_compartment(store_kind, stable)
             except (StoreUnavailable, TimeoutError):
                 raise Refusal("unavailable", reason="store_unavailable") from None
-            if store_cid is None:
+            if store_cid is None or (self.native is None and store_cid != target.cid):
                 raise Refusal("target_not_writable")
 
             now = int(time.time())
-            acct_open, acct_bytes, global_bytes = self.native.open_document_counts(account)
-            with self._lock:
-                inf_c, inf_b = self._inflight_doc_streams.get(account, (0, 0))
-                inf_g = self._inflight_doc_bytes_global
-                if (acct_open + inf_c >= self.doc_max_open_per_account
-                        or acct_bytes + inf_b + dln > self.doc_max_staged_account
-                        or global_bytes + inf_g + dln > self.doc_max_staged_global):
-                    raise Refusal("staging_full")
-                self._inflight_doc_streams[account] = (inf_c + 1, inf_b + dln)
-                self._inflight_doc_bytes_global = inf_g + dln
+            if upload_class == "large_media":
+                acct_lm, global_lm = (
+                    self.doc_store.open_large_media_counts(account)
+                    if hasattr(self.doc_store, "open_large_media_counts")
+                    else (0, 0)
+                )
+                max_lm_acct = getattr(self, "media_max_open_per_account", MEDIA_DEFAULT_MAX_OPEN_PER_ACCOUNT)
+                max_lm_glob = getattr(self, "media_max_open_global", MEDIA_DEFAULT_MAX_OPEN_GLOBAL)
+                with self._lock:
+                    inf_lm = self._inflight_media_streams.get(account, 0)
+                    inf_lm_g = self._inflight_media_global
+                    if acct_lm + inf_lm >= max_lm_acct or global_lm + inf_lm_g >= max_lm_glob:
+                        raise Refusal("staging_full")
+                    self._inflight_media_streams[account] = inf_lm + 1
+                    self._inflight_media_global = inf_lm_g + 1
+            else:
+                acct_open, acct_bytes, global_bytes = self.doc_store.open_document_counts(account)
+                with self._lock:
+                    inf_c, inf_b = self._inflight_doc_streams.get(account, (0, 0))
+                    inf_g = self._inflight_doc_bytes_global
+                    if (acct_open + inf_c >= self.doc_max_open_per_account
+                            or acct_bytes + inf_b + dln > self.doc_max_staged_account
+                            or global_bytes + inf_g + dln > self.doc_max_staged_global):
+                        raise Refusal("staging_full")
+                    self._inflight_doc_streams[account] = (inf_c + 1, inf_b + dln)
+                    self._inflight_doc_bytes_global = inf_g + dln
             inflight_reserved = True
             day = now // 86400 * 86400
-            if self.state.daily_commits(account, day) >= self.daily_commits:
+            if self.doc_state.daily_commits(account, day) >= self.daily_commits:
                 raise Refusal("daily_cap")
-            if self.native.daily_document_bytes(account, day) + dln > self.doc_daily_bytes:
-                raise Refusal("daily_bytes")
-            self._check_free_space(dln)
+            propose_project_id = target.stable_id if target.kind == "project" else None
+            self._check_document_quotas(account, propose_project_id, dln, day)
+            self._check_free_space((2 * dln) if upload_class == "large_media" else dln)
 
             if orig_filename and secret_suspect(orig_filename):
                 raise Refusal("content_secret_suspect")
@@ -2350,7 +2812,8 @@ class Governor:
             doc_basis = self._document_basis_kind(task_project, "prj" in claims, target)
             ev["basis"] = doc_basis
             audience, (readers, _kf_class) = self._check_rule(
-                target, doc_basis, task_project, account, groups, resolved, W, writers
+                target, doc_basis, task_project, account, groups, resolved, W, writers,
+                native_text=self.doc_store is not None,
             )
 
             # All pre-body checks passed — now stream body to staging!
@@ -2365,6 +2828,10 @@ class Governor:
             try:
                 hasher = hashlib.sha256()
                 written = 0
+                manifest_chunks = []
+                ch_hasher = hashlib.sha256()
+                ch_offset = 0
+                ch_len = 0
                 try:
                     for chunk in self._iter_stream(stream):
                         if not isinstance(chunk, (bytes, bytearray, memoryview)):
@@ -2378,14 +2845,47 @@ class Governor:
                         os.write(fd, raw_chunk)
                         hasher.update(raw_chunk)
                         written += len(raw_chunk)
+                        if upload_class == "large_media":
+                            pos = 0
+                            while pos < len(raw_chunk):
+                                take = min(len(raw_chunk) - pos, MEDIA_CHUNK_BYTES - ch_len)
+                                ch_hasher.update(raw_chunk[pos : pos + take])
+                                ch_len += take
+                                pos += take
+                                if ch_len == MEDIA_CHUNK_BYTES:
+                                    manifest_chunks.append({
+                                        "index": len(manifest_chunks),
+                                        "offset": ch_offset,
+                                        "length": ch_len,
+                                        "sha256": ch_hasher.hexdigest(),
+                                    })
+                                    ch_offset += ch_len
+                                    ch_len = 0
+                                    ch_hasher = hashlib.sha256()
                     if written != dln:
                         raise Refusal("length_mismatch")
                     actual_sha = hasher.hexdigest()
                     if actual_sha != dsh:
                         raise Refusal("digest_mismatch")
+                    if upload_class == "large_media" and ch_len > 0:
+                        manifest_chunks.append({
+                            "index": len(manifest_chunks),
+                            "offset": ch_offset,
+                            "length": ch_len,
+                            "sha256": ch_hasher.hexdigest(),
+                        })
                     os.fsync(fd)
                 finally:
                     os.close(fd)
+
+                manifest_sha256 = None
+                if upload_class == "large_media":
+                    _m_bytes, manifest_sha256 = blobstore.canonical_large_media_manifest(
+                        whole_sha256=actual_sha,
+                        total_bytes=dln,
+                        media_type=media_type,
+                        chunks=manifest_chunks,
+                    )
 
                 try:
                     probe = self._probe_fn(staging_path, media_type)
@@ -2395,6 +2895,7 @@ class Governor:
                     raise Refusal("inspection_failed") from None
 
                 scan_list = _probe_answer_scan(probe)
+                scan_list = self._apply_malware_scan(staging_path, dln, scan_list)
                 raw_sample = probe.get("sample_unfenced") or ""
                 full_text = probe.get("full_text")
                 scan_target = full_text if full_text is not None else raw_sample
@@ -2413,7 +2914,13 @@ class Governor:
                 ).hexdigest()
 
                 proposal_id = str(uuid.uuid4())
-                expires = int(time.time()) + self.ttl
+                if upload_class == "large_media":
+                    proposal_ttl = MEDIA_TTL_BASE_SECONDS + MEDIA_TTL_PER_STEP_SECONDS * (
+                        (dln + MEDIA_TTL_STEP_BYTES - 1) // MEDIA_TTL_STEP_BYTES
+                    )
+                else:
+                    proposal_ttl = self.ttl
+                expires = int(time.time()) + proposal_ttl
                 preview_digest = self.document_preview_digest(
                     proposal_id, actual_sha, dln, media_type, target.cid, readers, verdict_digest, "create"
                 )
@@ -2447,24 +2954,45 @@ class Governor:
                     "state": "open",
                     "expires": expires,
                     "expires_epoch": expires,
+                    "upload_class": upload_class,
+                    "manifest_sha256": manifest_sha256,
+                    "manifest_chunks": manifest_chunks if upload_class == "large_media" else None,
                 }
                 event = {**self._public(ev), "phase": "decision", "decision": "allow", "reason": "allowed"}
-                self.native.insert_document_proposal(
+                insert_kwargs = {
+                    "max_open_proposals_per_account": self.doc_max_open_per_account,
+                    "max_staged_bytes_per_account": self.doc_max_staged_account,
+                    "max_staged_bytes_global": self.doc_max_staged_global,
+                }
+                if upload_class == "large_media":
+                    insert_kwargs["max_open_large_media_per_account"] = getattr(
+                        self, "media_max_open_per_account", MEDIA_DEFAULT_MAX_OPEN_PER_ACCOUNT
+                    )
+                    insert_kwargs["max_open_large_media_global"] = getattr(
+                        self, "media_max_open_global", MEDIA_DEFAULT_MAX_OPEN_GLOBAL
+                    )
+                self.doc_store.insert_document_proposal(
                     prop_record,
                     event,
-                    self.state,
-                    max_open_proposals_per_account=self.doc_max_open_per_account,
-                    max_staged_bytes_per_account=self.doc_max_staged_account,
-                    max_staged_bytes_global=self.doc_max_staged_global,
+                    self.doc_state,
+                    **insert_kwargs,
                 )
                 ev["_logged"] = True
                 with self._lock:
-                    cur_c, cur_b = self._inflight_doc_streams.get(account, (1, dln))
-                    if cur_c <= 1:
-                        self._inflight_doc_streams.pop(account, None)
+                    if upload_class == "large_media":
+                        cur_lm = self._inflight_media_streams.get(account, 1)
+                        if cur_lm <= 1:
+                            self._inflight_media_streams.pop(account, None)
+                        else:
+                            self._inflight_media_streams[account] = cur_lm - 1
+                        self._inflight_media_global = max(0, self._inflight_media_global - 1)
                     else:
-                        self._inflight_doc_streams[account] = (cur_c - 1, max(0, cur_b - dln))
-                    self._inflight_doc_bytes_global = max(0, self._inflight_doc_bytes_global - dln)
+                        cur_c, cur_b = self._inflight_doc_streams.get(account, (1, dln))
+                        if cur_c <= 1:
+                            self._inflight_doc_streams.pop(account, None)
+                        else:
+                            self._inflight_doc_streams[account] = (cur_c - 1, max(0, cur_b - dln))
+                        self._inflight_doc_bytes_global = max(0, self._inflight_doc_bytes_global - dln)
                     inflight_reserved = False
                     self._doc_meta[proposal_id] = {
                         "action": "create",
@@ -2506,21 +3034,23 @@ class Governor:
                 audience=audience,
                 attached_to_ref=attached_to_ref,
             )
-        except Refusal as refusal:
-            return self._refuse(refusal, ev)
-        except AuditUnavailable:
-            return STATUS["unavailable"], self._refused("unavailable")
-        except Exception:
-            return self._refuse(Refusal("internal_error"), ev)
         finally:
             if inflight_reserved:
                 with self._lock:
-                    cur_c, cur_b = self._inflight_doc_streams.get(account, (1, dln))
-                    if cur_c <= 1:
-                        self._inflight_doc_streams.pop(account, None)
+                    if upload_class == "large_media":
+                        cur_lm = self._inflight_media_streams.get(account, 1)
+                        if cur_lm <= 1:
+                            self._inflight_media_streams.pop(account, None)
+                        else:
+                            self._inflight_media_streams[account] = cur_lm - 1
+                        self._inflight_media_global = max(0, self._inflight_media_global - 1)
                     else:
-                        self._inflight_doc_streams[account] = (cur_c - 1, max(0, cur_b - dln))
-                    self._inflight_doc_bytes_global = max(0, self._inflight_doc_bytes_global - dln)
+                        cur_c, cur_b = self._inflight_doc_streams.get(account, (1, dln))
+                        if cur_c <= 1:
+                            self._inflight_doc_streams.pop(account, None)
+                        else:
+                            self._inflight_doc_streams[account] = (cur_c - 1, max(0, cur_b - dln))
+                        self._inflight_doc_bytes_global = max(0, self._inflight_doc_bytes_global - dln)
 
     @staticmethod
     def _document_proposal_response(*, proposal_id, action, preview_digest, expires_at, sha256_hex, byte_length,
@@ -2574,7 +3104,7 @@ class Governor:
         return ans
 
     def _resolve_doc_relay_cid(self, store_compartment_id: str) -> str | None:
-        if self.native is None:
+        if self.doc_store is None:
             return None
         with self._control_conn() as c:
             if c is None:
@@ -2585,14 +3115,14 @@ class Governor:
             ).fetchall()
         for cid, kind, stable in rows:
             s_kind, s_stable = (kind, stable)
-            if self.native.store_compartment(s_kind, s_stable) == str(store_compartment_id):
+            if self.doc_store.store_compartment(s_kind, s_stable) == str(store_compartment_id):
                 return cid
         return None
 
     def _load_doc_info(self, ref: str) -> dict | None:
-        if self.native is None:
+        if self.doc_store is None:
             return None
-        row = self.native.document_row(ref)
+        row = self.doc_store.document_row(ref)
         if row is None:
             return None
         relay_cid = self._resolve_doc_relay_cid(str(row["compartment_id"]))
@@ -2605,7 +3135,11 @@ class Governor:
             "byte_length": int(row["byte_length"]),
             "original_sha256": row["content_sha256"],
             "original_filename": row.get("original_filename"),
-            "digestion_state": row["digestion_state"],
+            "digestion_state": (
+                "stored-only:" + row["digestion_state"][len("absent:stored-only-"):]
+                if isinstance(row.get("digestion_state"), str) and row["digestion_state"].startswith("absent:stored-only-")
+                else row["digestion_state"]
+            ),
             "review_paused": bool(row.get("review_paused")),
             "quarantine_sha256": row.get("quarantine_sha256"),
             "quarantine_reason": (row.get("probe_verdicts") or {}).get("quarantine") if isinstance(row.get("probe_verdicts"), dict) else None,
@@ -2614,13 +3148,15 @@ class Governor:
             "enriched_by": row.get("enriched_by"),
             "tombstoned": bool(row.get("tombstoned")),
             "erased": bool(row.get("erased") or row.get("erasure_open")),
+            "is_large_media": bool(row.get("is_large_media")),
+            "manifest_sha256": row.get("manifest_sha256"),
         }
 
     def _propose_document_json(self, r, claims, ev, deadline):
         """POST /knowledge/write/propose with kind == 'document' for retire and review-release."""
         if claims.get("knd") != "document":
             raise Refusal("assertion_invalid")
-        if self.native is None:
+        if self.doc_store is None:
             raise Refusal("media_type_unsupported")
         action = r.get("action")
         ref = r.get("ref")
@@ -2631,6 +3167,7 @@ class Governor:
                 raise Refusal("not_released_by_owner")
 
         W, scope, account, groups, writers = self._authority(claims, ev)
+        self._doc_account_admitted(account)
         doc = self._load_doc_info(ref)
         if doc is None or doc["tombstoned"] or doc["erased"]:
             raise Refusal("revision_conflict")
@@ -2642,6 +3179,7 @@ class Governor:
         if doc["owner_account"] != account:
             raise Refusal("not_own_note" if action == "retire" else "not_released_by_owner")
         target = self._as_target(row, account)
+        self._doc_target_admitted(target)
         if target.cid not in W:
             raise Refusal("target_not_writable")
         if claims.get("tsk") is not None and target.kind == "base":
@@ -2653,14 +3191,15 @@ class Governor:
 
         now = int(time.time())
         day = now // 86400 * 86400
-        if self.state.daily_commits(account, day) >= self.daily_commits:
+        if self.doc_state.daily_commits(account, day) >= self.daily_commits:
             raise Refusal("daily_cap")
 
         task_project = target.stable_id if target.kind == "project" else claims.get("prj")
         doc_basis = self._document_basis_kind(task_project, "prj" in claims, target)
         ev["basis"] = doc_basis
         audience, (readers, _kf_class) = self._check_rule(
-            target, doc_basis, task_project, account, groups, [], W, writers
+            target, doc_basis, task_project, account, groups, [], W, writers,
+            native_text=self.doc_store is not None,
         )
         verdicts = (
             {"quarantine": doc.get("quarantine_reason") or "quarantined", "action": "review-release",
@@ -2707,12 +3246,14 @@ class Governor:
             "dimensions": None,
             "sample": None,
             "preview_digest": preview_digest,
+            "upload_class": "large_media" if doc.get("is_large_media") else "document",
+            "manifest_sha256": doc.get("manifest_sha256") if doc.get("is_large_media") else None,
             "state": "open",
             "expires": expires,
             "expires_epoch": expires,
         }
         event = {**self._public(ev), "phase": "decision", "decision": "allow", "reason": "allowed"}
-        self.native.insert_document_proposal(prop_record, event, self.state)
+        self.doc_store.insert_document_proposal(prop_record, event, self.doc_state)
         ev["_logged"] = True
         with self._lock:
             self._doc_meta[proposal_id] = {
@@ -2754,10 +3295,10 @@ class Governor:
         )
 
     def _load_doc_proposal(self, pid: str) -> dict | None:
-        if self.native is None:
+        if self.doc_store is None:
             return None
         meta = self._doc_meta.get(pid) or {}
-        row = self.native.load_document_proposal(pid)
+        row = self.doc_store.load_document_proposal(pid)
         if row is None:
             return None
         verdicts = row.get("probe_verdicts") or {}
@@ -2791,12 +3332,14 @@ class Governor:
         W, scope, account, groups, writers = self._authority(claims, ev)
         ev.update(proposal_id=p["proposal_id"], target_compartment=p["target_cid"], content_sha256=p["sha256"])
         if account != p["account"]:
-            raise Refusal("proposal_expired", status=409)
+            raise Refusal("proposal_expired")
+        self._doc_account_admitted(account)
         with self._control_conn() as c:
             row = self._compartment(c, p["target_cid"])
             target = self._as_target(row, account) if row is not None else None
         if target is None or target.cid not in W:
             raise Refusal("target_not_writable")
+        self._doc_target_admitted(target)
         if (claims.get("tsk") is not None or p.get("task") is not None) and target.kind == "base":
             raise Refusal("task_context_shared_target_forbidden")
         resolved = self._basis(p.get("basis") or [], scope, deadline)
@@ -2808,7 +3351,8 @@ class Governor:
         doc_basis = self._document_basis_kind(task_project, bool(p.get("task")), target)
         ev["basis"] = doc_basis
         audience, (readers, _kf_class) = self._check_rule(
-            target, doc_basis, task_project, account, groups, resolved, W, writers
+            target, doc_basis, task_project, account, groups, resolved, W, writers,
+            native_text=self.doc_store is not None,
         )
         digest = self.document_preview_digest(
             p["proposal_id"], p["sha256"], p["byte_length"], p["media_type"],
@@ -2823,16 +3367,16 @@ class Governor:
             raise Refusal("assertion_invalid")     # §3.3: an absent knd is a note (RB-11:181); C19 scopes by kind
         p = self._load_doc_proposal(pid)
         if p is None or p["sub"] != claims["sub"]:
-            raise Refusal("proposal_expired", status=409)
+            raise Refusal("proposal_expired")
         if p["state"] != "open" or p.get("is_expired"):
-            raise Refusal("proposal_expired", status=409)
+            raise Refusal("proposal_expired")
         if p["action"] == "create":
             st_name = p.get("staging_name")
             if not st_name or self.doc_staging_dir is None or not (self.doc_staging_dir / st_name).is_file():
-                raise Refusal("proposal_expired", status=409)
+                raise Refusal("proposal_expired")
         _W, _scope, _account, target, audience, digest = self._reresolve_document(p, claims, ev, deadline)
         event = {**self._public(ev), "phase": "decision", "decision": "allow", "reason": "allowed"}
-        self.native.set_document_digest(pid, digest, event, self.state)
+        self.doc_store.set_document_digest(pid, digest, event, self.doc_state)
         ev["_logged"] = True
         return self._document_proposal_response(
             proposal_id=p["proposal_id"],
@@ -2861,9 +3405,9 @@ class Governor:
             raise Refusal("assertion_invalid")     # §3.3: an absent knd is a note (RB-11:181); C19 scopes by kind
         p = self._load_doc_proposal(pid)
         if p is None or p["sub"] != claims["sub"]:
-            raise Refusal("proposal_expired", status=409)
+            raise Refusal("proposal_expired")
         if p["state"] != "open" or p.get("is_expired"):
-            raise Refusal("proposal_expired", status=409)
+            raise Refusal("proposal_expired")
         if r.get("preview_digest") != p["preview_digest"]:
             raise Refusal("preview_mismatch")
         _W, _scope, account, target, _audience, digest = self._reresolve_document(p, claims, ev, deadline)
@@ -2871,19 +3415,21 @@ class Governor:
             raise Refusal("audience_changed")
         now = int(time.time())
         day = now // 86400 * 86400
-        if self.state.daily_commits(account, day) >= self.daily_commits:
+        if self.doc_state.daily_commits(account, day) >= self.daily_commits:
             raise Refusal("daily_cap")
 
         if p["action"] == "create":
-            daily_b = self.native.daily_document_bytes(account, day)
-            if daily_b + int(p["byte_length"]) > self.doc_daily_bytes:
-                raise Refusal("daily_bytes")
-            self._check_free_space(int(p["byte_length"]))
+            is_large_media = (p.get("upload_class") == "large_media")
+            if is_large_media:
+                deadline = time.monotonic() + max(self.deadline_seconds, 120.0)
+            commit_project_id = target.stable_id if target.kind == "project" else None
+            self._check_document_quotas(account, commit_project_id, int(p["byte_length"]), day)
+            self._check_free_space((2 * int(p["byte_length"])) if is_large_media else int(p["byte_length"]))
             st_name = p.get("staging_name")
             if not st_name or self.doc_staging_dir is None or not (self.doc_staging_dir / st_name).is_file():
-                raise Refusal("proposal_expired", status=409)
+                raise Refusal("proposal_expired")
 
-        self.state.write_event({**self._public(ev), "phase": "write-intent", "decision": "allow", "reason": "allowed"})
+        self.doc_state.write_event({**self._public(ev), "phase": "write-intent", "decision": "allow", "reason": "allowed"})
         ev["_logged"] = True
 
         committed = int(time.time())
@@ -2894,10 +3440,47 @@ class Governor:
         if p["action"] == "create":
             ref = f"doc/{secrets.token_hex(16)}"
             staging_path = self.doc_staging_dir / p["staging_name"]
+            try:
+                self._doc_binary_admitted(target, p.get("media_type"))
+            except Refusal:
+                self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                            "reason": "target_not_writable"})
+                raise
+            if target.kind != "personal" and p.get("media_type") in DOC_TEXT_MEDIA_TYPES:
+                try:
+                    raw_doc = staging_path.read_bytes()
+                except OSError:
+                    self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                                "reason": "proposal_expired"})
+                    raise Refusal("proposal_expired") from None
+                if hashlib.sha256(raw_doc).hexdigest() != p["sha256"]:
+                    self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                                "reason": "internal_error"})
+                    raise Refusal("internal_error")
+                try:
+                    doc_text = raw_doc.decode("utf-8")
+                except UnicodeDecodeError:
+                    self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                                "reason": "internal_error"})
+                    raise Refusal("internal_error") from None
+                orig_fn = p.get("original_filename") or ""
+                if (governor_native.egress_hit(doc_text, self.doc_store.markers)
+                        or (orig_fn and governor_native.egress_hit(orig_fn, self.doc_store.markers))):
+                    self.doc_store.expire_document_proposal(pid, self.doc_staging_dir)
+                    with self._lock:
+                        self._doc_meta.pop(pid, None)
+                    self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                                "reason": "egress_blocked"})
+                    raise Refusal("egress_blocked")
             title = p.get("original_filename") or ref
             commit_ev = {**self._public(ev), "phase": "write-commit", "decision": "allow", "reason": "allowed"}
             try:
-                self.native.commit_document_create(
+                commit_max = getattr(self, "media_max_bytes", MEDIA_DEFAULT_MAX_BYTES) if is_large_media else self.doc_max_bytes
+                commit_kwargs = {"max_bytes": commit_max}
+                if hasattr(self.doc_store, "check_document_quotas"):
+                    commit_kwargs["lifetime_bytes_limit"] = getattr(self, "doc_lifetime_bytes", DOC_DEFAULT_LIFETIME_BYTES)
+                    commit_kwargs["project_quotas_fallback"] = getattr(self, "doc_project_quotas", None)
+                self.doc_store.commit_document_create(
                     p,
                     staging_path,
                     ref,
@@ -2913,23 +3496,22 @@ class Governor:
                     self.daily_commits,
                     self.doc_daily_bytes,
                     commit_ev,
-                    self.state,
+                    self.doc_state,
                     deadline,
-                    max_bytes=self.doc_max_bytes,
+                    **commit_kwargs,
                 )
             except Refusal as refusal:
-                if refusal.code == "proposal_expired":
-                    refusal.status = 409
-                self.state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
-                                        "reason": refusal.reason})
+                self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                            "reason": refusal.reason})
                 raise
-            if not self._document_read_back(ref, p["sha256"], target, claims, deadline):
-                self.state.write_event({**self._public(ev), "phase": "write-anomaly", "decision": "deny",
-                                        "reason": "commit_unverified"})
+            readback_sha = p["manifest_sha256"] if is_large_media else p["sha256"]
+            if not self._document_read_back(ref, readback_sha, target, claims, deadline):
+                self.doc_state.write_event({**self._public(ev), "phase": "write-anomaly", "decision": "deny",
+                                            "reason": "commit_unverified"})
                 raise Refusal("commit_unverified", ref=ref, compartment=commit_compartment(target))
             with self._lock:
                 self._doc_meta.pop(pid, None)
-            return {
+            commit_ans = {
                 "protocol_version": PROTOCOL_VERSION,
                 "status": "committed",
                 "kind": "document",
@@ -2941,17 +3523,19 @@ class Governor:
                 "digestion": "queued",
                 "committed_at": _iso(committed),
             }
+            if is_large_media:
+                commit_ans["category"] = "relaybrain:large-media"
+                commit_ans["manifest_sha256"] = p["manifest_sha256"]
+            return commit_ans
 
         if p["action"] == "retire":
             ref = p["ref"]
             commit_ev = {**self._public(ev), "phase": "write-commit", "decision": "allow", "reason": "allowed"}
             try:
-                self.native.commit_document_retire(p, ref, commit_ev, self.state, deadline)
+                self.doc_store.commit_document_retire(p, ref, commit_ev, self.doc_state, deadline)
             except Refusal as refusal:
-                if refusal.code == "proposal_expired":
-                    refusal.status = 409
-                self.state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
-                                        "reason": refusal.reason})
+                self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                            "reason": refusal.reason})
                 raise
             with self._lock:
                 self._doc_meta.pop(pid, None)
@@ -2972,12 +3556,10 @@ class Governor:
             ref = p["ref"]
             commit_ev = {**self._public(ev), "phase": "write-commit", "decision": "allow", "reason": "allowed"}
             try:
-                released_sha = self.native.commit_document_review_release(p, ref, commit_ev, self.state, deadline)
+                released_sha = self.doc_store.commit_document_review_release(p, ref, commit_ev, self.doc_state, deadline)
             except Refusal as refusal:
-                if refusal.code == "proposal_expired":
-                    refusal.status = 409
-                self.state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
-                                        "reason": refusal.reason})
+                self.doc_state.write_event({**self._public(ev), "phase": "write-commit", "decision": "deny",
+                                            "reason": refusal.reason})
                 raise
             with self._lock:
                 self._doc_meta.pop(pid, None)
@@ -3005,7 +3587,7 @@ class Governor:
             return False
         if doc is None or time.monotonic() > deadline:
             return False
-        data = self.native.blob(sha256_hex) if self.native is not None else None
+        data = self.doc_store.blob(sha256_hex) if self.doc_store is not None else None
         return (doc["relay_cid"] == target.cid
                 and doc["original_sha256"] == sha256_hex
                 and not doc["tombstoned"]
@@ -3051,12 +3633,15 @@ class Governor:
             return self._status_refused()
 
         is_owner_or_admin = bool(claims.get("adm") is True or doc["owner_account"] == account)
+        # S0b (design v0.2 section 3 G2/C1): the answer states the document's compartment with its catalog placement,
+        # from the same catalog row the scope check above read, so the core can admit it for a matched Project.
+        placement = {"id": cid, "label": str(row[3] or "")[:128], **_compartment_fields.wire_fields(row[1], row[2])}
         enriched = doc.get("enriched_by") or ""
         truncated = "truncated=true" in enriched or "-truncated" in enriched
         if doc["review_paused"] or doc["digestion_state"] == "quarantined":
             if not is_owner_or_admin:
                 return self._status_refused()
-            return 200, {
+            paused_body = {
                 "protocol_version": 2,
                 "status": "ok",
                 "ref": ref,
@@ -3066,7 +3651,14 @@ class Governor:
                 "quarantine_reason": doc.get("quarantine_reason"),
                 "derived_ref": doc.get("derived_ref"),
                 "truncated": truncated,
+                "sha256": doc["original_sha256"],
+                "byte_length": doc["byte_length"],
+                "media_type": doc["media_type"],
+                "compartment": placement,
             }
+            if doc.get("original_filename") is not None:
+                paused_body["original_filename"] = doc["original_filename"]
+            return 200, paused_body
         body = {
             "protocol_version": 2,
             "status": "ok",
@@ -3074,11 +3666,70 @@ class Governor:
             "digestion_state": doc["digestion_state"],
             "derived_ref": doc.get("derived_ref"),
             "truncated": truncated,
+            "sha256": doc["original_sha256"],
+            "byte_length": doc["byte_length"],
+            "media_type": doc["media_type"],
+            "compartment": placement,
         }
+        if doc.get("original_filename") is not None:
+            body["original_filename"] = doc["original_filename"]
         if is_owner_or_admin:
             body["review_paused"] = False
             body["quarantined"] = False
         return 200, body
+
+    @staticmethod
+    def _resolve_not_found():
+        return 404, {"protocol_version": 2, "status": "refused", "code": "not_found"}
+
+    def documents_resolve(self, r):
+        """POST /knowledge/documents/resolve (ATT-B3, DD-5 §5): under a read assertion and `sha256`,
+        returns one live copy in a compartment the caller may read, or one uniform 404 not_found."""
+        if not isinstance(r, dict):
+            return 400, {"protocol_version": 2, "status": "refused", "code": "content_invalid"}
+        if r.get("protocol_version") not in (None, 2):
+            return 400, {"protocol_version": 2, "status": "refused", "code": "content_invalid"}
+        sha256 = r.get("sha256")
+        if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            return 400, {"protocol_version": 2, "status": "refused", "code": "content_invalid"}
+        assertion = r.get("assertion")
+        if not isinstance(assertion, str) or not assertion:
+            return self._resolve_not_found()
+        try:
+            claims = self.guardian.verify(assertion)
+            _W, scope, _basis, account, _groups, _shared = self.control.write_scope(claims)
+        except Exception:
+            return self._resolve_not_found()
+        if self.doc_store is None:
+            return self._resolve_not_found()
+        try:
+            rows = self.doc_store.documents_by_sha256(sha256)
+        except Exception:
+            return 503, {"protocol_version": 2, "status": "refused", "code": "unavailable"}
+        is_admin = bool(claims.get("adm") is True)
+        for row in rows:
+            if row.get("tombstoned") or row.get("erased") or row.get("erasure_open"):
+                continue
+            if (row.get("review_paused") or row.get("digestion_state") == "quarantined") and not (is_admin or row.get("owner_account") == account):
+                continue
+            cid = self._resolve_doc_relay_cid(str(row["compartment_id"]))
+            with self._control_conn() as c:
+                comp_row = self._compartment(c, cid) if cid else None
+            if cid is None or comp_row is None or not admits(scope, _OwnerOnly((cid,), comp_row[1] == "personal")):
+                continue
+            body = {
+                "protocol_version": 2,
+                "status": "ok",
+                "ref": row["ref"],
+                "compartment_id": cid,
+                "sha256": row["content_sha256"],
+                "byte_length": int(row["byte_length"]),
+                "media_type": row["media_type"],
+            }
+            if row.get("original_filename") is not None:
+                body["original_filename"] = row["original_filename"]
+            return 200, body
+        return self._resolve_not_found()
 
 class _SqliteState:
     """The kf target's proposal state: write_proposals and write_jti beside the relay's lifecycle store (SQLite), and
