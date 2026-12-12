@@ -110,6 +110,83 @@ moves only after the enqueue committed), `work` (claims only `ingest/<deployment
 under the job's fence; a refusal that will not change completes the job without a write; anything else fails it with
 bounded backoff). The queue holds no content, so nothing an erasure must find waits in it.
 
+## Board source in the ingest daemon
+
+Board ingestion is off unless the operator supplies a `relayhall_source` block with explicit project IDs. An installation
+without that block keeps its existing ingestion behavior. The Board worker shares the deployment's ingestion login and
+embedding pipeline. A source refusal logs the exception class and leaves document and note processing running. A lost
+database connection still terminates the daemon so its supervisor can restart it.
+
+```json
+"relayhall_source": {
+  "base_url": "https://core.example.invalid/api",
+  "credential_ref": "secret-ref:relayhall/board-ingest",
+  "secret_files": {"secret-ref:relayhall/board-ingest": "/var/lib/relaybrain/secrets/board-ingest"},
+  "projects": [
+    {"id": "00000000-0000-4000-8000-000000000001", "name": "Example",
+     "compartment": "00000000-0000-4000-8000-000000000001"}
+  ],
+  "shared_visibilities": ["default"],
+  "kinds": ["relayhall-report", "relayhall-task"],
+  "state_file": "/var/lib/relaybrain/relayhall-ingest-state.json",
+  "poll_seconds": 60,
+  "batch": 10,
+  "resync_seconds": 21600
+}
+```
+
+Use a separate connector with read scopes for the configured object types. Its credential file is read on each request.
+Use verifying HTTPS. Plain HTTP is permitted on loopback or to an explicitly named host on the deployment's private
+network. Keep the watermark file in a writable directory unique to this source. Its replacement is atomic and
+re-reading an unchanged marker derives the same job ID. The interval for Board polls is 5 to 86,400 seconds. Each
+pass claims at most 100 jobs and defaults to 10. The required full resync interval is 600 to 604,800 seconds.
+A resync re-enqueues listed items and previously published live references that disappeared from the listing. Each
+reference is read again before publication or deletion. A 404 confirms absence. A failed request leaves the retry
+path in control. An unchanged publication retains its version.
+
+### Required Core authorization contract
+
+Current Core releases lack this contract. Keep the source unconfigured until a Core release provides and qualifies both
+the publication decision and current release authorization. A reachability check or successful connector read alone
+does not establish eligibility.
+
+- The authenticated source checks `GET /board-publication/contract` before each pass. A participating Core answers
+  `{"protocolVersion":1,"audience":"project","releaseAuthorization":"current"}`. Missing, refused or different
+  versions stop the Board pass before polling or publishing.
+- On a successful `GET /tasks/:id` or `GET /reports/:id`, Core adds the server-owned property
+  `"boardPublication":{"protocolVersion":1,"audience":"project","projectId":"<canonical project UUID>"}`
+  inside the item only when the exported fields may be read by all principals authorized solely through that
+  project's inherited read grant. Core evaluates the effective Task and Phase restrictions and associated Report
+  rules, including live Task links. The Report must also carry the shared `default` visibility and match its own
+  `project_id`. RelayBrain checks the proof against the operator's explicit same-project compartment mapping.
+  Missing or invalid proof withdraws a previously published item.
+- Core may advertise the contract only with a current per-caller read gate on every downstream release of a
+  mirrored Board item, including search, fetch and metadata previews. Every role and relevant relation is checked
+  live. During Core authorization failure or uncertainty the item is withheld. Periodic tombstones converge stored
+  data after change or deletion. They are not the authority for live access. An environment with direct readers must
+  enforce the same release rule or keep Board ingestion disabled.
+
+### Optional processing statistics
+
+Set the top-level `"processing_status": true` on a PostgreSQL ingest daemon with local CAS to enable sampling.
+Existing configurations and one-shot jobs start no status worker. The optional worker uses the same existing
+ingest login through a separate read-only connection. It reads queue counts and writes an atomic aggregate
+snapshot at most once per five seconds. The inventory query runs at most once per thirty seconds, including
+during sustained ingestion. Queries have a short statement timeout. A slow or unavailable sampler does not
+hold the ingestion connection. S3-only installations do not start the worker.
+
+The file lives beside the CAS root and is bound to one deployment. The queue excludes jobs without a
+deployment-qualified kind. Notes throughput comes from the local reconciliation pass. The inventory result
+contains at most six category rows and one total row. It counts current live heads and active projections
+and counts a document and its derived records as one logical item. Old sidecar schemas and invalid data
+yield an unavailable processing result while other statistics remain usable.
+
+The v3 estate door returns the aggregate snapshot only for `processing: true`. It accepts the optional
+`processing_board_items: true` from draft callers for compatibility. The estate service credential is shared
+with the installer, so the response always has an empty `items` array and `itemsTruncated: false`. The snapshot
+file never retains object identities. Logical Board totals come from the Board itself.
+
+
 ## One content directory (owner ruling E584): the deployment preflight
 
 Three processes act on the files of the CAS root: the pipeline and its worker (`CasWriter`, and the vector blobs of new
@@ -139,6 +216,9 @@ are the ones each process is given, as seen where the check runs (the host paths
   one flipped, after the plan); S2 crash/replay (a crash inside the write leaves nothing, the retry publishes once; a
   taken-over lease writes nothing); S2 100 duplicates (one job; 100 concurrent publications are one); S2 erasure (no
   keyword row, no CAS file, no raw page holding the words; refused while open and for good after); the driver end to end.
+- `tests/test_relayhall_board_ingest.py` (no database): the `relayhall_source` block (defaults, every refusal, the
+  credential never in a repr or refusal), the required live publication contract, explicit project and privacy checks,
+  resync by re-fetch, pass cadence, a source refusal logged by class, and lost-connection propagation.
 - `scripts/ingest_mutation_proof.py`: every guard above removed in turn (Python mutants on the source, SQL mutants of
   0018's functions applied to the disposable database), each red on its named tests.
 - `tests/test_preflight_content_dir.py`: the content directory preflight on real directories: the same directory under
@@ -147,7 +227,8 @@ are the ones each process is given, as seen where the check runs (the host paths
 
 ## Not in this slice
 
-- The process unit, its `Resources.required` entry and the installer wiring (N6), and DEV activation.
+- The installer wiring: `relaybrain install` writes no `relayhall_source` block, network membership or credential
+  bind yet; an operator adds them (above). The process unit and its `Resources.required` entry (N6), and DEV activation.
 - The CAS layout switch to MM-2's sharded paths (DD-1). Orphaned files are handled here: a process killed inside its
   write transaction, or a COMMIT that fails, leaves the original as a CAS file with no `rb_content.objects` row, which
   no erasure plan can name. The ingest worker's cycle starts with `CasWriter.scrub`, which removes such files (and stray
@@ -157,6 +238,5 @@ are the ones each process is given, as seen where the check runs (the host paths
   root through `reembedding.CasBlobs` (both `Pipeline` and the catch-up `Reembedding` refuse any other store): the erasure
   executor removes a plan's vector blob digests there, the scrub covers them, the vector-blob write takes the same
   per-digest lock to its COMMIT, and a failed write discards the blobs it created.
-- The KF-B3 full sweep with confirmed absence (a hard-deleted Report shows only as absence): an open item; today a
-  hard delete is noticed only when the item is fetched again.
+- Core publication and current release authorization for the versioned Board contract, plus environment qualification.
 - Ranking across the per-head and per-chunk keyword legs (section 12, search sorting).

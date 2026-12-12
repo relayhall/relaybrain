@@ -18,7 +18,7 @@ ESTATE_KEYS = {"protocol_version", "audience"}
 OWN_KEYS = {"protocol_version", "audience", "assertion", "filter"}
 ESTATE_KEYS_V2 = ESTATE_KEYS | {"stats_version"}
 OWN_KEYS_V2 = OWN_KEYS | {"stats_version"}
-ESTATE_KEYS_V3_OPT = ESTATE_KEYS_V2 | {"growth"}
+ESTATE_KEYS_V3_OPT = ESTATE_KEYS_V2 | {"growth", "processing", "processing_board_items"}
 OWN_KEYS_V3_OPT = OWN_KEYS_V2 | {"growth"}
 _GROWTH_KEYS = frozenset({"granularity", "windowDays", "compartment", "noteType", "author"})
 MAX_RESPONSE_BYTES = 262_144
@@ -999,6 +999,105 @@ def _native_own_stats_v2(source, scope, f):
     return True, _utc_iso(row["index_updated_at"]), readable, digestion
 
 
+PROCESSING_STALE_SECONDS = 60
+PROCESSING_MAX_BYTES = 16_384
+_MAX_WIRE_INTEGER = 2**53 - 1
+
+
+def _nonneg(value):
+    if type(value) is not int or not 0 <= value <= _MAX_WIRE_INTEGER:
+        raise StatsContract()
+    return value
+
+
+def _processing_time(value, *, optional=False):
+    if optional and value is None:
+        return None
+    safe = _safe_iso(value)
+    if safe is None or not _ISO_RE.fullmatch(safe):
+        raise StatsContract()
+    result = datetime.datetime.fromisoformat(safe.replace("Z", "+00:00"))
+    if result.tzinfo is None:
+        raise StatsContract()
+    return safe
+
+
+def processing_block(cas_root, deployment_id, *, now=None):
+    """Expose only operational aggregates on the shared estate channel."""
+    from .processing_status import CATEGORIES, PIPELINES, SCHEMA, default_path
+
+    path = default_path(cas_root)
+    if path is None or deployment_id is None:
+        return {"available": False, "reason": "unsupported"}
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(PROCESSING_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return {"available": False, "reason": "missing"}
+    except OSError:
+        return {"available": False, "reason": "unreadable"}
+    try:
+        if len(raw) > PROCESSING_MAX_BYTES:
+            raise StatsContract()
+        doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict) or type(doc.get("schema")) is not int or doc["schema"] != SCHEMA:
+            raise StatsContract()
+        if doc.get("deployment") != str(deployment_id) or doc.get("state") not in ("idle", "working"):
+            raise StatsContract()
+        updated = _processing_time(doc.get("updatedAt"))
+        updated_at = datetime.datetime.fromisoformat(updated.replace("Z", "+00:00"))
+        age = ((now or datetime.datetime.now(datetime.timezone.utc)) - updated_at).total_seconds()
+        if age < -PROCESSING_STALE_SECONDS:
+            raise StatsContract()
+        stale = age > PROCESSING_STALE_SECONDS
+        pipelines = []
+        raw_pipes = doc["pipelines"]
+        if not isinstance(raw_pipes, list) or len(raw_pipes) != len(PIPELINES):
+            raise StatsContract()
+        for name, pipeline in zip(PIPELINES, raw_pipes):
+            if not isinstance(pipeline, dict) or pipeline.get("name") != name:
+                raise StatsContract()
+            spi = pipeline.get("secondsPerItem")
+            if type(spi) not in (int, float) or not 0 <= spi <= _MAX_WIRE_INTEGER:
+                raise StatsContract()
+            pipelines.append({
+                "name": name,
+                **{k: _nonneg(pipeline[k]) for k in ("queued", "running", "retrying", "failed", "done",
+                                                     "completedLastHour", "etaSeconds")},
+                "secondsPerItem": round(float(spi), 2),
+                "oldestPendingAt": _processing_time(pipeline.get("oldestPendingAt"), optional=True),
+            })
+        inventory = doc["inventory"]
+        if not isinstance(inventory, dict):
+            raise StatsContract()
+        raw_categories = inventory["byCategory"]
+        if not isinstance(raw_categories, list) or len(raw_categories) > len(CATEGORIES):
+            raise StatsContract()
+        categories = []
+        seen_categories = set()
+        for category in raw_categories:
+            name = category["category"]
+            if name not in CATEGORIES or name in seen_categories:
+                raise StatsContract()
+            seen_categories.add(name)
+            categories.append({"category": name, **{k: _nonneg(category[k]) for k in ("items", "chunks", "vectors")}})
+        return {
+            "available": True,
+            "updatedAt": updated,
+            "stale": stale,
+            "state": doc["state"],
+            "pending": _nonneg(doc["pending"]),
+            "etaSeconds": _nonneg(doc["etaSeconds"]),
+            "pipelines": pipelines,
+            "inventory": {**{k: _nonneg(inventory[k]) for k in ("items", "chunks", "vectors")},
+                          "byCategory": categories},
+            "items": [],
+            "itemsTruncated": False,
+        }
+    except (StatsContract, ValueError, TypeError, KeyError, OSError, OverflowError, RecursionError):
+        return {"available": False, "reason": "invalid"}
+
+
 def _native_pg_stats_source(service):
     """The PostgreSQL source whose native store answers stats_version 2, or None.
 
@@ -1014,6 +1113,10 @@ def _native_pg_stats_source(service):
 
 def _handle_estate_v3(service, governor, r):
     growth_opts = _parse_growth_opts(r.get("growth"))
+    want_processing = r.get("processing", False)
+    want_board_items = r.get("processing_board_items", False)
+    if type(want_processing) is not bool or type(want_board_items) is not bool or (want_board_items and not want_processing):
+        raise ValueError("processing")
     source = _native_pg_stats_source(service)
     if source is not None:
         native_store, digestion = _native_estate_stats_v3(source, growth_opts)
@@ -1028,6 +1131,17 @@ def _handle_estate_v3(service, governor, r):
         "nativeStore": native_store,
         "digestion": digestion,
     }
+    if want_processing:
+        if source is None:
+            result["processing"] = {"available": False, "reason": "unsupported"}
+        else:
+            # Accept the preview request from draft clients without exposing identities to
+            # holders of the shared estate credential.
+            result["processing"] = processing_block(getattr(source, "cas", None), source.deployment.id)
+        if len(json.dumps(result, ensure_ascii=True).encode("utf-8")) > MAX_RESPONSE_BYTES:
+            result["processing"] = {"available": False, "reason": "too_large"}
+            if len(json.dumps(result, ensure_ascii=True).encode("utf-8")) > MAX_RESPONSE_BYTES:
+                del result["processing"]
     _check_safe_output(result, is_own=False)
     body_bytes = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if len(body_bytes) > MAX_RESPONSE_BYTES or len(json.dumps(result, ensure_ascii=True).encode("utf-8")) > MAX_RESPONSE_BYTES:
