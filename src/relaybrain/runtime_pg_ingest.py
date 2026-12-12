@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import signal
 import sys
 import threading
+import time
 
 from . import digester, ingest
 from .foundation.postgres.deployment_config import ConfigRefused, load_ingest_config
@@ -122,7 +124,135 @@ def build_worker(cfg, connection, *, digester_client=None, context=None, cas_bac
     worker.notes_indexer = ingest.NoteIndexWorker(
         connection, cfg.deployment.id, cas_root=cfg.cas, cas_backend=cas_backend, pipeline=pipeline,
     )
+    worker.board_ingest = build_board_ingest(cfg, connection, pipeline)
     return worker
+
+
+def build_board_ingest(cfg, connection, pipeline, *, context=None) -> ingest.IngestWorker | None:
+    """The RelayHall Reports and Tasks source (connectors/relayhall.py) under ingest.IngestWorker, when the configuration
+    has a `relayhall_source` block; None otherwise. It shares the document worker's connection, login and pipeline, so
+    its jobs ('ingest/<deployment>/...') and publications are fenced exactly like every other ingest write."""
+    source_cfg = getattr(cfg, "relayhall_source", None)
+    if source_cfg is None:
+        return None
+    if pipeline is None:
+        raise ConfigRefused("relayhall_source requires the embedding pipeline")
+    import socket
+    import ssl
+    from .connectors import relayhall
+    if context is None and source_cfg.base_url.startswith("https:"):
+        context = ssl.create_default_context(cafile=source_cfg.ca_file)
+    client = relayhall.RelayHallClient(
+        source_cfg.base_url, credential_ref=source_cfg.credential_ref, resolve_secret=source_cfg.resolve_secret,
+        context=context, plain_http_hosts=source_cfg.plain_http_hosts,
+    )
+    projects = (relayhall.AutoProjectMap(client) if source_cfg.projects == "auto"
+                else relayhall.ProjectMap([relayhall.Project(*p) for p in source_cfg.projects]))
+    policy = relayhall.Policy(shared_visibilities=source_cfg.shared_visibilities, private_markers=source_cfg.private_markers)
+    source = relayhall.RelayHallSource(client, projects, policy, kinds=source_cfg.kinds)
+    owner = ("relaybrain-pg-ingest/relayhall/%s/%d" % (socket.gethostname(), os.getpid()))[:120]
+    board = ingest.IngestWorker(connection, pipeline, source, ingest.StateFile(source_cfg.state_file), owner=owner)
+    board.poll_seconds = source_cfg.poll_seconds
+    board.batch = source_cfg.batch
+    board.next_at = 0.0
+    board.resync_seconds = source_cfg.resync_seconds
+    board.next_resync_at = 0.0
+    return board
+
+
+def run_board_ingest(worker, now: float, log=None, *, wall_clock=None) -> ingest.CycleResult | None:
+    """One Reports and Tasks pass when its cadence is due. A source or publication refusal is logged by class (never
+    the core's text or the credential) and never stops document digestion; a lost connection propagates so the daemon
+    exits EXIT_CONNECTION_LOST and is restarted.
+
+    On its own, slower cadence (and on the first pass after a start) the pass first re-enqueues every item the core
+    lists, under a marker that names the resync, so an item refused while its project Compartment was not yet active
+    (published before the lifecycle snapshot reached the store) is published once it is, without waiting for an
+    upstream edit. An unchanged item answers `unchanged` and writes nothing."""
+    board = getattr(worker, "board_ingest", None)
+    if board is None or now < board.next_at:
+        return None
+    write = log or sys.stderr.write
+    board.next_at = now + board.poll_seconds
+    resynced = 0
+    try:
+        if getattr(board, "resync_seconds", 0) and now >= getattr(board, "next_resync_at", 0.0):
+            board.next_resync_at = now + board.resync_seconds
+            stamp = (wall_clock or _utc_stamp)()
+            from .connectors import relayhall
+            listed, _ = board.source.changes({})
+            resynced = board.enqueue([relayhall.Change(c.kind, c.id, "%s#resync:%s" % (c.marker, stamp)) for c in listed])
+        result = board.cycle(limit=board.batch)
+    except Exception as error:
+        if reason_of(error) in ("connection", "closed"):
+            raise
+        reason = getattr(error, "reason", None)
+        write("relaybrain-pg-ingest: relayhall source refused this pass (%s%s)\n"
+              % (type(error).__name__, ": " + reason if isinstance(reason, str) else ""))
+        return None
+    result.enqueued += resynced
+    if result.enqueued or result.outcomes or result.failed:
+        actions = {}
+        for _, action in result.outcomes:
+            actions[action] = actions.get(action, 0) + 1
+        write("relaybrain-pg-ingest: relayhall source seen=%d enqueued=%d outcomes=%s failed=%s\n"
+              % (result.seen, result.enqueued, json.dumps(actions, sort_keys=True),
+                 json.dumps(sorted({name for _, name in result.failed}))))
+    return result
+
+
+def _utc_stamp() -> str:
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def build_processing_status(cfg, connection, worker):
+    """The processing snapshot writer (processing_status.py) beside the CAS root, or None for an S3-only store."""
+    from . import processing_status
+    path = processing_status.default_path(cfg.cas)
+    if path is None:
+        return None
+    status = processing_status.ProcessingStatus(connection, cfg.deployment.id, path)
+    board = getattr(worker, "board_ingest", None)
+    if board is not None:
+        status.board_cadence = {"batch": board.batch, "poll_seconds": board.poll_seconds}
+    return status
+
+
+_NOT_FINISHED = ("deferred", "noop", "LeaseLost")
+
+
+def finished_items(pipeline: str, result) -> int:
+    """How many items one pass of a pipeline finished (published, indexed, refused for good, or failed for now)."""
+    if result is None:
+        return 0
+    if pipeline == "board":
+        return len(getattr(result, "outcomes", ()) or ())
+    if not isinstance(result, dict):
+        return 0
+    if pipeline == "notes":
+        return int(result.get("completed") or 0)
+    outcomes = result.get("outcomes") or []
+    return sum(1 for _, o in outcomes if not (o in _NOT_FINISHED or str(o).startswith("fanout:")))
+
+
+def record_pass(status, pipeline: str, result, started: float) -> int:
+    finished = finished_items(pipeline, result)
+    if status is not None and finished:
+        status.record(pipeline, finished, time.monotonic() - started)
+    return finished
+
+
+def write_processing_status(status, *, force: bool = False, log=None) -> None:
+    """Write the snapshot when due; a refusal is logged by class and never stops the daemon (a lost connection does)."""
+    if status is None:
+        return
+    try:
+        status.write(force=force)
+    except Exception as error:
+        if reason_of(error) in ("connection", "closed"):
+            raise
+        (log or sys.stderr.write)("relaybrain-pg-ingest: processing status not written (%s)\n" % type(error).__name__)
 
 
 def run_notes_index(worker, log=None) -> dict | None:
@@ -167,9 +297,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         worker = build_worker(cfg, conn)
+        status = build_processing_status(cfg, conn, worker)
         while True:
-            run_notes_index(worker)
-            worker.cycle()
+            started = time.monotonic()
+            finished = record_pass(status, "notes", run_notes_index(worker), started)
+            started = time.monotonic()
+            finished += record_pass(status, "board", run_board_ingest(worker, started), started)
+            started = time.monotonic()
+            finished += record_pass(status, "documents", worker.cycle(), started)
+            write_processing_status(status, force=finished > 0)
             if args.once or stop.wait(cfg.poll_seconds):
                 return 0
     except CasError as error:

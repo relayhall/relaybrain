@@ -18,7 +18,7 @@ ESTATE_KEYS = {"protocol_version", "audience"}
 OWN_KEYS = {"protocol_version", "audience", "assertion", "filter"}
 ESTATE_KEYS_V2 = ESTATE_KEYS | {"stats_version"}
 OWN_KEYS_V2 = OWN_KEYS | {"stats_version"}
-ESTATE_KEYS_V3_OPT = ESTATE_KEYS_V2 | {"growth"}
+ESTATE_KEYS_V3_OPT = ESTATE_KEYS_V2 | {"growth", "processing"}
 OWN_KEYS_V3_OPT = OWN_KEYS_V2 | {"growth"}
 _GROWTH_KEYS = frozenset({"granularity", "windowDays", "compartment", "noteType", "author"})
 MAX_RESPONSE_BYTES = 262_144
@@ -999,6 +999,94 @@ def _native_own_stats_v2(source, scope, f):
     return True, _utc_iso(row["index_updated_at"]), readable, digestion
 
 
+PROCESSING_STALE_SECONDS = 60
+PROCESSING_MAX_BYTES = 262_144
+_PROCESSING_KINDS = frozenset({"report", "task", "note", "document"})
+_PROCESSING_PIPELINES = ("board", "notes", "documents")
+_PROCESSING_ID = re.compile(r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$")
+_PROCESSING_CATEGORY = re.compile(r"^relay(?:hall|brain):[a-z-]{1,40}$")
+
+
+def _nonneg(value):
+    if type(value) is not int or value < 0 or value > 2**53:
+        raise StatsContract()
+    return value
+
+
+def processing_block(cas_root, *, now=None):
+    """The ingest daemon's processing snapshot (processing_status.py) for the estate view, shaped field by field: counts,
+    timings, categories and item identities (a RelayHall id or a 32-hex store id), never a title, path or content.
+    `available: false` with a reason when there is no snapshot or it does not validate; `stale: true` when the daemon
+    has not written it for PROCESSING_STALE_SECONDS (the daemon is down or stuck)."""
+    from .processing_status import default_path
+    path = default_path(cas_root) if cas_root is not None else None
+    if path is None:
+        return {"available": False, "reason": "unsupported"}
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(PROCESSING_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return {"available": False, "reason": "missing"}
+    except OSError:
+        return {"available": False, "reason": "unreadable"}
+    try:
+        if len(raw) > PROCESSING_MAX_BYTES:
+            raise StatsContract()
+        doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict) or doc.get("schema") != 1 or doc.get("state") not in ("idle", "working"):
+            raise StatsContract()
+        updated = _safe_iso(doc.get("updatedAt"))
+        if updated is None:
+            raise StatsContract()
+        updated_at = datetime.datetime.fromisoformat(updated.replace("Z", "+00:00"))
+        age = ((now or datetime.datetime.now(datetime.timezone.utc)) - updated_at).total_seconds()
+        pipelines = []
+        raw_pipes = {p.get("name"): p for p in doc.get("pipelines") or [] if isinstance(p, dict)}
+        for name in _PROCESSING_PIPELINES:
+            p = raw_pipes.get(name) or {}
+            spi = p.get("secondsPerItem", 0)
+            if type(spi) not in (int, float) or not math.isfinite(spi) or spi < 0:
+                raise StatsContract()
+            pipelines.append({
+                "name": name,
+                **{k: _nonneg(p.get(k, 0)) for k in ("queued", "running", "retrying", "failed", "done",
+                                                      "completedLastHour", "etaSeconds")},
+                "secondsPerItem": round(float(spi), 2),
+                "oldestPendingAt": _safe_iso(p.get("oldestPendingAt")) if p.get("oldestPendingAt") else None,
+            })
+        inv = doc.get("inventory") if isinstance(doc.get("inventory"), dict) else {}
+        categories = []
+        for c in inv.get("byCategory") or []:
+            if not isinstance(c, dict) or not isinstance(c.get("category"), str) or \
+                    not _PROCESSING_CATEGORY.match(c["category"]):
+                raise StatsContract()
+            categories.append({"category": c["category"], "items": _nonneg(c.get("items", 0)),
+                               "chunks": _nonneg(c.get("chunks", 0)), "vectors": _nonneg(c.get("vectors", 0))})
+        items = []
+        for it in (doc.get("items") or [])[:200]:
+            if not isinstance(it, dict) or it.get("kind") not in _PROCESSING_KINDS or \
+                    not isinstance(it.get("id"), str) or not _PROCESSING_ID.match(it["id"]):
+                raise StatsContract()
+            items.append({"kind": it["kind"], "id": it["id"], "version": _nonneg(it.get("version", 0)),
+                          "updatedAt": _safe_iso(it.get("updatedAt")) if it.get("updatedAt") else None,
+                          "chunks": _nonneg(it.get("chunks", 0)), "vectors": _nonneg(it.get("vectors", 0))})
+        return {
+            "available": True,
+            "updatedAt": updated,
+            "stale": age > PROCESSING_STALE_SECONDS,
+            "state": doc["state"],
+            "pending": _nonneg(doc.get("pending", 0)),
+            "etaSeconds": _nonneg(doc.get("etaSeconds", 0)),
+            "pipelines": pipelines,
+            "inventory": {"items": _nonneg(inv.get("items", 0)), "chunks": _nonneg(inv.get("chunks", 0)),
+                          "vectors": _nonneg(inv.get("vectors", 0)), "byCategory": categories},
+            "items": items,
+            "itemsTruncated": doc.get("itemsTruncated") is True,
+        }
+    except (StatsContract, ValueError, TypeError, UnicodeDecodeError):
+        return {"available": False, "reason": "invalid"}
+
+
 def _native_pg_stats_source(service):
     """The PostgreSQL source whose native store answers stats_version 2, or None.
 
@@ -1014,6 +1102,9 @@ def _native_pg_stats_source(service):
 
 def _handle_estate_v3(service, governor, r):
     growth_opts = _parse_growth_opts(r.get("growth"))
+    want_processing = r.get("processing", False)
+    if type(want_processing) is not bool:
+        raise ValueError("processing")
     source = _native_pg_stats_source(service)
     if source is not None:
         native_store, digestion = _native_estate_stats_v3(source, growth_opts)
@@ -1028,6 +1119,8 @@ def _handle_estate_v3(service, governor, r):
         "nativeStore": native_store,
         "digestion": digestion,
     }
+    if want_processing:
+        result["processing"] = processing_block(getattr(source, "cas", None) if source is not None else None)
     _check_safe_output(result, is_own=False)
     body_bytes = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if len(body_bytes) > MAX_RESPONSE_BYTES or len(json.dumps(result, ensure_ascii=True).encode("utf-8")) > MAX_RESPONSE_BYTES:

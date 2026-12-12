@@ -56,6 +56,15 @@ class Transport(Base):
         for base in ("http://127.0.0.1:3001", "http://[::1]:3001", "http://localhost:3001", "https://core.example.test/api"):
             self.assertTrue(rh.check_base(base))
 
+    def test_plain_http_to_an_operator_named_host_only(self):
+        self.assertEqual(rh.check_base("http://relayhall-backend:3001/", ("relayhall-backend",)), "http://relayhall-backend:3001")
+        self.assertEqual(rh.check_base("http://RelayHall-Backend:3001", ("relayhall-backend",)), "http://RelayHall-Backend:3001")
+        for base in ("http://relayhall-backend.evil.test:3001", "http://other:3001", "http://10.0.0.1/api"):
+            with self.subTest(base=base), self.assertRaises(rh.ConnectorError):
+                rh.check_base(base, ("relayhall-backend",))
+        with self.assertRaises(rh.ConnectorError):
+            rh.check_base("http://relayhall-backend:3001")
+
     def test_the_credential_is_a_secret_ref_sent_as_bearer_and_never_in_an_error(self):
         with self.assertRaises(rh.ConnectorError):
             rh.RelayHallClient(self.core.base, credential_ref=TOKEN, resolve_secret=lambda r: TOKEN)

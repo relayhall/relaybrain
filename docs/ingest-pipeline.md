@@ -110,6 +110,58 @@ moves only after the enqueue committed), `work` (claims only `ingest/<deployment
 under the job's fence; a refusal that will not change completes the job without a write; anything else fails it with
 bounded backoff). The queue holds no content, so nothing an erasure must find waits in it.
 
+## Running the source in the ingest daemon (`relayhall_source`)
+
+`relaybrain-pg-ingest` runs the Reports and Tasks source beside document digestion and note indexing when
+`config/ingest.json` has a `relayhall_source` block (`foundation/postgres/deployment_config.py`,
+`runtime_pg_ingest.build_board_ingest`). It shares the daemon's connection, `relaybrain_ingest` login and S2 pipeline, so
+the block requires the `embedding` block. Each pass (`IngestWorker.cycle`) runs on its own cadence: a source or
+publication refusal is logged by class only (never the core's text or the credential) and is retried on the next pass;
+it never stops document digestion. A lost database connection still ends the daemon (exit 4) so it is restarted.
+
+```json
+"relayhall_source": {
+  "base_url": "http://relayhall-backend:3001",
+  "plain_http_hosts": ["relayhall-backend"],
+  "credential_ref": "secret-ref:relayhall/board-ingest",
+  "secret_files": {"secret-ref:relayhall/board-ingest": "/var/lib/relaybrain/secrets/relayhall-board-ingest.pw"},
+  "projects": "auto",
+  "shared_visibilities": ["default"],
+  "private_markers": [],
+  "kinds": ["relayhall-report", "relayhall-task"],
+  "state_file": "/var/lib/relaybrain/relayhall-ingest-state.json",
+  "poll_seconds": 60,
+  "batch": 10,
+  "resync_seconds": 21600
+}
+```
+
+- `base_url` is the core API root (the backend itself serves `/reports` and `/tasks`; behind the dashboard's proxy it
+  is `https://<host>/api`). It must be https, or plain http to a loopback host or to a host listed in
+  `plain_http_hosts`: name only a host reachable on the deployment's own network, such as the core's compose service.
+- The credential is the connector's own (`reports:read`, `tasks:read`, and `projects:read` for `"auto"` projects only):
+  register a Connector in the core, issue it a credential with those scopes, and write it to a file owned by the
+  ingest user with mode 0600. It is read at each request and never logged.
+- `projects` is the operator's project map. `"auto"` (`connectors.relayhall.AutoProjectMap`) maps every project the
+  credential can list (GET /projects, refreshed before every poll) to the project Compartment whose stable_id is the
+  project id, the core lifecycle exporter's naming, so a new project needs no configuration change; an explicit list
+  of `{id, name, compartment}` names them one by one. A core project with no entry is withheld (a `withdrawn`
+  tombstone), and so is
+  a Report whose visibility is not in `shared_visibilities` (default `["default"]`). Adding `private` publishes the
+  project's private Reports into the project Compartment, whose readers the lifecycle snapshot decides: add it only when
+  the core's own readers of the project's private Reports (project grants, owners, administrators) are that audience.
+- `state_file` holds the watermarks (written atomically); its directory must exist and be writable by the ingest user.
+  Losing it costs one full re-poll, which enqueues nothing new.
+- `poll_seconds` (5 to 86,400, default 60) is the pass cadence; `batch` (1 to 100, default 10) caps the jobs one pass
+  publishes.
+- `resync_seconds` (600 to 604,800, default 21,600; 0 turns it off): on the first pass after a start and then on this
+  cadence, every item the core lists is enqueued again under a marker naming the resync. An item refused while its
+  project Compartment was not yet active in the store (a project and its Tasks created together, before the lifecycle
+  snapshot arrived) is then published without waiting for an upstream edit; an unchanged item answers `unchanged`.
+- In `solo-compose` the ingest container sits on the internal network only, so it must also join the core network and
+  mount the credential file. The core's descriptor must list `relayhall:report` and `relayhall:task` in its categories,
+  or the core drops the results (`invalidResults`).
+
 ## One content directory (owner ruling E584): the deployment preflight
 
 Three processes act on the files of the CAS root: the pipeline and its worker (`CasWriter`, and the vector blobs of new
@@ -139,6 +191,10 @@ are the ones each process is given, as seen where the check runs (the host paths
   one flipped, after the plan); S2 crash/replay (a crash inside the write leaves nothing, the retry publishes once; a
   taken-over lease writes nothing); S2 100 duplicates (one job; 100 concurrent publications are one); S2 erasure (no
   keyword row, no CAS file, no raw page holding the words; refused while open and for good after); the driver end to end.
+- `tests/test_relayhall_board_ingest.py` (no database): the `relayhall_source` block (defaults, every refusal, the
+  credential never in a repr or refusal), the board worker the runtime builds from it, the `"auto"` project map
+  (compartment by project id, ambiguous names dropped, refresh before the listings), and the pass: its cadence, the
+  resync, a source refusal logged by class without stopping the daemon, a lost connection propagated.
 - `scripts/ingest_mutation_proof.py`: every guard above removed in turn (Python mutants on the source, SQL mutants of
   0018's functions applied to the disposable database), each red on its named tests.
 - `tests/test_preflight_content_dir.py`: the content directory preflight on real directories: the same directory under
@@ -147,7 +203,8 @@ are the ones each process is given, as seen where the check runs (the host paths
 
 ## Not in this slice
 
-- The process unit, its `Resources.required` entry and the installer wiring (N6), and DEV activation.
+- The installer wiring: `relaybrain install` writes no `relayhall_source` block, network membership or credential
+  bind yet; an operator adds them (above). The process unit and its `Resources.required` entry (N6), and DEV activation.
 - The CAS layout switch to MM-2's sharded paths (DD-1). Orphaned files are handled here: a process killed inside its
   write transaction, or a COMMIT that fails, leaves the original as a CAS file with no `rb_content.objects` row, which
   no erasure plan can name. The ingest worker's cycle starts with `CasWriter.scrub`, which removes such files (and stray
