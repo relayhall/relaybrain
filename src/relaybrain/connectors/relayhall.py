@@ -69,16 +69,19 @@ def _loopback(host: str) -> bool:
         return False
 
 
-def check_base(base_url: object) -> str:
-    """The API base: https, or http to a loopback host; no query, fragment or credentials in it."""
+def check_base(base_url: object, plain_http_hosts=()) -> str:
+    """The API base: https, or http to a loopback host or to a host the operator named in `plain_http_hosts` (a
+    container-private name such as the core's compose service, reachable only on the deployment's own network); no
+    query, fragment or credentials in it."""
     if not isinstance(base_url, str) or len(base_url) > 512:
         raise ConnectorError('base url')
     parts = urllib.parse.urlsplit(base_url)
     if parts.scheme not in ('https', 'http') or not parts.hostname or parts.query or parts.fragment or parts.username \
             or parts.password:
         raise ConnectorError('base url')
-    if parts.scheme == 'http' and not _loopback(parts.hostname):
-        raise ConnectorError('plain http only to a loopback host')
+    allowed = {h.lower() for h in plain_http_hosts if isinstance(h, str) and h}
+    if parts.scheme == 'http' and not _loopback(parts.hostname) and parts.hostname.lower() not in allowed:
+        raise ConnectorError('plain http only to a loopback or operator-named host')
     return base_url.rstrip('/')
 
 
@@ -86,8 +89,9 @@ class RelayHallClient:
     """GET-only JSON client of the core API under the connector's own credential."""
 
     def __init__(self, base_url: str, *, credential_ref: str, resolve_secret: Callable[[str], str], context=None,
-                 timeout: float = 10.0, pause: float = PAUSE, sleep=time.sleep, clock=time.monotonic):
-        self.base = check_base(base_url)
+                 timeout: float = 10.0, pause: float = PAUSE, sleep=time.sleep, clock=time.monotonic,
+                 plain_http_hosts=()):
+        self.base = check_base(base_url, plain_http_hosts)
         if not isinstance(credential_ref, str) or not credential_ref.startswith('secret-ref:'):
             raise ConnectorError('credential reference')
         self.credential_ref = credential_ref
@@ -180,6 +184,36 @@ class ProjectMap:
         return cls([Project(r.get('id'), r.get('name'), r.get('compartment')) if isinstance(r, dict) else None for r in rows])
 
 
+class AutoProjectMap:
+    """Every core project the connector's credential can read (`projects:read`), each mapped to the project Compartment
+    whose stable_id is the project's id: the naming of the core's own lifecycle exporter, so a project created later is
+    picked up without editing the configuration. Refreshed before every poll from GET /projects (archived projects are
+    not listed, so their items become withdrawn tombstones and leave search). Fail closed both ways: a project whose
+    Compartment is not active in the store is Withheld by publication, and two projects sharing one name drop that name
+    (Tasks carry only the name), so their Tasks are withdrawn rather than published into the wrong Compartment."""
+
+    def __init__(self, client: 'RelayHallClient'):
+        self.client = client
+        self.by_id, self.by_name = {}, {}
+
+    def refresh(self) -> None:
+        status, payload = self.client.get('/projects')
+        if status != 200 or not isinstance(payload, dict) or not isinstance(payload.get('projects'), list):
+            raise ConnectorError('projects listing')
+        by_id, names = {}, {}
+        for row in payload['projects']:
+            if not isinstance(row, dict):
+                continue
+            project_id, name = _id(row.get('id')), row.get('name')
+            if not isinstance(name, str) or not 0 < len(name) <= 256:
+                continue
+            project = Project(project_id, name, project_id)
+            by_id[project_id] = project
+            names.setdefault(name, []).append(project)
+        self.by_id = by_id
+        self.by_name = {name: found[0] for name, found in names.items() if len(found) == 1}
+
+
 @dataclass(frozen=True)
 class Policy:
     shared_visibilities: tuple = SHARED_VISIBILITIES
@@ -243,7 +277,9 @@ def render_task(row: dict) -> str:
         for s in subtasks:
             mark = 'x' if s.get('status') == 'completed' or s.get('completed') is True else ' '
             text += '- [%s] %s (%s)\n' % (mark, str(s.get('text') or '').replace('\n', ' '), s.get('status') or 'empty')
-    criteria = [c for c in row.get('successCriteria') or [] if isinstance(c, str)]
+    # The core calls these `definitionOfDone` since the Task contract renamed them; older cores send `successCriteria`.
+    raw = row.get('successCriteria') or row.get('definitionOfDone') or []
+    criteria = [raw] if isinstance(raw, str) else [c for c in raw if isinstance(c, str)] if isinstance(raw, list) else []
     if criteria:
         text += '\n## Success criteria\n\n' + ''.join('- %s\n' % c.replace('\n', ' ') for c in criteria)
     return text
@@ -377,7 +413,11 @@ class RelayHallSource:
         return ordered, (_iso(newest) if newest is not None else watermark)
 
     def changes(self, state: dict):
-        """(changes, new state) for every configured kind; `state` maps kind -> watermark (or is empty)."""
+        """(changes, new state) for every configured kind; `state` maps kind -> watermark (or is empty). A project map
+        that refreshes itself (AutoProjectMap) is refreshed first, so this poll's fetches see the core's projects now."""
+        refresh = getattr(self.projects, 'refresh', None)
+        if refresh is not None:
+            refresh()
         state = dict(state or {})
         out = []
         for kind in self.kinds:

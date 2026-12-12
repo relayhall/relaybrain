@@ -646,6 +646,88 @@ def _embedding_config(value):
     return EmbeddingConfig(model,tuple(pairs),ca)
 
 @dataclass(frozen=True,repr=False)
+class RelayHallSourceConfig:
+    """The built-in Reports and Tasks source (connectors/relayhall.py) the ingest worker polls: the core's API base,
+    its own read credential (a secret reference and the file that holds it), the operator's project map and policy,
+    the watermark file and the polling cadence. Secrets are read from their files at use, never kept here."""
+    base_url: str
+    credential_ref: str
+    secret_files: tuple
+    projects: object
+    kinds: tuple
+    shared_visibilities: tuple
+    private_markers: tuple
+    plain_http_hosts: tuple
+    ca_file: str|None
+    state_file: str
+    poll_seconds: float
+    batch: int
+    resync_seconds: int=21600
+    def __repr__(self):return "RelayHallSourceConfig(base_url="+self.base_url+")"
+    def resolve_secret(self,ref):
+        for name,path in self.secret_files:
+            if name==ref:return read_password_file(path,"relayhall_source.secret_files")
+        raise ConfigRefused("relayhall_source.secret_files has no file for the credential reference")
+
+_HOST=r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*"
+
+def _text_list(value,name,maximum_items,pattern,default):
+    if value is None:return tuple(default)
+    _require(type(value) is list and len(value)<=maximum_items,name)
+    for item in value:_text(item,name+" item",253,pattern)
+    _require(len(set(value))==len(value),name+" duplicate")
+    return tuple(value)
+
+def _relayhall_source_config(value):
+    if value is None:return None
+    from ...connectors import relayhall as connector
+    d=_object(value,"relayhall_source",("base_url","credential_ref","secret_files","projects","state_file"),
+        ("kinds","shared_visibilities","private_markers","plain_http_hosts","ca_file","poll_seconds","batch","resync_seconds"))
+    hosts=_text_list(d.get("plain_http_hosts"),"relayhall_source.plain_http_hosts",8,_HOST,())
+    base=_text(d["base_url"],"relayhall_source.base_url",512)
+    try:connector.check_base(base,hosts)
+    except connector.ConnectorError as error:raise ConfigRefused("relayhall_source.base_url: "+error.reason) from None
+    ref=_text(d["credential_ref"],"relayhall_source.credential_ref",256,r"secret-ref:[A-Za-z0-9][A-Za-z0-9_./-]{0,244}")
+    files=d["secret_files"]
+    _require(type(files) is dict and 1<=len(files)<=4 and ref in files,"relayhall_source.secret_files must name the credential reference")
+    pairs=[]
+    for name in sorted(files):
+        _text(name,"relayhall_source.secret_files key",256,r"secret-ref:[A-Za-z0-9][A-Za-z0-9_./-]{0,244}")
+        path=_path(files[name],"relayhall_source.secret_files value")
+        read_password_file(path,"relayhall_source.secret_files")      # readable and well-formed now; read again at use
+        pairs.append((name,path))
+    rows=d["projects"]
+    if rows=="auto":
+        projects="auto"
+    else:
+        _require(type(rows) is list and 1<=len(rows)<=256,"relayhall_source.projects must be \"auto\" or a list")
+        projects=[]
+        for row in rows:
+            p=_object(row,"relayhall_source.projects item",("id","name","compartment"))
+            projects.append((_uuid(p["id"],"relayhall_source.projects id"),_text(p["name"],"relayhall_source.projects name",256),
+                _text(p["compartment"],"relayhall_source.projects compartment",256)))
+        try:connector.ProjectMap([connector.Project(*p) for p in projects])
+        except ValueError as error:raise ConfigRefused("relayhall_source."+str(error)) from None
+        projects=tuple(projects)
+    kinds=_text_list(d.get("kinds"),"relayhall_source.kinds",2,"relayhall-(report|task)",(connector.REPORT_KIND,connector.TASK_KIND))
+    _require(len(kinds)>=1,"relayhall_source.kinds")
+    visibilities=_text_list(d.get("shared_visibilities"),"relayhall_source.shared_visibilities",8,"[a-z0-9_-]{1,32}",
+        connector.SHARED_VISIBILITIES)
+    _require(len(visibilities)>=1,"relayhall_source.shared_visibilities")
+    markers=_text_list(d.get("private_markers"),"relayhall_source.private_markers",64,r"[^\x00-\x1f]{1,128}",())
+    ca=d.get("ca_file")
+    if ca is not None:
+        ca=_path(ca,"relayhall_source.ca_file");_require(os.path.isfile(ca),"relayhall_source.ca_file")
+    state=_path(d["state_file"],"relayhall_source.state_file")
+    _require(os.path.isdir(os.path.dirname(state)),"relayhall_source.state_file directory")
+    poll=_number(d.get("poll_seconds",60),"relayhall_source.poll_seconds",5,86400)
+    batch=_int(d.get("batch",10),"relayhall_source.batch",1,100)
+    resync=d.get("resync_seconds",21600)
+    _require(resync==0 or (type(resync) is int and 600<=resync<=604800),"relayhall_source.resync_seconds (0, or 600 to 604800)")
+    return RelayHallSourceConfig(base.rstrip("/"),ref,tuple(pairs),projects,kinds,visibilities,markers,hosts,ca,state,
+        float(poll),batch,resync)
+
+@dataclass(frozen=True,repr=False)
 class IngestConfig:
     deployment: object
     database: Database
@@ -658,13 +740,14 @@ class IngestConfig:
     documents: DocumentsConfig=DocumentsConfig()
     embedding: EmbeddingConfig|None=None
     s3: object=None
+    relayhall_source: RelayHallSourceConfig|None=None
     def __repr__(self):return "IngestConfig(deployment="+self.deployment.id+")"
     @property
     def conninfo(self):return conninfo(self.database,self.user,self.password,"relaybrain-pg-ingest")
 
 def load_ingest_config(path):
     d=_object(_load_document(path),"config",("schema_version","deployment","database","login","digester"),
-        ("cas","s3","poll_seconds","documents","embedding"))
+        ("cas","s3","poll_seconds","documents","embedding","relayhall_source"))
     deployment,_=_deployment(d["deployment"],False)
     database=_database(d["database"])
     user,password=_login(d["login"],"login")
@@ -680,4 +763,8 @@ def load_ingest_config(path):
     poll=_number(d.get("poll_seconds",2.0),"poll_seconds",0.05,3600)
     documents=_documents_config(d.get("documents"))
     embedding=_embedding_config(d.get("embedding"))
-    return IngestConfig(deployment,database,user,password,cas,digester_socket,digester_uid,poll,documents,embedding,s3)
+    source=_relayhall_source_config(d.get("relayhall_source"))
+    # The source publishes through the S2 pipeline, which is built from the embedding block (templates, provider
+    # secrets, CA); without it there is no pipeline to publish into.
+    _require(source is None or embedding is not None,"relayhall_source requires the embedding block")
+    return IngestConfig(deployment,database,user,password,cas,digester_socket,digester_uid,poll,documents,embedding,s3,source)
