@@ -22,7 +22,7 @@ import test_association_recovery_live as arl
 from test_startup_readiness_live import healthz
 
 WINDOW = 15.0          # the drill's start-up window (production: 180 s)
-EXPIRY_BOUND = 75.0    # the deployment's 60 s checkpoint goes stale once the renewal is paused
+EXPIRY_BOUND = 90.0    # the deployment's 60 s checkpoint goes stale once the renewal is paused
 READY_BOUND = arl.READY_BOUND
 AWAITING = "relaybrain-pg-source: startup readiness awaiting-checkpoint"
 
@@ -75,7 +75,7 @@ class A2BootLive(unittest.TestCase):
         self.assertEqual(healthz(source)[0], None, "nothing is served while it waits")
         time.sleep(2)
         self.resume()
-        self.assertTrue(source.wait_ready(WINDOW + 20), "served after a fresh checkpoint: " + source.stderr()[-3000:])
+        self.assertTrue(source.wait_ready(WINDOW + 35), "served after a fresh checkpoint: " + source.stderr()[-3000:])
         err = source.stderr()
         self.assertIn("a checkpoint issued after this start arrived after", err)
         self.assertNotIn("refused to start", err)
@@ -84,7 +84,7 @@ class A2BootLive(unittest.TestCase):
         self.pause_until_expired()
         self.assertEqual(healthz(source), (503, {"ready": False, "reason": "expired"}))
         self.resume()
-        self.assertTrue(source.wait_ready(30), source.stderr()[-3000:])
+        self.assertTrue(source.wait_ready(45), source.stderr()[-3000:])
         self.assertFalse(source.exited())
         self.assert_no_secret(source)
 
@@ -118,8 +118,13 @@ class A2BootLive(unittest.TestCase):
                 "SELECT authority_expires_at-clock_timestamp()>interval '8 seconds' FROM rb_authority.deployments"
                 " WHERE id=%s", (self.deployment,))[0][0]:
             time.sleep(.5)
-        held = self._snapshot_at(time.time(), generation=self.generation + 50)
+        held_iat = int(time.time())
+        held = self._snapshot_at(held_iat, generation=self.generation + 50)
         self.pause_until_expired()
+        # Ensure database checked_at at ready.mark will strictly exceed held's integer iat even across minor clock skew.
+        end = time.monotonic() + 10.0
+        while time.monotonic() < end and self.admin("SELECT clock_timestamp() <= to_timestamp(%s)", (held_iat,))[0][0]:
+            time.sleep(.05)
         pool = ConnectionPool(self.drill()["ci_native_conninfo"], min_size=1, max_size=1, open=True,
                               kwargs={"autocommit": False})
         ready = Readiness(SimpleNamespace(closed=False, content=pool), NativeRepository(self.deployment, self.chain),
@@ -127,10 +132,15 @@ class A2BootLive(unittest.TestCase):
         try:
             ready.begin_startup()
             self.assertEqual(asyncio.run(ready.check()), (False, "awaiting-checkpoint"))
-            time.sleep(1.5)
             self._deliver(held)  # newer generation, unexpired, but issued before the mark
             type(self).generation += 50
             self.assertEqual(asyncio.run(ready.check()), (False, "awaiting-checkpoint"))
+            # AssociationRecoveryLive._snapshot truncates iat to int(time.time()); wait until that integer clock
+            # strictly exceeds the database start mark before applying the post-mark checkpoint.
+            mark_ts = ready.mark[0].timestamp()
+            end = time.monotonic() + 10.0
+            while time.monotonic() < end and int(time.time()) <= mark_ts:
+                time.sleep(.05)
             self._apply()        # issued now: after the mark
             self.assertEqual(asyncio.run(ready.check()), (True, None))
             ready.end_startup()

@@ -40,4 +40,6 @@ Database image (deployment/sbom/sbom.pgvector.json): pgvector/pgvector:0.8.7-pg1
 
 Gateway image (deployment/sbom/sbom.gateway.json): nginx:1.27-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591 (nginx 1.27.4 on Alpine Linux 3.21.3; BSD-2-Clause). Shipped as images/gateway.tar in the air-gapped bundle.
 
+CodeMap Qdrant image (deployment/sbom/sbom.codemap-qdrant.json): qdrant/qdrant:v1.18.3@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286 (Qdrant v1.18.3 on Debian GNU/Linux 13; Apache-2.0).
+
 Base layers: every shipped image is redistributed whole, so its full installed-package list, base layer included, is in deployment/sbom/packages.<image>.json and the base-layer statement (licence texts inside the image, pinned base digest, where the source of each package is obtained) is in docs/source-offer.md section 6. The ffmpeg source offer (GPL-2.0-or-later, separate-process exception) is in docs/source-offer.md section 5.

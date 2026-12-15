@@ -44,6 +44,8 @@ and main exits 4 so that the service manager restarts the process; if shutdown
 does not finish within FATAL_EXIT_GRACE seconds the process exits 4 at once.
 """
 import asyncio
+import dataclasses
+import json
 import os
 import sys
 import threading
@@ -368,6 +370,28 @@ def serve(app,host,port,service=None):
     except KeyboardInterrupt:pass
     if not server.started and (service is None or service.fatal is None):sys.exit(3)
 
+def apply_sibling_ingest_categories(config, api_config_path):
+    """Ensure API categories include categories required by sibling ingest.json (e.g. relayhall_source)."""
+    ingest_sibling = Path(api_config_path).with_name("ingest.json")
+    if not (ingest_sibling.is_file() and not ingest_sibling.is_symlink()):
+        return config
+    try:
+        ingest_doc = json.loads(ingest_sibling.read_text(encoding="utf-8"))
+    except Exception:
+        return config
+    if not (isinstance(ingest_doc, dict) and isinstance(ingest_doc.get("relayhall_source"), dict)):
+        return config
+    from .foundation.postgres.notes import derive_api_categories
+    derived = tuple(derive_api_categories(
+        config.categories,
+        ingest_cfg=ingest_doc,
+        codemap_enabled=bool(getattr(config, "codemap", None) and config.codemap.get("enabled")),
+    ))
+    if derived != config.categories:
+        return dataclasses.replace(config, categories=derived)
+    return config
+
+
 def main(argv=None):
     import argparse
     parser=argparse.ArgumentParser(description="RelayBrain PostgreSQL native API (private, unqualified)")
@@ -383,6 +407,7 @@ def main(argv=None):
     try:config=load_api_config(args.config)
     except ConfigRefused as error:
         sys.stderr.write("relaybrain-pg-source refused configuration: "+str(error)+chr(10));sys.exit(3)
+    config=apply_sibling_ingest_categories(config, args.config)
     service=Service(config);code=0
     try:
         app=service.build()

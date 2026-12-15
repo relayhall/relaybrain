@@ -260,11 +260,11 @@ class NativeTargetLive(gf.GovernorWorld, unittest.TestCase):
             self.assertEqual(ledger, 0)     # a mutant is applied as plain SQL and has no ledger row
             return
         self.assertEqual(ledger, 1)
-        top = 23 if os.environ.get(BASIS_MUTANT_ENV) else 37     # a 0024 mutant stops the runner at 23 (plain SQL above it)
+        top = 23 if os.environ.get(BASIS_MUTANT_ENV) else 40     # a 0024 mutant stops the runner at 23 (plain SQL above it)
         self.assertEqual((self.db.upgraded["applied"], self.db.upgraded["previous"], self.db.upgraded["version"]),
                          (["0019_governor.sql", "0020_note_neighbourhood.sql", "0021_proposal_byte_length.sql", "0022_documents.sql",
                            "0023_documents_ingest_door.sql", "0024_governor_basis_kind.sql",
-                           "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"][:top - 18], 18, top))
+                           "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql", "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql", "0038_e1516_ocr_vision_settings.sql", "0039_notes_connectivity_list.sql", "0040_vector_search_hnsw_stability.sql"][:top - 18], 18, top))
         self.assertEqual(self.db.verified, {"version": top, "verified": True})
 
     def test_propose_preview_commit_writes_one_note_through_the_door_and_reads_it_back(self):

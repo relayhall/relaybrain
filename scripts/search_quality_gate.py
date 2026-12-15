@@ -260,18 +260,25 @@ def read_token(path):
     return token
 
 
+def _coverage_contains(entries, source):
+    return any(
+        entry == source or (isinstance(entry, dict) and (entry.get("id") == source or entry.get("sourceId") == source))
+        for entry in (entries or ())
+    )
+
+
 def coverage_status(answer, source):
     cov = answer.get("coverage") if isinstance(answer, dict) else None
     if not isinstance(cov, dict):
         return "invalid"
     for key, status in (("timedOut", "timed_out"), ("unavailable", "unavailable"),
-                        ("refusedBySource", "refused_by_source"), ("invalidResults", "invalid")):
-        if source in (cov.get(key) or ()):
+                        ("refusedBySource", "refused_by_source"), ("refusedByPolicy", "refused_by_policy"),
+                        ("invalidResults", "invalid")):
+        if _coverage_contains(cov.get(key), source):
             return status
-    if source not in (cov.get("answered") or ()):
+    if not _coverage_contains(cov.get("answered"), source):
         return "not_answered"
-    partial = cov.get("partialSources") or ()
-    if source in partial or any(isinstance(p, dict) and p.get("sourceId") == source for p in partial):
+    if _coverage_contains(cov.get("partialSources"), source) or _coverage_contains(cov.get("truncatedResults"), source):
         return "partial"
     return "answered"
 

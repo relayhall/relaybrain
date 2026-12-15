@@ -2,7 +2,7 @@
 import hashlib,json,re,urllib.parse
 class Invalid(ValueError):pass
 IDENTITY=('provider_id','adapter_version','endpoint_identity','model_id','model_revision','dimensions','metric','tokenizer','tokenizer_version','normalization','input_template_version')
-KINDS=('embedding','asr','ocr')
+KINDS=('embedding','asr','ocr','vision')
 FIELDS=set(IDENTITY)|{'schema_version','secret_ref','max_input_tokens','batch_size','concurrency','timeout_ms','retry_budget','egress_policy','activation'}
 def validate_kind(kind):
  if type(kind)is not str or kind not in KINDS:raise Invalid('invalid provider kind')

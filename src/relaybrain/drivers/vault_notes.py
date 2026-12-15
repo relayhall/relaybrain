@@ -101,6 +101,7 @@ TOPIC_HUB = "Topic hub"
 NOT_AVAILABLE_YET = "not_available_yet"
 K1_NODE_KEYS = ("aliases", "relayhall_project", "clawboard_project", "tombstoned", "retracted")
 LIST_ORDERS = ("title", "path")
+CONNECTIVITIES = ("all", "unlinked", "linked")
 GROUPS = ("compartment", "category", "moc")
 MAX_CLUSTERS = 60
 MAX_CLUSTER_EDGES = 240
@@ -999,16 +1000,28 @@ class VaultNotes:
         return entry_cid, entry_project, has_custom_ic
 
     # ---- confirm (one broker read, plus a probe for a document path) ---------------------------------------------
-    def confirm(self, path, scope, f, budget, expect=None):
+    def _read_note(self, ref, scope, deadline, *, cache=True):
+        if cache:
+            return self.driver.read_note(ref, scope, deadline)
+        try:
+            return self.driver.read_note(ref, scope, deadline, cache=False)
+        except TypeError as exc:
+            if "cache" not in str(exc):
+                raise
+            return self.driver.read_note(ref, scope, deadline)
+
+    def confirm(self, path, scope, f, budget, expect=None, *, cache=True, curator_index=None, curator_full=False):
         """Re-read `path` under current authority. The driver item, or None when refused (403/404, a compartment other
         than the index's, retracted now, over the read bound, past the deadline). The cause is recorded in `budget` as
         its contract reason (the mapping above COMPLETE)."""
         try:
             budget.note()
-            item, _meta, _text = self.driver.read_note(fabric.note_ref(path), scope, budget.deadline)
+            item, _meta, text = self._read_note(fabric.note_ref(path), scope, budget.deadline, cache=cache)
             if expect is not None and item["compartment"] != expect:
                 return budget.refused(INGEST_STALE)
             if not admits(scope, _Row(item["compartment"], item["owner_only"])) or not self.passes(f, item["kind"], item["category"]):
+                return budget.refused(INGEST_STALE)
+            if curator_index is not None and curator_full and is_curator(path) and not self.note_full(curator_index, path, text, curator_full):
                 return budget.refused(INGEST_STALE)
             is_doc, tombstone = document_path(path)
             if is_doc:
@@ -1070,14 +1083,14 @@ class VaultNotes:
             raise StoreUnavailable("vault index not built")
         return index
 
-    def _start(self, r, scope, f, budget):
+    def _start(self, r, scope, f, budget, *, cache=True):
         """The start note through the get arms (its own compartment, current authority). Refused otherwise."""
         path = fabric.ref_path(r.get("ref"))
         if path is None:
             raise Refused()
         try:
             budget.note()
-            item, _meta, text = self.driver.read_note(r["ref"], scope, budget.deadline)
+            item, _meta, text = self._read_note(r["ref"], scope, budget.deadline, cache=cache)
         except Denied:
             raise Refused() from None
         if (item["compartment"] != r.get("compartment_id") or not admits(scope, _Row(item["compartment"], item["owner_only"]))
@@ -1130,7 +1143,7 @@ class VaultNotes:
         if not index.k1:
             raise NotAvailableYet()
         budget = _Budget(time.monotonic() + self.deadline_seconds)
-        path, item, text = self._start(r, scope, f, budget)
+        path, item, text = self._start(r, scope, f, budget, cache=False)
         reader_full = self.full_reader(scope)
         full = self.note_full(index, path, text, reader_full)
         start_node = index.nodes.get(path)
@@ -1210,7 +1223,7 @@ class VaultNotes:
         if not index.complete:
             raise NotAvailableYet()
         budget = _Budget(time.monotonic() + self.deadline_seconds)
-        path, item, text = self._start(r, scope, f, budget)
+        path, item, text = self._start(r, scope, f, budget, cache=False)
         reader_full = self.full_reader(scope)
         full = self.note_full(index, path, text, reader_full)
         found = {}
@@ -1271,7 +1284,7 @@ class VaultNotes:
         if not index.complete:
             raise NotAvailableYet()
         budget = _Budget(time.monotonic() + self.deadline_seconds)
-        path, item, text = self._start(r, scope, f, budget)
+        path, item, text = self._start(r, scope, f, budget, cache=False)
         reader_full = self.full_reader(scope)
         with getattr(self.driver, "lookup_snapshot", contextlib.nullcontext)():
             if path not in index.nodes or self.index_compartment(index.nodes[path], scope, reader_full, f) is None:
@@ -1293,6 +1306,8 @@ class VaultNotes:
                             found[q] = self.index_compartment(index.nodes[q], scope, reader_full, f)
                         if found[q] is None or not self.graph_admits(q, reader_full):
                             continue
+                        if is_curator(q) and any(index.resolve(raw) is None for raw in index.links_of.get(q, ())):
+                            continue
                         if len(level) >= MAX_WALK_ADMITTED:
                             cut = True
                             break
@@ -1312,7 +1327,7 @@ class VaultNotes:
         self.walk_done(budget)   # A3
         out, partial = [], cut
         for q, d in page:
-            got = self.confirm(q, scope, f, budget, expect=found[q])
+            got = self.confirm(q, scope, f, budget, expect=found[q], cache=False, curator_index=index, curator_full=reader_full)
             if got is None:
                 partial = True
                 continue
@@ -2066,6 +2081,12 @@ class VaultNotes:
         group = r.get("group") if "group" in r else None
         if "group" in r and (not isinstance(group, str) or group not in GROUPS):
             raise ValueError("group")
+        has_connectivity = "connectivity" in r
+        connectivity = r.get("connectivity") if has_connectivity else "all"
+        if has_connectivity and (type(connectivity) is not str or connectivity not in CONNECTIVITIES):
+            raise ValueError("connectivity")
+        if group is not None and connectivity != "all":
+            raise ValueError("connectivity")
         after = r.get("after")
         if after is not None:
             try:
@@ -2075,9 +2096,10 @@ class VaultNotes:
             if not (isinstance(after, list) and len(after) == 2 and all(isinstance(x, str) for x in after)):
                 raise ValueError("cursor")
             after = tuple(after)
-        if not index.k1:
+        if not index.k1 or (connectivity != "all" and not index.complete):
             raise NotAvailableYet()
         page, lookahead = [], False
+        conn_summary = None
         with getattr(self.driver, "lookup_snapshot", contextlib.nullcontext)():
             reader_full = self.full_reader(scope)
             if group is not None:
@@ -2095,29 +2117,98 @@ class VaultNotes:
             start_idx = bisect.bisect_right(keys, after) if after is not None else 0
 
             get_cid, _get_project, _custom = self._make_compartment_lookup(scope, reader_full, f)
-            for idx in range(start_idx, len(entries)):
-                if (idx & 255) == 255:
-                    time.sleep(0)
-                entry = entries[idx]
-                if note_type is not None and entry.node.type != note_type:
-                    continue
-                cid = get_cid(entry)
-                if cid is None or (compartment is not None and cid != compartment):
-                    continue
-                if len(page) == PAGE:
-                    lookahead = True
-                    break
-                page.append((entry.path, cid, keys[idx]))
+            if has_connectivity and index.complete:
+                entry_cids = {}
+                admitted_paths = set()
+                for idx, entry in enumerate(entries):
+                    if (idx & 255) == 255:
+                        time.sleep(0)
+                    cid = get_cid(entry)
+                    if cid is not None:
+                        entry_cids[entry.path] = cid
+                        admitted_paths.add(entry.path)
+                outs, ins = self.reader_links(index, admitted_paths.__contains__)
+                total_cnt = notes_cnt = docs_cnt = standalone_cnt = unresolved_cnt = 0
+                for idx in range(len(entries)):
+                    if (idx & 255) == 255:
+                        time.sleep(0)
+                    entry = entries[idx]
+                    cid = entry_cids.get(entry.path)
+                    if cid is None or (compartment is not None and cid != compartment):
+                        continue
+                    if note_type is not None and entry.node.type != note_type:
+                        continue
+                    is_connected = bool(outs(entry.path) or ins(entry.path))
+                    if connectivity == "unlinked" and is_connected:
+                        continue
+                    if connectivity == "linked" and not is_connected:
+                        continue
+                    total_cnt += 1
+                    if entry.node_cat_is_doc or document_path(entry.path)[0]:
+                        docs_cnt += 1
+                    else:
+                        notes_cnt += 1
+                    if not is_connected:
+                        if index.links_of.get(entry.path):
+                            unresolved_cnt += 1
+                        else:
+                            standalone_cnt += 1
+                    if idx >= start_idx:
+                        if len(page) == PAGE:
+                            lookahead = True
+                        elif len(page) < PAGE:
+                            page.append((entry.path, cid, keys[idx], entry.node.type))
+                conn_summary = {
+                    "totalCount": total_cnt,
+                    "notesCount": notes_cnt,
+                    "documentsCount": docs_cnt,
+                    "graphPredicateVersion": "v3",
+                }
+                if connectivity == "unlinked":
+                    conn_summary["reasonBreakdown"] = {
+                        "standalone": standalone_cnt,
+                        "unresolvedReferences": unresolved_cnt,
+                        "unavailableTargets": 0,
+                        "unlinkedImports": 0,
+                    }
+            else:
+                for idx in range(start_idx, len(entries)):
+                    if (idx & 255) == 255:
+                        time.sleep(0)
+                    entry = entries[idx]
+                    if note_type is not None and entry.node.type != note_type:
+                        continue
+                    cid = get_cid(entry)
+                    if cid is None or (compartment is not None and cid != compartment):
+                        continue
+                    if len(page) == PAGE:
+                        lookahead = True
+                        break
+                    page.append((entry.path, cid, keys[idx], entry.node.type))
+        confirm_input = [(p, cid, k) for p, cid, k, _nt in page]
         budget = _Budget(time.monotonic() + self.deadline_seconds)
-        confirmed = self._confirm_page(page, scope, f, budget)
+        confirmed = self._confirm_page(confirm_input, scope, f, budget)
         out, partial = [], False
-        for (path, _cid, _k), got in zip(page, confirmed):
+        for (path, _cid, _k, nt), got in zip(page, confirmed):
             if got is None:
                 partial = True
+                if conn_summary is not None:
+                    conn_summary["totalCount"] = max(0, conn_summary["totalCount"] - 1)
+                    if is_document_node(path, self.node_category(index.nodes[path])):
+                        conn_summary["documentsCount"] = max(0, conn_summary["documentsCount"] - 1)
+                    else:
+                        conn_summary["notesCount"] = max(0, conn_summary["notesCount"] - 1)
                 continue
-            out.append({**self.node_out(path, got, reader_full), "snippet": self.snippet_out(path, got, reader_full)})
+            item = {**self.node_out(path, got, reader_full), "snippet": self.snippet_out(path, got, reader_full)}
+            if has_connectivity:
+                item["recordKind"] = "document" if is_document_node(path, got.get("category")) else "note"
+                if isinstance(nt, str) and nt:
+                    item["noteType"] = nt
+            out.append(item)
         result = {"protocol_version": 2, "status": "list", "notes": out, "truncated": lookahead,
                   "retrieval": budget.retrieval(partial)}
+        if conn_summary is not None:
+            result.update(conn_summary)
         if lookahead:
             result["after"] = json.dumps(list(page[-1][2]), ensure_ascii=True, separators=(",", ":"))
         return result, [x["ref"] for x in out]

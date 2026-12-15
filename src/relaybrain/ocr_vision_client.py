@@ -82,13 +82,21 @@ class OcrVisionConfig:
     activation: str = "fixture"
 
 
+_PRIVATE_LAN_NETS = (
+    ipaddress.IPv4Network((10 << 24, 8)),
+    ipaddress.IPv4Network(((172 << 24) | (16 << 16), 12)),
+    ipaddress.IPv4Network(((192 << 24) | (168 << 16), 16)),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
 def _is_local_host(hostname: str) -> bool:
     host = hostname.strip().lower().strip("[]")
     if host in ("localhost", "vlm", "ocr", "litellm", "relaybrain-vlm", "relaybrain-ocr"):
         return True
     try:
         addr = ipaddress.ip_address(host)
-        return addr.is_loopback or addr.is_private
+        return addr.is_loopback or any(addr in net for net in _PRIVATE_LAN_NETS)
     except ValueError:
         return "." not in host
 
@@ -256,7 +264,12 @@ class OpenAiVisionOcrClient:
         if self.config.secret_ref:
             if self._resolve_secret is None:
                 raise OcrVisionCredentialError("secret_resolver_missing")
-            token = self._resolve_secret(self.config.secret_ref)
+            try:
+                token = self._resolve_secret(self.config.secret_ref)
+            except OcrVisionCredentialError:
+                raise
+            except Exception:
+                raise OcrVisionCredentialError("secret_unavailable") from None
             if not isinstance(token, str) or not token.strip():
                 raise OcrVisionCredentialError("secret_empty")
             headers["Authorization"] = f"Bearer {token.strip()}"

@@ -227,7 +227,7 @@ class NativePgNotesAndStatsV2LiveTests(unittest.TestCase):
         desc = self.built.source.descriptor()
         self.assertEqual(
             desc["notes"],
-            {"protocol_version": 1, "neighbourhood": True, "links": True, "list": True, "backlinks": True, "edges": True},
+            {"protocol_version": 1, "neighbourhood": True, "links": True, "list": True, "backlinks": True, "edges": True, "connectivityFilter": True},
         )
         hdrs = {"Authorization": f"Bearer {CHAN_SECRET}"}
         flt = {"version": 2, "kinds": ["docs"]}

@@ -89,7 +89,7 @@ class ProposalTests(unittest.TestCase):
 
     def test_20_is_registered_after_19_and_nothing_is_reserved(self):
         self.assertEqual(dict(migrations.RESERVED), {})   # 0024 (E854) registered at its approved bytes (P-2718)
-        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 38)))
+        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 41)))
         snapshot = json.loads((SQL_DIR / "schema-snapshots.json").read_text("utf-8"))["versions"]["20"]
         self.assertEqual(snapshot["file"], "0020_note_neighbourhood.sql")
         self.assertEqual(sorted(p.name for p in PROPOSAL_DIR.iterdir()), ["README.md"])

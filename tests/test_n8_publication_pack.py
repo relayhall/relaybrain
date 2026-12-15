@@ -360,6 +360,26 @@ class TestShippedImagesAreAllInThePack(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "gateway_image"):
             verifier.check_source_offer_contents(notice, broken)
 
+    def test_source_offer_base_layers_match_images_manifest_inventories(self):
+        verifier = load_verifier()
+        import shutil
+        with tempfile.TemporaryDirectory(prefix="rb-n8-base-inv-") as td:
+            tmp_root = Path(td)
+            shutil.copytree(ROOT / "deployment", tmp_root / "deployment")
+            (tmp_root / "src" / "relaybrain" / "foundation").mkdir(parents=True)
+            for rel in ("installer.py", "foundation/embedding_models.py"):
+                shutil.copy2(ROOT / "src" / "relaybrain" / rel, tmp_root / "src" / "relaybrain" / rel)
+            shutil.copy2(ROOT / "NOTICE", tmp_root / "NOTICE")
+            (tmp_root / "docs").mkdir()
+            shutil.copy2(ROOT / "docs" / "source-offer.md", tmp_root / "docs" / "source-offer.md")
+            offer_path = tmp_root / "deployment" / "sbom" / "source-offer.json"
+            offer = json.loads(offer_path.read_text(encoding="utf-8"))
+            self.assertIn("codemap-qdrant", offer["base_layers"]["inventories"])
+            del offer["base_layers"]["inventories"]["codemap-qdrant"]
+            offer_path.write_text(json.dumps(offer), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"base_layers\.inventories does not match"):
+                verifier.verify_installer_images_and_inventories(tmp_root)
+
 
 class TestGplAgplSsplRefusal(unittest.TestCase):
     def test_any_gpl_agpl_or_sspl_component_in_any_sbom_is_refused(self):

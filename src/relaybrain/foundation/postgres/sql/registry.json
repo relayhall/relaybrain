@@ -146,5 +146,17 @@
   "37": {
     "file": "0037_codemap_erasure_registry.sql",
     "sha256": "1a0c7219c0d6cc6064d64329526d97d7f316b6f414c57b6d10857dc9d8a9e894"
+  },
+  "38": {
+    "file": "0038_e1516_ocr_vision_settings.sql",
+    "sha256": "682bf9d29092ccdb6a1b03b43b82a6886e0ee7d6fe299ea0fdd768610babcf61"
+  },
+  "39": {
+    "file": "0039_notes_connectivity_list.sql",
+    "sha256": "6d7ecc32b5744bfb579e24507aeeb4d6f1e97aa423acba5f832a36d6195f01b6"
+  },
+  "40": {
+    "file": "0040_vector_search_hnsw_stability.sql",
+    "sha256": "5ca3b4cc349b5f2829798a78d48345e55901e7b6678cb45eeb24027a17fb1d80"
   }
 }

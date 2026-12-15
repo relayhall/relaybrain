@@ -28,7 +28,9 @@ from .protocols import (FreshPrimaryTransaction, IncompatibleGeneration, Project
                         ProjectionUnavailable)
 
 MAX_DIMENSIONS = 4000           # halfvec HNSW limit; above it no projection index exists (design section 5)
-VECTOR_INDEX_DIMENSIONS = 2000  # vector HNSW limit; 2,001-4,000 dimensions are indexed as halfvec
+# vector(D) > 768 dims (e.g. 1024d bge-m3 at 4,100+ B/tuple) exceeds half an 8 KB PostgreSQL page when
+# stored in HNSW (1 tuple/page bloat); 769-4,000 dimensions are indexed as halfvec (3 tuples/page).
+VECTOR_INDEX_DIMENSIONS = 768
 MIN_EXTENSION = (0, 8, 0)       # iterative index scans (design section 7.2)
 METRIC_OPERATORS = {'cosine': '<=>', 'dot': '<#>', 'euclidean': '<->'}
 INDEX_PREFIX = 'projection_hnsw_'

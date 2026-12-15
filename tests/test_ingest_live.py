@@ -946,6 +946,84 @@ class IngestLive(unittest.TestCase):
         self.assertTrue(sharded.exists(), counts)
         self.assertEqual(counts["removed"], 0, counts)
 
+    def test_v2_board_publication_single_project_private_exclusion_and_fail_closed_withdrawal(self):
+        from relaybrain import runtime_pg_ingest
+
+        w = self.world()
+        core = CoreStub(CORE_TOKEN)
+        core.__enter__()
+        self.addCleanup(core.__exit__, None, None, None)
+
+        project_id = w.stable
+        private_proj_id = str(uuid.uuid4())
+        task_id = str(uuid.uuid4())
+        report_id = str(uuid.uuid4())
+        private_task_id = str(uuid.uuid4())
+
+        dep = core.configure_v2(w.d, [project_id])
+        task_proj = {
+            "kind": "task", "id": task_id, "projectId": project_id, "compartmentId": project_id,
+            "title": "Pilot v2 task", "description": "taskomega pilot description",
+            "status": "todo", "priority": "normal", "tags": [], "subtasks": [],
+            "definitionOfDone": ["Verify v2 broker release"],
+            "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+        }
+        report_proj = {
+            "kind": "report", "id": report_id, "projectId": project_id, "compartmentId": project_id,
+            "title": "Pilot v2 report", "summary": "summarypilot", "content": "reportomega body text",
+            "tags": [], "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+        }
+        private_proj = {
+            "kind": "task", "id": private_task_id, "projectId": private_proj_id, "compartmentId": private_proj_id,
+            "title": "Assignment-only item", "description": "secretassignmentomega",
+            "status": "todo", "priority": "normal", "tags": [], "subtasks": [], "definitionOfDone": [],
+            "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+        }
+        dec_t = core.record_v2_decision(w.d, "task", task_id, "publish", project_id, "rev-t1", task_proj)
+        dec_r = core.record_v2_decision(w.d, "report", report_id, "publish", project_id, "rev-r1", report_proj)
+        core.record_v2_decision(w.d, "task", private_task_id, "publish", private_proj_id, "rev-p1", private_proj)
+
+        projects = self.rh.ProjectMap([self.rh.Project(project_id, "Pilot", project_id)])
+        client = self.rh.RelayHallClient(
+            core.base, credential_ref=CORE_REF,
+            resolve_secret=lambda r: CORE_TOKEN if r == CORE_REF else None, pause=0,
+        )
+        source = self.rh.RelayHallSource(
+            client, projects, self.rh.Policy(private_markers=("kf:private",)),
+            require_publication=True, deployment_id=w.d,
+        )
+        connection = self.login()
+        state = self.ingest_mod.StateFile(Path(tempfile.mkdtemp(dir=self.dir)) / "v2-state.json")
+        worker = runtime_pg_ingest.BoardIngestWorker(connection, self.pipeline(w, connection), source, state, owner="v2-worker")
+        worker.poll_seconds, worker.batch, worker.resync_seconds = 30.0, 20, 3600
+        worker.next_at, worker.next_resync_at = 0.0, 0.0
+
+        # 1) Single-project pilot ingests task + report, acks ledger after durable state, and excludes unapproved project.
+        res = runtime_pg_ingest.run_board_ingest(type("H", (), {"board_ingest": worker})(), 100.0)
+        self.assertIsNotNone(res)
+        self.assertIn(dec_t["id"], dep["acks"])
+        self.assertIn(dec_r["id"], dep["acks"])
+        self.assertEqual(self.search(w, "taskomega"), ["relayhall/task/" + task_id])
+        self.assertEqual(self.search(w, "reportomega"), ["relayhall/report/" + report_id])
+        self.assertEqual(self.search(w, "secretassignmentomega"), [])
+
+        # 2) Revocation (ledger withdraw on task) & broker 403 refusal (on report) tombstone both fail-closed via resync.
+        core.record_v2_decision(w.d, "task", task_id, "withdraw", project_id, "rev-t2", None, removal_reason="revoked")
+        dep["broker_refusals"][("report", report_id)] = (403, "not_authorized")
+        worker.next_resync_at = 0.0
+        worker.next_at = 200.0
+        res2 = runtime_pg_ingest.run_board_ingest(type("H", (), {"board_ingest": worker})(), 200.0)
+        self.assertIsNotNone(res2)
+        self.assertEqual(self.search(w, "taskomega"), [])
+        self.assertEqual(self.search(w, "reportomega"), [])
+
+        # 3) Deployment rollback (enabled=False -> 404 on contract) refuses pass cleanly without clearing tombstones.
+        dep["enabled"] = False
+        worker.next_at = 300.0
+        logs = []
+        self.assertIsNone(runtime_pg_ingest.run_board_ingest(type("H", (), {"board_ingest": worker})(), 300.0, logs.append))
+        self.assertTrue(any("ConnectorError" in line for line in logs))
+
 
 if __name__ == "__main__":
     unittest.main()

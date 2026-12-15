@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 from relaybrain.foundation.postgres import vector_search as vs  # noqa: E402
 
-MIGRATION = ROOT / "src" / "relaybrain" / "foundation" / "postgres" / "sql" / "0016_vector_search.sql"
+MIGRATION = ROOT / "src" / "relaybrain" / "foundation" / "postgres" / "sql" / "0040_vector_search_hnsw_stability.sql"
 FUNCTION = "rb_model.search_projections"
 SUITE = "test_vector_search_live.py"
 T = "test_vector_search_live.VectorSearchLive."

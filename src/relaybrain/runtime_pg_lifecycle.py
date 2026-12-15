@@ -161,7 +161,7 @@ def _start_status_server(singleton,host,port):
 
 class Singleton:
     def __init__(self,config,*,connect=None,consumer_factory=CapabilityLifecycleConsumer,clock=time.time,
-                 read=None,stop_event=None,standby=None,standby_poll_seconds=None,process_lease=True):
+                 read=None,stop_event=None,standby=None,standby_poll_seconds=None,process_lease=True,codemap_syncer=None):
         self.config=config;self.connect=connect or _psycopg_connect;self.consumer_factory=consumer_factory
         self.clock=clock
         if read is not None:
@@ -179,6 +179,13 @@ class Singleton:
         self.deliveries=0;self.reason=None;self.authority_until=None;self.last_digest=None
         self.lapsed_since=None;self.lapses=0;self.resumes=0;self._seen=None;self._reminded=None
         self.retry_at=None;self.deferrals=0;self.deferred=0
+        if codemap_syncer is not None:
+            self._codemap_syncer=codemap_syncer
+        elif getattr(config,"codemap",None) is not None and config.codemap.get("enabled") is True:
+            from .foundation.postgres.codemap_sync import CodemapLifecycleSyncer
+            self._codemap_syncer=CodemapLifecycleSyncer.from_config(config.deployment.id,config.codemap)
+        else:
+            self._codemap_syncer=None
     def _verify(self,raw):
         """(payload, None) when the pure verifier accepts raw; (None, error) when it refuses."""
         c=self.config
@@ -196,7 +203,10 @@ class Singleton:
             self._defer(state)
             return None
         if payload is None:return "unverified"  # consumer accepted what the verifier refused: stop, never guess exp
-        self.authority_until=payload["exp"];self.last_digest=_digest(raw);self.retry_at=None;self.deferrals=0
+        digest=_digest(raw)
+        self.authority_until=payload["exp"];self.last_digest=digest;self.retry_at=None;self.deferrals=0
+        if self._codemap_syncer is not None:
+            self._codemap_syncer.sync_after_apply(intake,payload,digest,result.get("generation"))
         return None
     def _backoff(self):
         n=min(self.deferrals,len(DEFERRED_BACKOFF_SECONDS))

@@ -814,20 +814,28 @@ def _endpoint(url, what):
 
 # ---------------------------------------------------------------------------------------------------- bundles
 
-def _build_knowledge_descriptor(state, base_endpoint=None, api_cfg=None):
+def _build_knowledge_descriptor(state, base_endpoint=None, api_cfg=None, ingest_cfg=None):
     """Build exact descriptor.knowledgeSource and writeEndpoint reflecting what this estate currently serves (E1119, E1120)."""
+    from .foundation.postgres.native import LARGE_MEDIA_CATEGORY
+    from .foundation.postgres.notes import derive_api_categories
     from .governor import DOC_ALLOWED_MEDIA_TYPES, DOC_DEFAULT_MAX_BYTES
     read_only = bool(state.get("read_only"))
     digester_chosen = bool(state.get("digester"))
-    cats = list((api_cfg or {}).get("categories") or declared_categories(["relaybrain:note"]))
-    for c in declared_categories(["relaybrain:note"]):
-        if c not in cats:
-            cats.append(c)
+    cm_on = codemap_enabled(state) or bool(((api_cfg or {}).get("codemap") or {}).get("enabled")) or ("relaybrain:codemap" in list((api_cfg or {}).get("categories") or ()))
+    cats = derive_api_categories((api_cfg or {}).get("categories"), ingest_cfg=ingest_cfg, codemap_enabled=cm_on)
+    if not read_only and digester_chosen and LARGE_MEDIA_CATEGORY not in cats:
+        cats.append(LARGE_MEDIA_CATEGORY)
+    cm_on = cm_on or ("relaybrain:codemap" in cats)
+    classes = [{"key": "documents", "content": "mixed"}]
+    if cm_on:
+        classes.append({"key": "codemap", "content": "code"})
+        if "relaybrain:codemap" not in cats:
+            cats.append("relaybrain:codemap")
     erasure_kinds = ["note", "document"] if (not read_only and digester_chosen) else ["note"]
     ks = {
         "protocol_version": 2,
         "compartment_mode": "dynamic-opaque",
-        "classes": [{"key": "documents", "content": "mixed"}],
+        "classes": classes,
         "compartments": [],
         "categories": sorted(cats),
         "notes": {
@@ -1102,7 +1110,7 @@ def render_overlay(estate, state):
             "image": "relaybrain-lifecycle:" + tag, "pull_policy": "never", "restart": "on-failure",
             "environment": {"PGSSLCERT": "/nonexistent/postgresql.crt", "PGSSLKEY": "/nonexistent/postgresql.key"},
             "volumes": [bind(est + "/config/lifecycle.json", "/run/relaybrain/config.json"), *shared,
-                        *secret_files(LIFECYCLE_SECRET_FILES), *lifecycle_volume],
+                        *secret_files(LIFECYCLE_SECRET_FILES), *lifecycle_volume, *api_extra_vols],
             "tmpfs": tmp, "networks": [INTERNAL_NETWORK], "mem_limit": "256m", "cpus": 0.5, "pids_limit": 64,
             "ulimits": {"nofile": 1024}}),
         GATEWAY_SERVICE: dict(hardening, **{
@@ -1309,6 +1317,22 @@ def render_digest_unit(estate, state):
         "",
     ]
     return "\n".join(lines).encode("utf-8")
+
+
+def render_lifecycle_unit(source_dir, state, snapshot_file):
+    """Render host-units relaybrain-pg-lifecycle.service, adding AF_UNIX/ReadWritePaths when CodeMap is enabled."""
+    replacements = {"RELAYBRAIN_DEV_PG_SERVICE_USER": str(state["puid"]),
+                    "RELAYBRAIN_DEV_PG_SERVICE_GROUP": str(state["pgid"]),
+                    "RELAYBRAIN_DEV_PG_VENV": state["venv"],
+                    "RELAYBRAIN_DEV_PG_ESTATE": state["estate_root"],
+                    "RELAYBRAIN_DEV_LIFECYCLE_OUTPUT": os.path.dirname(snapshot_file)}
+    unit = render_unit(source_dir, "relaybrain-pg-lifecycle.service", replacements)
+    if codemap_enabled(state):
+        text = unit.decode("utf-8")
+        text = text.replace("ReadWritePaths=", "ReadWritePaths=" + CODEMAP_GUARDIAN_SOCKET_DIR, 1)
+        text = text.replace("RestrictAddressFamilies=AF_INET AF_INET6", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", 1)
+        unit = text.encode("utf-8")
+    return unit
 
 
 def render_codemap_service_unit(estate, state):
@@ -1977,12 +2001,20 @@ def write_estate(estate, state, facts):
         estate.write("secrets/governor.conninfo", (_dc.conninfo(db_obj, "relaybrain_governor", gov_pw, "relaybrain-pg-governor") + "\n").encode("ascii"), 0o600, owner)
         estate.write("secrets/governor_reader.conninfo", (_dc.conninfo(db_obj, "relaybrain_governor_reader", gov_r_pw, "relaybrain-pg-governor-reader") + "\n").encode("ascii"), 0o600, owner)
         logins_block["governor"] = {"user": "relaybrain_governor", "password_file": est + "/secrets/governor.pw"}
+    existing_api = estate.read_json("config/api.json") if os.path.lexists(estate.path("config/api.json")) else None
+    existing_ingest = estate.read_json("config/ingest.json") if os.path.lexists(estate.path("config/ingest.json")) else None
+    from .foundation.postgres.notes import derive_api_categories
+    preserved_cats = derive_api_categories(
+        existing_api.get("categories") if isinstance(existing_api, dict) else None,
+        ingest_cfg=existing_ingest,
+        codemap_enabled=codemap_enabled(state),
+    )
     api = {"schema_version": 1,
            "deployment": {"id": state["deployment_id"], "issuer": None, "audience": None, "chain": state["chain_id"]},
            "database": database,
            "logins": logins_block,
            "channel_secret_file": est + "/secrets/" + CHANNEL_SECRET_FILE, "public_key_files": {}, "cas": cas_path,
-           "categories": list(declared_categories(["relaybrain:note"])),
+           "categories": preserved_cats,
            "documents": docs_block, "resources": {"replicas": 1, "database_budget": 32},
            "clock": clock, "server": server, "startup_timeout": 5, "ready_wait": 3,
            # Item 7 / E1126 Q2: the keyword-only entry is written at init, so the API answers a meaning search with
@@ -2004,6 +2036,11 @@ def write_estate(estate, state, facts):
                   "login": {"user": "relaybrain_ingest", "password_file": est + "/secrets/ingest.pw"},
                   "cas": cas_path, "digester": {"socket": DIGEST_SOCKET_DIR + "/digest.sock", "uid": DIGEST_UID},
                   "documents": docs_block}
+    if isinstance(existing_ingest, dict):
+        if isinstance(existing_ingest.get("relayhall_source"), dict):
+            ingest_cfg["relayhall_source"] = existing_ingest["relayhall_source"]
+        if isinstance(existing_ingest.get("embedding"), dict):
+            ingest_cfg["embedding"] = existing_ingest["embedding"]
     lifecycle = {"schema_version": 1,
                  "deployment": {"id": state["deployment_id"], "issuer": None, "audience": None},
                  "database": {k: database[k] for k in ("host", "hostaddr", "dbname", "sslrootcert_file")},
@@ -2011,6 +2048,22 @@ def write_estate(estate, state, facts):
                  "public_key_files": {}, "config_version": None, "admission": {}, "renewal_seconds": None,
                  "snapshot_file": state["snapshot_file"]}
     estate.write_json("config/api.json", api, 0o600, owner)
+    if os.path.lexists(estate.path("config/lifecycle.json")):
+        lifecycle = estate.read_json("config/lifecycle.json")
+        if state["profile"] == "solo-compose":
+            lifecycle["codemap"] = {
+                "enabled": True,
+                "snapshot_file": CODEMAP_GUARDIAN_SOCKET_DIR + "/verified-snapshot.json",
+            }
+        else:
+            lifecycle["codemap"] = {
+                "enabled": True,
+                "guardian_socket": CODEMAP_GUARDIAN_SOCKET_DIR + "/codemap-guardian.sock",
+                "expected_supervisor_uid": state["puid"],
+                "hmac_secret_file": est + "/secrets/" + CODEMAP_HMAC_SECRET_FILE,
+                "snapshot_file": CODEMAP_GUARDIAN_SOCKET_DIR + "/verified-snapshot.json",
+            }
+        estate.write_json("config/lifecycle.json", lifecycle, 0o600, owner)
     estate.write_json("config/ingest.json", ingest_cfg, 0o600, owner)
     estate.write_json("config/lifecycle.json", lifecycle, 0o600, owner)
     if codemap_enabled(state):
@@ -2060,6 +2113,7 @@ def write_codemap_config(estate, state):
         "worker_socket": CODEMAP_WORKER_SOCKET_DIR + "/codemap-worker.sock",
         "guardian_socket": CODEMAP_GUARDIAN_SOCKET_DIR + "/codemap-guardian.sock",
         "hmac_secret_file": est + "/secrets/" + CODEMAP_HMAC_SECRET_FILE,
+        "snapshot_file": CODEMAP_GUARDIAN_SOCKET_DIR + "/verified-snapshot.json",
         "qdrant_url": qdrant_url,
         "allowed_hosts": cm.get("allowed_hosts", ""),
         "enabled": True,
@@ -2417,7 +2471,8 @@ def run_register(args, *, estate, runner, output):
     estate.write("tls/gateway.pem", cert["pem"], 0o644, owner)
     base = "https://%s:%d" % (host, GATEWAY_PORT)
     api_cfg = estate.read_json("config/api.json") if os.path.lexists(estate.path("config/api.json")) else None
-    write_ep, ks_desc = _build_knowledge_descriptor(state, base_endpoint=base, api_cfg=api_cfg)
+    ingest_cfg = estate.read_json(_ingest_rel(state)) if os.path.lexists(estate.path(_ingest_rel(state))) else None
+    write_ep, ks_desc = _build_knowledge_descriptor(state, base_endpoint=base, api_cfg=api_cfg, ingest_cfg=ingest_cfg)
     bundle = build_registration_bundle(name=args.name, slug=args.slug, endpoint=base + "/knowledge/search",
                                        get_endpoint=base + "/knowledge/get", write_endpoint=write_ep,
                                        descriptor_knowledge=ks_desc, certificate_pem=cert["pem"].decode("ascii"))
@@ -2663,8 +2718,8 @@ def run_soak_lifecycle(args, *, estate, runner, output, probes=None, sleep=time.
         replacements = {"RELAYBRAIN_DEV_PG_SERVICE_USER": str(state["puid"]),
                         "RELAYBRAIN_DEV_PG_SERVICE_GROUP": str(state["pgid"]),
                         "RELAYBRAIN_DEV_PG_VENV": state["venv"], "RELAYBRAIN_DEV_PG_ESTATE": str(estate.root)}
-        lifecycle_unit = render_unit(state["source_dir"], "relaybrain-pg-lifecycle.service", dict(
-            replacements, RELAYBRAIN_DEV_LIFECYCLE_OUTPUT=os.path.dirname(state["snapshot_file"])))
+        lifecycle_unit = render_lifecycle_unit(
+            state["source_dir"], {**state, "estate_root": str(estate.root)}, state["snapshot_file"])
         api_unit = render_unit(state["source_dir"], "relaybrain-pg-source.service", replacements)
         if state["daemon"] != cc.TIMESYNCD:
             api_unit = api_unit.replace(cc.TIMESYNCD.encode(), state["daemon"].encode())
@@ -2843,6 +2898,27 @@ def recreate_api(estate, state, runner, output):
     return True
 
 
+def _cert_covers_names(pem_bytes, names):
+    """Verify an existing X.509 PEM certificate includes every expected DNS/IP SAN."""
+    try:
+        cert = x509.load_pem_x509_certificate(pem_bytes)
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except Exception:
+        return False
+    dns = set(san.get_values_for_type(x509.DNSName))
+    ips = {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
+    for name in names:
+        try:
+            ip_norm = str(ipaddress.ip_address(name))
+        except ValueError:
+            if name not in dns:
+                return False
+        else:
+            if ip_norm not in ips:
+                return False
+    return True
+
+
 def _ensure_embedder_credentials(estate, owner, *, names):
     """Create the internal embedder TLS CA/cert and Bearer token if absent (PUID:PGID owned, never echoed)."""
     estate.ensure_dir("secrets", 0o700, owner)
@@ -2853,9 +2929,13 @@ def _ensure_embedder_credentials(estate, owner, *, names):
         estate.write(sec_rel, (new_token() + "\n").encode("ascii"), 0o600, owner)
     else:
         estate.own(sec_rel, 0o600, owner)
-    if not (os.path.lexists(estate.path(EMBEDDER_CA_FILE))
-            and os.path.lexists(estate.path(EMBEDDER_CERT_FILE))
-            and os.path.lexists(estate.path(EMBEDDER_KEY_FILE))):
+    have_files = (
+        os.path.lexists(estate.path(EMBEDDER_CA_FILE))
+        and os.path.lexists(estate.path(EMBEDDER_CERT_FILE))
+        and os.path.lexists(estate.path(EMBEDDER_KEY_FILE))
+    )
+    san_ok = have_files and _cert_covers_names(estate.read(EMBEDDER_CERT_FILE), names)
+    if not (have_files and san_ok):
         tls = make_pg_tls(list(names))
         estate.write(EMBEDDER_CA_FILE, tls["ca"], 0o644, owner)
         estate.write(EMBEDDER_CERT_FILE, tls["server"], 0o644, owner)
@@ -3508,7 +3588,7 @@ def run_embedder(args, *, estate, output, input_fn=input, fetch=None, parity_fn=
         os.replace(part, target)
     estate.write("models/pin.json", pin_bytes, 0o640, owner)
     emb_host = EMBEDDER_SERVICE if state.get("profile") == "solo-compose" else "127.0.0.1"
-    emb_names = [EMBEDDER_SERVICE] if state.get("profile") == "solo-compose" else ["127.0.0.1", "localhost"]
+    emb_names = [EMBEDDER_SERVICE, "127.0.0.1", "localhost"] if state.get("profile") == "solo-compose" else ["127.0.0.1", "localhost"]
     _ensure_embedder_credentials(estate, owner, names=emb_names)
     emb_port = state.get("embedder_port", EMBEDDER_PORT)
     endpoint_identity = "https://%s:%d/v1" % (emb_host, emb_port)
@@ -3582,8 +3662,23 @@ def run_embedder(args, *, estate, output, input_fn=input, fetch=None, parity_fn=
     if parity_status == "passed":
         if runner is not None and not state.get("restore_denied") and not is_restore_denied(estate.root):
             if state.get("profile") == "solo-compose":
-                Operations(estate, state, runner, output=output).compose(
-                    "up", "--detach", "--no-deps", "--force-recreate", EMBEDDER_SERVICE, timeout=600)
+                ops = Operations(estate, state, runner, output=output)
+                emb_ref = hw.get("image") or LLAMACPP_IMAGE
+                img_id = (state.get("images") or {}).get("llamacpp") if hw.get("image") is None else None
+                probe_ref = img_id or emb_ref
+                try:
+                    ops.image_id(probe_ref)
+                except InstallerRefused:
+                    _require(not state.get("air_gapped"),
+                             "embedder image missing locally under --air-gapped: %s" % probe_ref)
+                    if "@sha256:" in emb_ref:
+                        pulled_id = ops.pull_pinned(emb_ref)
+                        if hw.get("image") is None:
+                            state.setdefault("images", {})["llamacpp"] = pulled_id
+                            estate.write(OVERLAY_FILE, render_overlay(estate.root, state), 0o644)
+                    else:
+                        ops.run(["docker", "pull", emb_ref], timeout=1800)
+                ops.compose("up", "--detach", "--no-deps", "--force-recreate", EMBEDDER_SERVICE, timeout=600)
             elif state.get("embedder_unit"):
                 # The unit reads the TLS files and the Bearer key written above: (re)start it on them.
                 runner(["systemctl", "restart", state["embedder_unit"]], timeout=120)
@@ -3701,7 +3796,8 @@ def run_digester(args, *, estate, output, input_fn=input, fetch=None, runner=Non
         if os.path.lexists(estate.path("tls/gateway.pem")) and state.get("endpoint_host"):
             base = "https://%s:%d" % (state["endpoint_host"], GATEWAY_PORT)
             api_cfg = estate.read_json("config/api.json") if os.path.lexists(estate.path("config/api.json")) else None
-            write_ep, ks_desc = _build_knowledge_descriptor(state, base_endpoint=base, api_cfg=api_cfg)
+            ingest_cfg = estate.read_json(_ingest_rel(state)) if os.path.lexists(estate.path(_ingest_rel(state))) else None
+            write_ep, ks_desc = _build_knowledge_descriptor(state, base_endpoint=base, api_cfg=api_cfg, ingest_cfg=ingest_cfg)
             bundle = build_registration_bundle(
                 name=state.get("bundle_name", "RelayBrain"),
                 slug=state.get("slug", "relaybrain"),
@@ -4472,6 +4568,9 @@ def run_codemap_enable(args, *, estate, runner, output, systemd_dir="/etc/system
         else:
             runner(["systemctl", "enable", "--now", CODEMAP_WORKER_UNIT], timeout=120)
             runner(["systemctl", "enable", "--now", CODEMAP_SERVICE_UNIT], timeout=120)
+            if state.get("source_dir") and state.get("snapshot_file"):
+                ops.install_unit(HOST_UNITS[1], render_lifecycle_unit(
+                    state["source_dir"], {**state, "estate_root": str(estate.root)}, state["snapshot_file"]))
     recreate_api(estate, state, runner, output)
     output.write("CodeMap extension enabled (--with-codemap).\n")
     return state

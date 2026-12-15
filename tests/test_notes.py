@@ -89,7 +89,7 @@ class Registration(unittest.TestCase):
         self.assertEqual(migrations.registered_migration(17).sha256, RULED[PROPOSAL])
         for version, (name, _) in migrations.REGISTRY.items():
             self.assertEqual([n for v, (n, _) in migrations.REGISTRY.items() if n == name], [name])
-        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 38)))     # and 0018 (N5, E584), 0019 (N4, E601), 0020 (D-3, E613) after it, 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments, 0030 provider kinds & digestion settings (ATT-B5)
+        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 41)))     # and 0018 (N5, E584), 0019 (N4, E601), 0020 (D-3, E613) after it, 0021 proposal byte length (E813), 0022 documents (E817), 0023 documents ingest door (P-2597), 0025-0026 group/public compartments, 0030 provider kinds & digestion settings (ATT-B5), 0039 notes connectivity list (Task 72ed3810), 0040 vector search HNSW stability (Task c9145d64)
 
     def test_the_three_ruled_files_are_byte_identical_to_the_ruling(self):
         for path, digest in RULED.items():
