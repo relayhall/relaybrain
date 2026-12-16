@@ -613,6 +613,18 @@ def verify_installer_images_and_inventories(root: Path = ROOT) -> dict:
                                   .read_text(encoding="utf-8"))
     if "ffmpeg" not in {c["name"] for c in digest_inventory["components"]}:
         raise ValueError("relaybrain-digest package inventory does not list ffmpeg")
+    offer_data = json.loads((root / "deployment" / "sbom" / "source-offer.json").read_text(encoding="utf-8"))
+    offer_inventories = (offer_data.get("base_layers") or {}).get("inventories")
+    expected_inventories = {
+        k: v["package_inventory"]
+        for k, v in images_manifest.get("images", {}).items()
+        if "unit" not in v
+    }
+    if offer_inventories != expected_inventories:
+        raise ValueError(
+            "source-offer.json base_layers.inventories does not match images-manifest.json: "
+            f"source_offer={sorted((offer_inventories or {}).items())!r} vs manifest={sorted(expected_inventories.items())!r}"
+        )
     return {"ok": True, "inventory_packages": counts, "installer_images": sorted(images_manifest["images"])}
 
 

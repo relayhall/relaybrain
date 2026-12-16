@@ -231,6 +231,8 @@ def build_native(*,pools,deployment,chain,public_keys,channel_secret,cas,categor
                 )
             except CodemapSecretInvalidError as err:
                 cm_secret_err=err.path_label
+        if cm_on and "relaybrain:codemap" not in eff_categories:
+            eff_categories=list(eff_categories)+["relaybrain:codemap"]
         source=Source(guardian,deployment,chain,pools.checkout,cas or ".",drivers,declared_categories(eff_categories),bounds,monitor,
             repository=repository,ready=readiness,document_erasure=document_erasure,
             notes_driver=notes_driver,stats_control=pg_read_auth,query_rules=query_rules,enable_mcp=enable_mcp,cas_backend=cas_backend,
@@ -259,6 +261,10 @@ def build_native(*,pools,deployment,chain,public_keys,channel_secret,cas,categor
             gov_guard=_GovernorGuardianBridge(guardian,pools.checkout,deployment,chain,repository)
             governor=Governor(pg_gov_auth,gov_guard,source,kf[0] if kf else None,governor_config,cas_backend=cas_backend,clamav_config=clamav_config)
             source.governor=governor
+            if hasattr(governor,"descriptor_write") and "document" in (governor.descriptor_write().get("kinds") or ()):
+                from .foundation.postgres.native import LARGE_MEDIA_CATEGORY
+                if LARGE_MEDIA_CATEGORY not in source.categories:
+                    source.categories=source.categories|frozenset((LARGE_MEDIA_CATEGORY,))
         eff_gov_pool=created_gov_pool if created_gov_pool is not None else governor_pool
         return Constructed(source,pools,monitor,governor=governor,notes_driver=notes_driver,stats_control=pg_read_auth,
             enable_mcp=True if enable_mcp else None,cas_backend=cas_backend,governor_pool=eff_gov_pool,

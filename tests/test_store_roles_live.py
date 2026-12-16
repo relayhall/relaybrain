@@ -61,11 +61,15 @@ EXPECTED = {
     "rb_provider.digestion_settings": {
         "relaybrain_ingest": (RW, (
             "embeddings_egress_rule", "embeddings_endpoint", "embeddings_mode", "embeddings_provider",
-            "embeddings_provider_name", "embeddings_secret_ref", "ocr_enabled", "ocr_languages",
+            "embeddings_provider_name", "embeddings_secret_ref", "ocr_egress_rule", "ocr_enabled",
+            "ocr_endpoint", "ocr_languages", "ocr_max_pages", "ocr_mode", "ocr_model",
+            "ocr_provider", "ocr_provider_name", "ocr_secret_ref",
             "transcription_egress_rule", "transcription_enabled", "transcription_endpoint",
             "transcription_max_minutes_per_day", "transcription_max_minutes_per_file", "transcription_model",
             "transcription_provider", "transcription_provider_name", "transcription_secret_ref",
             "updated_at", "updated_by",
+            "vision_egress_rule", "vision_enabled", "vision_endpoint", "vision_max_tokens",
+            "vision_model", "vision_provider", "vision_provider_name", "vision_secret_ref",
         )),
         "relaybrain_store_reader": (R, ()),
     },

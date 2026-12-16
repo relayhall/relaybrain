@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     services:
       qdrant:
         image: qdrant/qdrant@sha256:241edb9d7778327516ef218f8c74e1bd61b5ea42cd4f193cb8d0896199705636
@@ -70,7 +70,7 @@ jobs:
           .venv/bin/python -m pip wheel --no-build-isolation --no-deps . -w dist
           .venv/bin/python -m pip install --no-index --find-links dist "relaybrain[fabric,fts,connectors,pg]==0.1.0b1"
       - name: Installed set equals the lock
-        run: .venv/bin/python scripts/check_venv_lock.py requirements-ci.txt
+        run: .venv/bin/python scripts/check_venv_lock.py requirements-ci.txt --self-version 0.1.0b1
       - name: Licence inventory and unknown-dependency controls
         run: .venv/bin/python scripts/audit_licenses.py
       - name: Produce SBOM
@@ -147,7 +147,7 @@ jobs:
       # One shard of the suite, from closed stdin. The script prints one complete line when each test starts, so
       # the log names a test that hangs, and it dumps every thread's stack when one test runs longer than 300 s.
       - name: Bootstrap and actual isolated driver conformance
-        run: .venv/bin/python scripts/ci_test_shard.py --shard ${{ matrix.shard }} --of 3 < /dev/null
+        run: .venv/bin/python scripts/ci_test_shard.py --shard ${{ matrix.shard }} --of 4 < /dev/null
   # D1 §3.7: clock_probe ships as a static binary per architecture, built here. The job prints each binary's sha256 in
   # its log and publishes the binaries with SHA256SUMS as the run's artifact `clock-probe`; an install pins the
   # digest (`relaybrain install init --clock-probe-sha256`). amd64 is always built; arm64 only when this runner has an

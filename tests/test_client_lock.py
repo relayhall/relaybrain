@@ -137,6 +137,18 @@ class VenvLock(unittest.TestCase):
         self.assertFalse(missing["equal"])
         self.assertFalse(missing["self_matches"])
 
+    def test_ci_and_digest_dockerfile_assert_self_version(self):
+        import tomllib
+        version = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+        workflows = [".github/workflows/ci.yml"]
+        if (ROOT / ".gitea").exists():
+            workflows.insert(0, ".gitea/workflows/ci.yml")
+        for rel in workflows:
+            text = (ROOT / rel).read_text("utf-8")
+            self.assertIn(f"scripts/check_venv_lock.py requirements-ci.txt --self-version {version}", text, rel)
+        digest_df = (ROOT / "Dockerfile.digest").read_text("utf-8")
+        self.assertIn(f"scripts/check_venv_lock.py requirements-digest.txt --self-version {version}", digest_df)
+
 
 if __name__ == "__main__":
     unittest.main()

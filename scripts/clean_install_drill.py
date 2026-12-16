@@ -206,13 +206,16 @@ def run_command(command, log_path, stdin=None, echo=None):
     proc = subprocess.Popen(["bash", "-o", "pipefail", "-c", command], stdin=stdin, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
     chunks = []
-    while True:
-        data = os.read(proc.stdout.fileno(), 4096)
-        if not data:
-            break
-        chunks.append(data)
-        echo.write(data)
-        echo.flush()
+    try:
+        while True:
+            data = os.read(proc.stdout.fileno(), 4096)
+            if not data:
+                break
+            chunks.append(data)
+            echo.write(data)
+            echo.flush()
+    finally:
+        proc.stdout.close()
     rc = proc.wait()
     text = redact(b"".join(chunks).decode("utf-8", "replace"))
     with open(log_path, "w", encoding="utf-8", newline="\n") as handle:

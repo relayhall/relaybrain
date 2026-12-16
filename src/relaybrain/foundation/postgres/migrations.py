@@ -48,6 +48,9 @@ REGISTRY = MappingProxyType({
     35: ("0035_overview_stats_v3.sql", "c6ec03faa5384e304e7dd9a4471c5a83bf7dbb6eed7c9b0b87479f46fc962bfb"),
     36: ("0036_graph_cluster_paging.sql", "2ee74d262b0e15efb1f3a5602262899e539e8c35988a864d82fc7135cf6dcebf"),
     37: ("0037_codemap_erasure_registry.sql", "1a0c7219c0d6cc6064d64329526d97d7f316b6f414c57b6d10857dc9d8a9e894"),
+    38: ("0038_e1516_ocr_vision_settings.sql", "682bf9d29092ccdb6a1b03b43b82a6886e0ee7d6fe299ea0fdd768610babcf61"),
+    39: ("0039_notes_connectivity_list.sql", "6d7ecc32b5744bfb579e24507aeeb4d6f1e97aa423acba5f832a36d6195f01b6"),
+    40: ("0040_vector_search_hnsw_stability.sql", "5ca3b4cc349b5f2829798a78d48345e55901e7b6678cb45eeb24027a17fb1d80"),
 })
 
 # Numbers held for a proposed migration that waits for its own owner ruling (docs/proposals/<number>-<name>/). A

@@ -273,9 +273,9 @@ class DocumentsLive(unittest.TestCase):
                 (self.db.upgraded["applied"], self.db.upgraded["previous"], self.db.upgraded["version"]),
                 (["0022_documents.sql", "0023_documents_ingest_door.sql", "0024_governor_basis_kind.sql",
                   "0025_lifecycle_schema_v2_group_spaces.sql", "0026_group_and_public_compartments.sql",
-                  "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"], 21, 37),
+                  "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql", "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql", "0038_e1516_ocr_vision_settings.sql", "0039_notes_connectivity_list.sql", "0040_vector_search_hnsw_stability.sql"], 21, 40),
             )
-            self.assertEqual(self.db.verified, {"version": 37, "verified": True})
+            self.assertEqual(self.db.verified, {"version": 40, "verified": True})
 
         # Replaying 0022 is refused (its own message still says 0021: the approved bytes)
         with self.su.transaction(force_rollback=True):

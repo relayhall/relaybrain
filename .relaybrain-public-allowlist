@@ -269,6 +269,7 @@ src/relaybrain/foundation/postgres/clock_remote.py
 src/relaybrain/foundation/postgres/clockd_client.py
 src/relaybrain/foundation/postgres/clockd_protocol.py
 src/relaybrain/foundation/postgres/codemap_client.py
+src/relaybrain/foundation/postgres/codemap_sync.py
 src/relaybrain/foundation/postgres/cutover.py
 src/relaybrain/foundation/postgres/deployment_config.py
 src/relaybrain/foundation/postgres/digestion_settings.py
@@ -339,6 +340,9 @@ src/relaybrain/foundation/postgres/sql/0034_import_owner_only.sql
 src/relaybrain/foundation/postgres/sql/0035_overview_stats_v3.sql
 src/relaybrain/foundation/postgres/sql/0036_graph_cluster_paging.sql
 src/relaybrain/foundation/postgres/sql/0037_codemap_erasure_registry.sql
+src/relaybrain/foundation/postgres/sql/0038_e1516_ocr_vision_settings.sql
+src/relaybrain/foundation/postgres/sql/0039_notes_connectivity_list.sql
+src/relaybrain/foundation/postgres/sql/0040_vector_search_hnsw_stability.sql
 src/relaybrain/foundation/postgres/sql/lexical.template.sql
 src/relaybrain/foundation/postgres/sql/registry.json
 src/relaybrain/foundation/postgres/sql/schema-snapshots.json
@@ -469,7 +473,10 @@ tests/test_driver_deadline.py
 tests/test_driver_protocol.py
 tests/test_e1188_codemap_onpath.py
 tests/test_e1516_hardware_templates.py
+tests/test_e1516_phase2_0038.py
 tests/test_e1516_universal_ocr_vision.py
+tests/test_e1545_step5_and_v11_descriptor.py
+tests/test_e1545_step5_codemap_sync_live.py
 tests/test_embedder.py
 tests/test_embedder_parity.py
 tests/test_embedder_parity_live.py
@@ -547,6 +554,8 @@ tests/test_native_repository.py
 tests/test_note_neighbourhood.py
 tests/test_note_neighbourhood_live.py
 tests/test_notes.py
+tests/test_notes_connectivity.py
+tests/test_notes_connectivity_live.py
 tests/test_notes_index.py
 tests/test_notes_index_live.py
 tests/test_notes_live.py
@@ -601,5 +610,6 @@ tests/test_vault_notes_live.py
 tests/test_vault_parity.py
 tests/test_vault_reverse.py
 tests/test_vector_search.py
+tests/test_vector_search_hnsw_stability_live.py
 tests/test_vector_search_live.py
 tests/test_write_assertion.py

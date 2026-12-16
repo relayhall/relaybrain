@@ -6,7 +6,8 @@ reviewed isolated harness. Public request data cannot supply adapters.
 """
 import base64
 import dataclasses
-from concurrent.futures import ThreadPoolExecutor, wait
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 import json
@@ -371,6 +372,8 @@ class RequestOwner:
         self.tool = tool
         self.capture = capture
         self.truncated = truncated
+        self.started_at = time.monotonic()
+        self.release_deadline = None
         # The note neighbourhood read is audited as tool 'get' (notes design v1.2 section 6); its operation differs.
         self.operation = operation or tool
         self.neighbourhood = None
@@ -392,6 +395,9 @@ class RequestOwner:
     def wanted(self):
         with self.lock:
             return not self.suppressed
+
+    def release_window_open(self):
+        return self.release_deadline is None or time.monotonic() < self.release_deadline
 
     def _deny(self, reason, status, code, *, evaluate=False):
         if self.state != "open":
@@ -478,7 +484,7 @@ class RequestOwner:
                     fh = filter_hash(f)
                     if self.tool in ("search", "explain"):
                         codemap_flags(r)
-                        search_deadline(0.0, r.get("budget_ms"))
+                        self.release_deadline = search_deadline(self.started_at, r.get("budget_ms"))
                         self.request_hash = enc.request_fingerprint(
                             self.source.deployment.id, self.tool, self.assertion, fh,
                             query=r["q"], limit=r.get("limit", 8),
@@ -518,6 +524,8 @@ class RequestOwner:
             return self._deny("store_unavailable", 503, "unavailable", evaluate=self.admitted is not None)
 
     def finish(self):
+        if not self.release_window_open():
+            return self._deny("store_unavailable", 503, "unavailable", evaluate=True)
         self.state = "inflight"
         try:
             with self.source.checkout() as c:
@@ -526,7 +534,7 @@ class RequestOwner:
                     assertion_current=self.same_assertion, repository=self.source.repository,
                 )
             self.state = "committed"
-            return envelope
+            return envelope if self.release_window_open() else failed(503, "unavailable")
         except fa.AuditedDenied as e:
             self.state = "committed"
             if e.reason in ("content_refused", "content_changed") and (
@@ -566,6 +574,9 @@ class Dispatcher:
         self.slots = BoundedSemaphore(32)
 
     def submit(self, driver, q, scope, f, limit, deadline):
+        return self.submit_work(driver.query, (q, scope, f, limit, deadline), deadline)
+
+    def submit_work(self, work, args, deadline):
         if not self.slots.acquire(False):
             return None
 
@@ -573,7 +584,10 @@ class Dispatcher:
             try:
                 if time.monotonic() >= deadline:
                     raise TimeoutError()
-                return driver.query(q, scope, f, limit, deadline)
+                result = work(*args)
+                if time.monotonic() >= deadline:
+                    raise TimeoutError()
+                return result
             finally:
                 self.slots.release()
 
@@ -739,7 +753,11 @@ class Source:
             desc_notes = getattr(notes_drv, "descriptor_notes", None)
             block["notes"] = dict(desc_notes) if isinstance(desc_notes, dict) else {"protocol_version": 1, "links": True, "list": True}
         if self.governor is not None and hasattr(self.governor, "descriptor_write"):
-            block["write"] = self.governor.descriptor_write()
+            write_block = self.governor.descriptor_write()
+            block["write"] = write_block
+            if "document" in (write_block.get("kinds") or ()):
+                categories.add(LARGE_MEDIA_CATEGORY)
+                block["categories"] = sorted(categories)
         return block
 
     def prefilter(self, owner):
@@ -752,10 +770,12 @@ class Source:
         deadline = getattr(self._hydration, "deadline", None)
         if deadline is None:
             deadline = time.monotonic() + getattr(store, "deadline_seconds", 2.5)
+        self._require_hydration_time()
         try:
             item = store.hydrate(reference, scope, deadline)
         except Denied:
             raise ContentRefused() from None
+        self._require_hydration_time()
         try:
             compartment = item["compartment"]
             sha256 = item["sha256"]
@@ -835,30 +855,59 @@ class Source:
         )
         return ext.to_head(), data, ext, None, None
 
-    def _hydrate_candidate(self, owner, reference, f, scope):
+    def _require_hydration_time(self):
+        deadline = getattr(self._hydration, "deadline", None)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError()
+
+    def _hydrate_candidate(self, owner, reference, f, scope, *, owner_checked=False):
         store = self._store_for(reference)
         if store is not None:
             return self._hydrate_external(store, reference, f, scope)
-        head, data = self.hydrate(owner, reference, f, scope)
+        head, data = self.hydrate(owner, reference, f, scope, owner_checked=owner_checked)
+        self._require_hydration_time()
         return head, data, None, _native_snippet(data.decode("utf-8", "replace")), None
 
     def _owner_only_chain(self):
         """The bound chain of the owner-only rule's store functions in capability mode; None in direct mode."""
         return self.repository.chain if self.repository is not None else None
 
-    def _native_head(self, reference, f, scope):
+    def _filter_hidden_search_candidates(self, references, scope):
+        """Batch-check native search candidate refs against owner-only rules once per settled driver wave."""
+        if not references:
+            return frozenset()
+        native_refs = [ref for ref in references if self._store_for(ref) is None]
+        if not native_refs:
+            return frozenset()
+        if (owner_only.is_hidden is owner_only._DEFAULT_IS_HIDDEN
+                and not any(isinstance(ref, str) and owner_only._REF.fullmatch(ref) for ref in native_refs)):
+            return frozenset()
+        deadline = getattr(self._hydration, "deadline", None)
+        if deadline is None:
+            deadline = getattr(self, "_search_batch_deadline", None)
+        with self.checkout() as c:
+            def _hidden_once(cur):
+                return owner_only.hidden_candidate_refs(cur, self.deployment.id, self._owner_only_chain(), native_refs, scope)
+            return run_transient_retried(c, _hidden_once, transaction=_transaction, deadline=deadline)
+
+    def _native_head(self, reference, f, scope, *, owner_checked=False):
         try:
             enc.ref(reference)
         except ValueError:
             raise ContentRefused() from None
+        deadline = getattr(self._hydration, "deadline", None)
+        self._require_hydration_time()
         with self.checkout() as c:
             def _head_once(cur):
                 head = fa._head(cur, self.deployment.id, reference, self.repository)
+                self._require_hydration_time()
                 # E1439 (1): an imported private object answers every reader but its owner like an absent ref.
-                if head is not None and owner_only.is_hidden(cur, self.deployment.id, self._owner_only_chain(), head, scope):
+                if (not owner_checked and head is not None
+                        and owner_only.is_hidden(cur, self.deployment.id, self._owner_only_chain(), head, scope)):
                     return None
                 return head
-            head = run_transient_retried(c, _head_once, transaction=_transaction)
+            head = run_transient_retried(c, _head_once, transaction=_transaction,
+                                         deadline=deadline, before=self._require_hydration_time)
         if (head is None or head.compartment not in scope.compartment_ids or head.kind not in f["kinds"]
             or ("categories" in f and head.category not in f["categories"])):
             raise ContentRefused()
@@ -919,12 +968,13 @@ class Source:
             out.extend(chunk_bytes[sl_start:sl_end])
         return bytes(out), manifest["whole_sha256"]
 
-    def hydrate(self, owner, reference, f, scope):
+    def hydrate(self, owner, reference, f, scope, *, owner_checked=False):
         store = self._store_for(reference)
         if store is not None:
             head, data, _ext, _snip, _orig = self._hydrate_external(store, reference, f, scope)
             return head, data
-        head = self._native_head(reference, f, scope)
+        head = self._native_head(reference, f, scope, owner_checked=owner_checked)
+        self._require_hydration_time()
         if head.category == LARGE_MEDIA_CATEGORY:
             manifest_bytes = hydrate(self.cas, head.content_hash, cas_backend=getattr(self, "cas_backend", None))
             if enc.sha(manifest_bytes) != head.content_hash:
@@ -1167,7 +1217,7 @@ class Source:
                 item["superseded"] = {}
                 store = self._store_for(item["ref"])
                 ref = store.ref_for(path) if store is not None and callable(getattr(store, "ref_for", None)) else None
-                if ref is None or time.monotonic() >= deadline:
+                if ref is None or not owner.wanted() or time.monotonic() >= deadline:
                     continue
                 try:
                     head, _data, _ext, _snip, _orig = self._hydrate_candidate(owner, ref, f, scope)
@@ -1228,10 +1278,26 @@ class Source:
             })
         return items, ext_heads, ()
 
+    def _hydrate_for_search(self, owner, reference, f, scope, prepare_until, owner_checked=False):
+        if not owner.wanted():
+            raise TimeoutError()
+        self._hydration.deadline = prepare_until
+        try:
+            head, data, ext, snippet, orig_ref = self._hydrate_candidate(owner, reference, f, scope, owner_checked=owner_checked)
+            if time.monotonic() >= prepare_until:
+                raise TimeoutError()
+            return head, data, ext, snippet, data.decode("utf-8", "replace"), orig_ref
+        finally:
+            self._hydration.deadline = None
+
     def _prepare_search(self, owner, r, f, scope):
         limit = min(int(r.get("limit", 8)), 25)
         budget = r.get("budget_ms")
-        deadline = search_deadline(time.monotonic(), budget)
+        if owner.release_deadline is None:
+            owner.release_deadline = search_deadline(time.monotonic(), budget)
+        # Retrieval and hydration share the existing smaller cutoff. Assembly, current
+        # authorization and release confirmation get the remaining source budget.
+        prepare_until = owner.release_deadline - min(0.5, search_deadline(0.0, budget) / 5)
         include_codemap, codemap_only = codemap_flags(r)
         codemap_items, codemap_exts, codemap_reasons = (
             self._search_codemap(owner, r["q"], limit) if include_codemap else ([], [], ())
@@ -1255,8 +1321,6 @@ class Source:
             return prep
         futures = []
         failures = []
-        rankings = []
-        legs = []
         leg_of = {}
         for driver in getattr(self, "drivers", ()):
             compartments = getattr(driver, "compartments", None)
@@ -1272,7 +1336,7 @@ class Source:
                     continue
                 driver_scope = ids
             driver_limit = limit if getattr(driver, "ref_prefix", None) == "kf:" else min(25, max(limit, 25))
-            future = self.dispatch.submit(driver, r["q"], driver_scope, f, driver_limit, deadline)
+            future = self.dispatch.submit(driver, r["q"], driver_scope, f, driver_limit, prepare_until)
             if future is None:
                 failures.append("store-unavailable")
             else:
@@ -1294,61 +1358,115 @@ class Source:
             prep.fingerprint()
             return prep
         semantic_fallback = None
-        if futures:
-            done, pending = wait(futures, timeout=max(0, deadline - time.monotonic()))
-            if pending:
+        completed_rankings = {}
+        pending = set(futures)
+        attempted = set()
+        checked_refs = set()
+        hidden_refs = set()
+        candidates = deque()
+        hydrated = {}
+        hydration = None
+        reference = None
+        hydration_stopped = False
+
+        while pending or candidates or hydration is not None:
+            remaining = prepare_until - time.monotonic()
+            if remaining <= 0:
                 failures.append("deadline")
-                if any(leg_of.get(f_p) == "semantic" for f_p in pending):
+                if any(leg_of[future] == "semantic" for future in pending):
                     semantic_fallback = {"mode": "keyword", "reason": "embedder_timeout"}
+                # Running and expired queued work retain their Dispatcher slots until terminal.
+                break
+
+            if hydration is None and candidates and not hydration_stopped:
+                reference = candidates.popleft()
+                attempted.add(reference)
+                hydration = self.dispatch.submit_work(
+                    self._hydrate_for_search,
+                    (owner, reference, f, scope, prepare_until, reference in checked_refs),
+                    prepare_until,
+                )
+                if hydration is None:
+                    # No more hydration is admitted for this request after capacity was refused.
+                    failures.append("store-unavailable")
+                    hydration_stopped = True
+                    candidates.clear()
+
+            waiting = pending if hydration is None else pending | {hydration}
+            if not waiting:
+                break
+            done, _ = wait(waiting, timeout=max(0, prepare_until - time.monotonic()), return_when=FIRST_COMPLETED)
+            if not done:
+                continue
+
+            if hydration in done:
+                try:
+                    hydrated[reference] = hydration.result()
+                except ContentRefused:
+                    pass
+                except TimeoutError:
+                    failures.append("deadline")
+                    hydration_stopped = True
+                    candidates.clear()
+                except StoreUnavailable:
+                    failures.append("store-unavailable")
+                hydration = None
+
+            settled_drivers = pending & done
+            pending -= settled_drivers
             for future in futures:
-                if future not in done:
+                if future not in settled_drivers:
                     continue
+                leg = leg_of[future]
                 try:
                     ranking = future.result()
-                    enc.require(isinstance(ranking, list) and len(ranking) <= 25 and all(type(v) is str for v in ranking), "bounded refs")
-                    rankings.append(ranking)
-                    legs.append(leg_of[future])
+                    enc.require(isinstance(ranking, list) and len(ranking) <= 25
+                                and all(type(ref) is str for ref in ranking), "bounded refs")
+                    completed_rankings[future] = ranking
                 except SemanticFallback as fb:
                     failures.append(fb.retrieval_reason)
-                    if leg_of.get(future) == "semantic":
+                    if leg == "semantic":
                         semantic_fallback = {"mode": "keyword", "reason": fb.fallback_reason}
                 except TimeoutError:
                     failures.append("deadline")
-                    if leg_of.get(future) == "semantic":
+                    if leg == "semantic":
                         semantic_fallback = {"mode": "keyword", "reason": "embedder_timeout"}
                 except Exception:
                     failures.append("store-unavailable")
-                    if leg_of.get(future) == "semantic":
+                    if leg == "semantic":
                         semantic_fallback = {"mode": "keyword", "reason": "embedder_unavailable"}
-            if not rankings:
-                raise AuthorityUnavailable("drivers unavailable")
-        elif failures:
-            raise AuthorityUnavailable("drivers unavailable")
 
-        noted = store_notes(rankings)
-        hydrated = {}
-        self._hydration.deadline = deadline
-        try:
-            for reference, _score in rrf(rankings):
-                if time.monotonic() >= deadline:
-                    failures.append("deadline")
-                    break
-                try:
-                    head, data, ext, snippet, orig_ref = self._hydrate_candidate(owner, reference, f, scope)
-                    if time.monotonic() >= deadline:
+            if settled_drivers and not hydration_stopped:
+                # Completion order only controls when a candidate can be read.
+                ready = [completed_rankings[future] for future in futures if future in completed_rankings]
+                ranked_refs = [ref for ref, _score in rrf(ready) if ref not in attempted and ref not in hidden_refs]
+                unchecked = [ref for ref in ranked_refs if ref not in checked_refs]
+                if unchecked:
+                    self._hydration.deadline = prepare_until
+                    try:
+                        batch_hidden = self._filter_hidden_search_candidates(unchecked, scope)
+                    except TimeoutError:
                         failures.append("deadline")
-                        break
-                    text = data.decode("utf-8", "replace")
-                    hydrated[reference] = (head, data, ext, snippet, text, orig_ref)
-                except ContentRefused:
-                    continue
-                except TimeoutError:
-                    failures.append("deadline")
-                    break
-                except StoreUnavailable:
-                    failures.append("store-unavailable")
-        finally:
-            self._hydration.deadline = None
+                        hydration_stopped = True
+                        candidates.clear()
+                    except StoreUnavailable:
+                        failures.append("store-unavailable")
+                        hydration_stopped = True
+                        candidates.clear()
+                    else:
+                        checked_refs.update(unchecked)
+                        hidden_refs.update(batch_hidden)
+                    finally:
+                        self._hydration.deadline = None
+                if not hydration_stopped:
+                    candidates = deque(ref for ref in ranked_refs if ref not in hidden_refs)
+
+        # Fusion and annotation always consume ranks in driver order.
+        rankings = [completed_rankings[future] for future in futures if future in completed_rankings]
+        legs = [leg_of[future] for future in futures if future in completed_rankings]
+        if not rankings:
+            raise AuthorityUnavailable("drivers unavailable")
+        noted = store_notes(rankings)
 
         filtered_rankings = [[ref for ref in ranking if ref in hydrated] for ranking in rankings]
         results = []
@@ -1415,8 +1533,22 @@ class Source:
             if qr_mode == "on" and len(results) > 1:
                 self._apply_s2_order(results, released_meta, analysis)
             response["reading"] = analysis["reading"]
-        if noted:
-            self._superseded(owner, results, noted, scope, f, deadline)
+        superseded = [item for item in results if (noted.get(item["ref"]) or {}).get("supersededPath") is not None]
+        if superseded:
+            # Optional link hydration cannot mutate the prepared answer after the worker times out.
+            for item in superseded:
+                item["superseded"] = {}
+            annotated = [dict(item) for item in results]
+            extra = self.dispatch.submit_work(
+                self._superseded, (owner, annotated, noted, scope, f, prepare_until), prepare_until,
+            )
+            if extra is not None:
+                try:
+                    extra.result(timeout=max(0, prepare_until - time.monotonic()))
+                except TimeoutError:
+                    pass
+                else:
+                    results[:] = annotated
         if "deadline" in reasons:
             response["deadline_fired"] = deadline_fired(budget)
         if owner.tool == "explain":
@@ -1899,18 +2031,25 @@ def _run_owner_sync(source, tool, raw_body: bytes):
             if result.status in (400, 413):
                 raise ValueError("invalid_request")
             raise Unavailable("unavailable")
+        if not owner.release_window_open():
+            raise Unavailable("release deadline")
         if not reservation.start():
             raise Unavailable("cancelled")
         try:
             conf = source.confirmation(owner, result)
         finally:
             reservation.finish()
+        if not owner.release_window_open():
+            raise Unavailable("release deadline")
         body, _ = result.release(
             bounds=source.bounds, confirm=lambda: conf,
             reverify=lambda: source.assertion_clock(owner),
             monitor_ready=source.monitor, monotonic_ns=time.monotonic_ns,
         )
-        return json.loads(body)
+        answer = json.loads(body)
+        if not owner.release_window_open():
+            raise Unavailable("release deadline")
+        return answer
     finally:
         owner.suppress()
         reservation.cancel()
@@ -1928,6 +2067,9 @@ class ExactResponse:
     async def __call__(self, scope, receive, send):
         if not self.owner.wanted():
             return
+        if not self.owner.release_window_open():
+            await Response(b'{"error":"unavailable"}', 503, media_type="application/json")(scope, receive, send)
+            return
         try:
             body, _ = self.envelope.release(
                 bounds=self.source.bounds, confirm=lambda: self.confirmation,
@@ -1940,9 +2082,19 @@ class ExactResponse:
             return
         if not self.owner.wanted():
             return
-        # Exceptions propagate: uncertain header/body send must never be retried.
+        if not self.owner.release_window_open():
+            await Response(b'{"error":"unavailable"}', 503, media_type="application/json")(scope, receive, send)
+            return
+        async def send_current(message):
+            if message["type"] == "http.response.body" and (
+                not self.owner.wanted() or not self.owner.release_window_open()
+            ):
+                raise Unavailable("release deadline or cancellation")
+            await send(message)
+
+        # An uncertain or expired send must never be retried.
         try:
-            await Response(body, 200, media_type="application/json")(scope, receive, send)
+            await Response(body, 200, media_type="application/json")(scope, receive, send_current)
         except Exception:
             return  # Start/body may have reached peer; never retry/error-start.
 
@@ -2070,7 +2222,7 @@ def application(source, *, governor=None, notes_driver=None, stats_control=None,
                 return ReservedResponse(Response(result.body, result.status, media_type="application/json"), reservation, owner)
 
             def confirm():
-                if not reservation.start():
+                if not owner.release_window_open() or not reservation.start():
                     return None
                 try:
                     return source.confirmation(owner, result)

@@ -34,7 +34,7 @@ def verify_shared_writers(value,accounts):
 # grants. Every field of the contract's element schema is checked here; the seven fields the CodeMap core slice
 # (RM-1b, design v2 section 4.2) adds are admitted, each optional and typed. PROVISIONAL for those seven: the core
 # slice's updated fixture is the authority, and this verifier is re-pinned to it when that slice lands. A violation
-# fails the whole snapshot like every other malformed shape. `forge_hosts` and `forge_credentials` are not read here.
+# fails the whole snapshot like every other malformed shape. `forge_hosts` and `forge_credentials` are validated alongside `repositories` and projected via `build_codemap_snapshot_slice`.
 REPOSITORY_LIMIT=1000          # the contract's hard maximum of repository records per Service
 REPOSITORY_GRANT_CAP=100000    # grantCapMaximum; repository grants are counted on their own, never with project grants
 REPOSITORY_REQUIRED=frozenset(("id","label","active","enabled","url","branch","interval_hours","quiet_window","credential_ref","grants"))
@@ -104,6 +104,194 @@ def verify_repositories(value,accounts,groups):
         out[r["id"]]=r
     if grants>REPOSITORY_GRANT_CAP:raise ValueError("repositories_malformed")
     return out
+
+FORGE_HOST_REQUIRED = frozenset(("host", "port", "schemes", "ssh_host_key", "allow_private_address", "require_credential"))
+FORGE_HOST_OPTIONAL = frozenset(("id", "provider_type", "api_base_url"))
+FORGE_CREDENTIAL_REQUIRED = frozenset(("name", "host", "port", "allowed_url_prefixes", "audience_ceiling_groups", "audience_ceiling_projects"))
+FORGE_CREDENTIAL_OPTIONAL = frozenset(("credential_scope", "provider_type", "org_name", "usable_by"))
+FORGE_PROVIDER_TYPES = frozenset(("gitea", "forgejo", "github", "gitlab", "git"))
+FORGE_CREDENTIAL_SCOPES = frozenset(("repo", "org"))
+_FORGE_HOST = re.compile(r"[^\s*?/#]+")
+_FORGE_PREFIX = re.compile(r"(https|ssh)://\S+|[^\s:@]+@[^\s:]+:\S*")
+
+
+def _forge_host_valid(value):
+    return isinstance(value, str) and 0 < len(value) <= 255 and _FORGE_HOST.fullmatch(value) is not None
+
+
+def _forge_port_valid(value):
+    return value is None or (type(value) is int and 1 <= value <= 65535)
+
+
+def verify_forge_hosts(value):
+    """Strict shape validation of optional top-level `forge_hosts` list; any violation fails the whole snapshot."""
+    if not isinstance(value, list) or len(value) > REPOSITORY_LIMIT:
+        raise ValueError("forge_hosts_malformed")
+    seen = set()
+    out = []
+    for item in value:
+        if not isinstance(item, dict) or not FORGE_HOST_REQUIRED <= set(item) or not set(item) <= FORGE_HOST_REQUIRED | FORGE_HOST_OPTIONAL:
+            raise ValueError("forge_hosts_malformed")
+        if not _forge_host_valid(item["host"]) or not _forge_port_valid(item["port"]):
+            raise ValueError("forge_hosts_malformed")
+        key = (item["host"].strip().lower(), item["port"])
+        if key in seen:
+            raise ValueError("forge_hosts_malformed")
+        seen.add(key)
+        schemes = item["schemes"]
+        if not isinstance(schemes, list) or not schemes or any(not isinstance(s, str) or s not in ("https", "ssh") for s in schemes):
+            raise ValueError("forge_hosts_malformed")
+        if len(set(schemes)) != len(schemes):
+            raise ValueError("forge_hosts_malformed")
+        ssh_key = item["ssh_host_key"]
+        if ssh_key is not None and (not isinstance(ssh_key, str) or not 0 < len(ssh_key) <= 512 or any(ord(ch) < 32 or ord(ch) == 127 for ch in ssh_key)):
+            raise ValueError("forge_hosts_malformed")
+        if type(item["allow_private_address"]) is not bool or type(item["require_credential"]) is not bool:
+            raise ValueError("forge_hosts_malformed")
+        if "id" in item and not _repository_text(item["id"]):
+            raise ValueError("forge_hosts_malformed")
+        if "provider_type" in item and item["provider_type"] not in FORGE_PROVIDER_TYPES:
+            raise ValueError("forge_hosts_malformed")
+        if "api_base_url" in item:
+            api_url = item["api_base_url"]
+            if api_url is not None and (not isinstance(api_url, str) or not 0 < len(api_url) <= 512 or any(ch.isspace() for ch in api_url) or not (api_url.startswith("https://") or api_url.startswith("http://"))):
+                raise ValueError("forge_hosts_malformed")
+        out.append(item)
+    return out
+
+
+def verify_forge_credentials(value):
+    """Strict shape validation of optional top-level `forge_credentials` list; any violation fails the whole snapshot."""
+    if not isinstance(value, list) or len(value) > REPOSITORY_LIMIT:
+        raise ValueError("forge_credentials_malformed")
+    seen = set()
+    out = []
+    for item in value:
+        if not isinstance(item, dict) or not FORGE_CREDENTIAL_REQUIRED <= set(item) or not set(item) <= FORGE_CREDENTIAL_REQUIRED | FORGE_CREDENTIAL_OPTIONAL:
+            raise ValueError("forge_credentials_malformed")
+        name = item["name"]
+        if not isinstance(name, str) or _CREDENTIAL.fullmatch(name) is None or name in seen:
+            raise ValueError("forge_credentials_malformed")
+        seen.add(name)
+        if not _forge_host_valid(item["host"]) or not _forge_port_valid(item["port"]):
+            raise ValueError("forge_credentials_malformed")
+        prefixes = item["allowed_url_prefixes"]
+        if not isinstance(prefixes, list) or any(not isinstance(p, str) or not 0 < len(p) <= 2000 or _FORGE_PREFIX.fullmatch(p) is None for p in prefixes):
+            raise ValueError("forge_credentials_malformed")
+        for uuid_list_key in ("audience_ceiling_groups", "audience_ceiling_projects"):
+            vals = item[uuid_list_key]
+            if not isinstance(vals, list) or any(not isinstance(v, str) or _UUID.fullmatch(v) is None for v in vals):
+                raise ValueError("forge_credentials_malformed")
+        if "usable_by" in item:
+            vals = item["usable_by"]
+            if not isinstance(vals, list) or any(not isinstance(v, str) or _UUID.fullmatch(v) is None for v in vals):
+                raise ValueError("forge_credentials_malformed")
+        if "credential_scope" in item and item["credential_scope"] not in FORGE_CREDENTIAL_SCOPES:
+            raise ValueError("forge_credentials_malformed")
+        if "provider_type" in item and item["provider_type"] not in FORGE_PROVIDER_TYPES:
+            raise ValueError("forge_credentials_malformed")
+        if "org_name" in item and item["org_name"] is not None and not _repository_text(item["org_name"]):
+            raise ValueError("forge_credentials_malformed")
+        out.append(item)
+    return out
+
+
+def _repo_url_host_port(url):
+    from urllib.parse import urlparse
+    if "://" in url:
+        parsed = urlparse(url)
+        return (parsed.hostname or "").strip().lower(), parsed.port
+    at_part = url.split("@", 1)[-1]
+    host = at_part.split(":", 1)[0].strip().lower()
+    return host, None
+
+
+def build_codemap_snapshot_slice(payload, deployment_id, compartment_ids_by_repo, *, generation=None):
+    """Validate forge_hosts/forge_credentials strictly and build the CodeMap snapshot slice."""
+    if "forge_hosts" in payload:
+        verify_forge_hosts(payload["forge_hosts"])
+    if "forge_credentials" in payload:
+        verify_forge_credentials(payload["forge_credentials"])
+    gen = payload["generation"] if generation is None else int(generation)
+    host_provider_by_key = {}
+    host_provider_by_host = {}
+    forge_hosts = []
+    for h in payload.get("forge_hosts") or ():
+        host_key = h["host"].strip().lower()
+        port = h["port"]
+        provider = h.get("provider_type") or "git"
+        host_provider_by_key[(host_key, port)] = provider
+        host_provider_by_host.setdefault(host_key, provider)
+        entry = {
+            "id": h.get("id") or (f"{host_key}:{port}" if port is not None else host_key),
+            "host": host_key,
+            "port": port,
+            "schemes": [s.lower() for s in h["schemes"]],
+            "ssh_host_key": h["ssh_host_key"],
+            "allow_private_address": bool(h["allow_private_address"]),
+            "require_credential": bool(h["require_credential"]),
+            "provider_type": provider,
+            "api_base_url": h.get("api_base_url"),
+        }
+        forge_hosts.append(entry)
+
+    forge_credentials = []
+    for c in payload.get("forge_credentials") or ():
+        forge_credentials.append({
+            "name": c["name"],
+            "host": c["host"].strip().lower(),
+            "port": c["port"],
+            "allowed_url_prefixes": list(c["allowed_url_prefixes"]),
+            "credential_scope": c.get("credential_scope", "repo"),
+            "provider_type": c.get("provider_type", "git"),
+            "org_name": c.get("org_name"),
+            "usable_by": list(c.get("usable_by") or ()),
+            "audience_ceiling_groups": list(c["audience_ceiling_groups"]),
+            "audience_ceiling_projects": list(c["audience_ceiling_projects"]),
+        })
+
+    repos = []
+    for r in payload.get("repositories") or ():
+        repo_id = r["id"]
+        comp_id = compartment_ids_by_repo.get(repo_id)
+        if not comp_id:
+            raise ValueError(f"missing repository compartment_id for {repo_id}")
+        r_host, r_port = _repo_url_host_port(r["url"])
+        provider = host_provider_by_key.get((r_host, r_port)) or host_provider_by_host.get(r_host) or "git"
+        group_ids = [g["subject_id"] for g in r["grants"] if g.get("subject_type") == "group"]
+        entry = {
+            "id": repo_id,
+            "compartment_id": comp_id,
+            "label": r["label"],
+            "display_name": r["label"],
+            "active": bool(r["active"]),
+            "enabled": bool(r["enabled"]),
+            "state": "active" if r["active"] else "disabled",
+            "url": r["url"],
+            "provider_type": provider,
+            "credential_ref": r["credential_ref"],
+            "branch_mode": r.get("branch_mode", "auto"),
+            "branch": r["branch"],
+            "extra_branches": list(r.get("extra_branches") or ()),
+            "release_globs": list(r.get("release_globs") or ()),
+            "max_tracked_branches": int(r.get("max_tracked_branches", 3)),
+            "interval_hours": int(r["interval_hours"]),
+            "quiet_window": r["quiet_window"],
+            "grants": [dict(g) for g in r["grants"]],
+            "group_ids": group_ids,
+        }
+        for opt in ("owner_principal_id", "project_id", "registrant"):
+            if opt in r:
+                entry[opt] = r[opt]
+        repos.append(entry)
+
+    return {
+        "deployment_id": str(deployment_id),
+        "generation": gen,
+        "forge_hosts": forge_hosts,
+        "forge_credentials": forge_credentials,
+        "repositories": repos,
+    }
 
 def strict_json(raw):
     def pairs(items):

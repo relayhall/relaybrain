@@ -384,6 +384,263 @@ class Tests(unittest.TestCase):
   refs_moc = [item["ref"] for item in json.loads(prepared_moc.body)["results"]]
   self.assertIn("moc.md", refs_moc)
 
+ def test_pending_semantic_leg_preserves_scoped_keyword_hits_on_the_first_search(self):
+  body = b"local synthetic keyword match"
+  digest = enc.sha(body)
+  Path(self.tmp.name, digest).write_bytes(body)
+  head = enc.Head("fixture.md", COMP, 1, digest, len(body), "Fixture", "Fixture scope", "docs", "relaybrain:note")
+  allowed_scope = PrefilterScope(DEP, "A", (COMP,), 1, 1, 1, 1, datetime.now(timezone.utc), "read")
+  empty_scope = replace(allowed_scope, compartment_ids=())
+  budget_ms = 600
+
+  class Lexical:
+   leg = "lexical"
+   def query(self, q, scope, filters, limit, deadline):
+    return [head.reference] if q == "keyword match" else []
+
+  class Semantic:
+   leg = "semantic"
+   calls = 0
+   def query(self, q, scope, filters, limit, deadline):
+    self.calls += 1
+    if self.calls == 1:
+     # A slow leg that ends at its absolute cutoff. The lexical leg has had
+     # a hit available throughout, and the scope and CAS checks still apply.
+     paused.wait(max(0, deadline-time.monotonic()))
+     raise TimeoutError()
+    if q == "offline":
+     raise n.SemanticFallback("store-unavailable", "embedder_unavailable")
+    return []
+
+  paused = threading.Event()
+  semantic = Semantic()
+  self.s.drivers = [Lexical(), semantic]
+
+  def search(q, scope=allowed_scope):
+   request = {"protocol_version":2, "q":q, "budget_ms":budget_ms, "filter":{"version":2,"kinds":["docs"]}}
+   owner = n.RequestOwner(self.s, "search", json.dumps(request).encode(), False)
+   started = time.monotonic()
+   with patch.object(self.s, "prefilter", return_value=scope), patch.object(n, "_transaction", lambda _c: checkout()), patch.object(fa, "_head", return_value=head) as read_head, patch.object(n.owner_only, "is_hidden", return_value=False):
+    response = json.loads(self.s.prepare(owner, request, request["filter"]).body)
+   return response, time.monotonic()-started, read_head.call_count
+
+  first, elapsed, _ = search("keyword match")
+  self.assertLess(elapsed, budget_ms/1000+0.15)
+  self.assertEqual([hit["ref"] for hit in first["results"]], [head.reference])
+  self.assertEqual(first["retrieval"], {"status":"partial","reasons":["deadline"]})
+  self.assertEqual(first["deadline_fired"], "caller_deadline")
+
+  repeated, _, _ = search("keyword match")
+  self.assertEqual([hit["ref"] for hit in repeated["results"]], [head.reference])
+  self.assertEqual(repeated["retrieval"], {"status":"complete","reasons":[]})
+  self.assertNotIn("deadline_fired", repeated)
+
+  miss, _, _ = search("genuine miss")
+  self.assertEqual(miss["results"], [])
+  self.assertEqual(miss["retrieval"], {"status":"complete","reasons":[]})
+  offline, _, _ = search("offline")
+  self.assertEqual(offline["retrieval"], {"status":"partial","reasons":["store-unavailable"]})
+  calls = semantic.calls
+  denied, _, reads = search("keyword match", empty_scope)
+  self.assertEqual(denied["results"], [])
+  self.assertEqual(denied["retrieval"], {"status":"complete","reasons":[]})
+  self.assertEqual(semantic.calls, calls)
+  self.assertEqual(reads, 0)
+
+
+ def test_ready_ranking_hydrates_while_other_driver_waits_in_either_order(self):
+  first_body = b"synthetic early match"
+  late_body = b"synthetic second match"
+  heads = {}
+  for reference, body in (("early.md", first_body), ("late.md", late_body)):
+   digest = enc.sha(body)
+   Path(self.tmp.name, digest).write_bytes(body)
+   heads[reference] = enc.Head(reference, COMP, 1, digest, len(body), reference, "Scope", "docs", "relaybrain:note")
+  scope = PrefilterScope(DEP, "A", (COMP,), 1, 1, 1, 1, datetime.now(timezone.utc), "read")
+
+  for fast_leg, order in (("lexical", "fast-first"), ("semantic", "slow-first")):
+   with self.subTest(fast_leg=fast_leg, order=order):
+    head_started = threading.Event()
+    reads = []
+
+    class Ready:
+     leg = fast_leg
+     def query(self, q, ids, filters, limit, deadline):
+      return ["early.md"]
+
+    class Waiting:
+     leg = "lexical" if fast_leg == "semantic" else "semantic"
+     def query(self, q, ids, filters, limit, deadline):
+      if not head_started.wait(max(0, deadline-time.monotonic())):
+       raise TimeoutError()
+      return ["early.md", "late.md"]
+
+    def read_head(_c, _dep, reference, _repo):
+     reads.append(reference)
+     head_started.set()
+     return heads[reference]
+
+    ready, waiting = Ready(), Waiting()
+    self.s.drivers = [ready, waiting] if order == "fast-first" else [waiting, ready]
+    request = {"protocol_version": 2, "q": "synthetic match", "budget_ms": 600,
+               "filter": {"version": 2, "kinds": ["docs"]}}
+    owner = n.RequestOwner(self.s, "search", json.dumps(request).encode(), False)
+    with patch.object(self.s, "prefilter", return_value=scope), patch.object(n, "_transaction", lambda _c: checkout()), patch.object(fa, "_head", side_effect=read_head), patch.object(n.owner_only, "is_hidden", return_value=False):
+     answer = json.loads(self.s.prepare(owner, request, request["filter"]).body)
+    self.assertEqual(answer["retrieval"], {"status": "complete", "reasons": []})
+    self.assertEqual([hit["ref"] for hit in answer["results"]], ["early.md", "late.md"])
+    self.assertEqual(reads, ["early.md", "late.md"])
+
+
+ def test_all_ready_rankings_read_each_candidate_once_when_every_object_is_denied(self):
+  scope = PrefilterScope(DEP, "A", (COMP,), 1, 1, 1, 1, datetime.now(timezone.utc), "read")
+
+  class Fast:
+   def __init__(self, leg, refs):
+    self.leg = leg
+    self.refs = refs
+   def query(self, q, ids, filters, limit, deadline):
+    return self.refs
+
+  self.s.drivers = [Fast("lexical", ["one.md", "two.md"]), Fast("semantic", ["two.md", "one.md"])]
+  request = {"protocol_version": 2, "q": "synthetic", "budget_ms": 600,
+             "filter": {"version": 2, "kinds": ["docs"]}}
+  owner = n.RequestOwner(self.s, "search", json.dumps(request).encode(), False)
+  with patch.object(self.s, "prefilter", return_value=scope), patch.object(n, "_transaction", lambda _c: checkout()), patch.object(fa, "_head", return_value=None) as read_head:
+   answer = json.loads(self.s.prepare(owner, request, request["filter"]).body)
+  self.assertEqual(answer["results"], [])
+  self.assertEqual(answer["retrieval"], {"status": "complete", "reasons": []})
+  self.assertCountEqual([call.args[2] for call in read_head.call_args_list], ["one.md", "two.md"])
+
+
+ def test_stalled_first_or_later_hydration_leaves_time_for_current_release(self):
+  scope = PrefilterScope(DEP, "A", (COMP,), 1, 1, 1, 1, datetime.now(timezone.utc), "read")
+  data = b"synthetic scoped result"
+  digest = enc.sha(data)
+  Path(self.tmp.name, digest).write_bytes(data)
+  refs = ["first.md", "second.md", "third.md"]
+  heads = {ref: enc.Head(ref, COMP, 1, digest, len(data), ref, "Scope", "docs", "relaybrain:note") for ref in refs}
+
+  class Lexical:
+   leg = "lexical"
+   def query(self, q, ids, filters, limit, deadline):
+    return refs
+
+  self.s.drivers = [Lexical()]
+  for blocked, expected in (("first.md", []), ("second.md", ["first.md"])):
+   with self.subTest(blocked=blocked):
+    gate = threading.Event()
+    reads = []
+    scheduled = []
+    submit = self.s.dispatch.submit_work
+    request = {"protocol_version": 2, "q": "synthetic authorized result", "budget_ms": 650,
+               "filter": {"version": 2, "kinds": ["docs"]}}
+    owner = n.RequestOwner(self.s, "search", json.dumps(request).encode(), False)
+
+    def read_head(_c, _dep, reference, _repo):
+     reads.append(reference)
+     if reference == blocked:
+      gate.wait(3)
+     return heads[reference]
+
+    def record_submission(*args):
+     future = submit(*args)
+     if future is not None:
+      scheduled.append(future)
+     return future
+
+    def finalizer(_c, _deployment, _chain, _attempt, prepared, **_options):
+     self.assertEqual([head.reference for head in prepared.heads], expected)
+     self.assertTrue(owner.release_window_open())
+     return envelope
+
+    envelope = self.envelope()
+    with patch.object(self.s, "prefilter", return_value=scope), patch.object(n, "_transaction", lambda _c: checkout()), patch.object(fa, "_head", side_effect=read_head), patch.object(n.owner_only, "is_hidden", return_value=False), patch.object(self.s.dispatch, "submit_work", side_effect=record_submission), patch.object(n, "hydrate", wraps=n.hydrate) as read_cas, patch.object(fa, "finalize", side_effect=finalizer) as seal:
+     try:
+      owner.prepared = self.s.prepare(owner, request, request["filter"])
+      answer = json.loads(owner.prepared.body)
+      self.assertEqual([hit["ref"] for hit in answer["results"]], expected)
+      self.assertEqual(answer["retrieval"], {"status": "partial", "reasons": ["deadline"]})
+      self.assertEqual(answer["deadline_fired"], "caller_deadline")
+      self.assertIs(owner.finish(), envelope)
+      seal.assert_called_once()
+     finally:
+      gate.set()
+      for future in scheduled:
+       future.exception(timeout=2)
+     self.assertEqual(reads, expected + [blocked])
+     self.assertEqual(read_cas.call_count, len(expected))
+
+ def test_stalled_work_uses_existing_dispatcher_capacity_until_terminal(self):
+  dispatch = n.Dispatcher()
+  self.addCleanup(dispatch.close)
+  gate = threading.Event()
+  all_workers_started = threading.Event()
+  lock = threading.Lock()
+  starts = 0
+
+  def blocked_work():
+   nonlocal starts
+   with lock:
+    starts += 1
+    if starts == 8:
+     all_workers_started.set()
+   gate.wait(3)
+
+  deadline = time.monotonic() + 0.7
+  admitted = []
+  try:
+   for _ in range(32):
+    admitted.append(dispatch.submit_work(blocked_work, (), deadline))
+   self.assertTrue(all_workers_started.wait(1))
+   self.assertTrue(all(future is not None for future in admitted))
+   self.assertTrue(all(dispatch.submit_work(blocked_work, (), deadline) is None for _ in range(20)))
+   threading.Event().wait(max(0, deadline - time.monotonic()) + 0.01)
+   self.assertIsNone(dispatch.submit_work(blocked_work, (), time.monotonic()+1))
+  finally:
+   gate.set()
+   for future in admitted:
+    if future is not None:
+     future.exception(timeout=2)
+  self.assertEqual(starts, 8)
+  self.assertEqual(dispatch.submit_work(lambda: 1, (), time.monotonic()+1).result(timeout=2), 1)
+
+ def test_search_budget_suppresses_wire_body_that_became_late_after_confirmation(self):
+  for stage in ("confirmation", "headers"):
+   with self.subTest(stage=stage):
+    owner = n.RequestOwner(self.s, "search", b"{}", False)
+    owner.release_deadline = time.monotonic() + 10
+    sent = []
+
+    class Envelope:
+     def release(self, **_kwargs):
+      if stage == "confirmation":
+       owner.release_deadline = time.monotonic() - 1
+      return b"synthetic late content", None
+
+    async def receive():
+     return {"type": "http.request", "body": b""}
+
+    async def send(message):
+     sent.append(message)
+     if stage == "headers" and message["type"] == "http.response.start":
+      owner.release_deadline = time.monotonic() - 1
+
+    asyncio.run(n.ExactResponse(self.s, owner, Envelope(), object())({"type": "http", "method": "POST"}, receive, send))
+    if stage == "confirmation":
+     self.assertEqual(sent[0]["status"], 503)
+     self.assertEqual(sent[1]["body"], b'{"error":"unavailable"}')
+    else:
+     self.assertEqual([message["type"] for message in sent], ["http.response.start"])
+
+ def test_expired_search_before_finalization_records_the_standard_denial(self):
+  owner = n.RequestOwner(self.s, "search", b"{}", False)
+  owner.release_deadline = time.monotonic() - 1
+  with patch.object(owner, "_deny", wraps=owner._deny) as deny, patch.object(fa, "deny_request"), patch.object(fa, "finalize") as seal:
+   self.assertEqual(owner.finish().status, 503)
+  deny.assert_called_once_with("store_unavailable", 503, "unavailable", evaluate=True)
+  seal.assert_not_called()
+
  def test_native_snippet_strips_frontmatter_comments_links_and_prefers_matching_chunk(self):
   note_body = (
    "---\n"
@@ -432,5 +689,54 @@ class Tests(unittest.TestCase):
   self.assertIn("Alias [Bracket", cleaned_intro)
   self.assertNotIn("rb:link/", cleaned_intro)
   self.assertNotIn("20260710T205230--c4c4f3c1|", cleaned_intro)
+
+ def test_search_batches_owner_only_candidate_checks_instead_of_one_at_a_time(self):
+  note_a = "note/" + "1" * 32
+  note_b = "note/" + "2" * 32
+  body_a = b"shared batch search visible note"
+  body_b = b"imported private hidden note"
+  digest_a = enc.sha(body_a)
+  Path(self.tmp.name, digest_a).write_bytes(body_a)
+  head_a = enc.Head(note_a, COMP, 1, digest_a, len(body_a), "Visible", "Label", "docs", "relaybrain:note")
+  scope = PrefilterScope(DEP, "A", (COMP,), 1, 1, 1, 1, datetime.now(timezone.utc), "read")
+
+  class OneDriver:
+   leg = "lexical"
+   def query(self, q, ids, filters, limit, deadline):
+    return [note_b, note_a]
+
+  seen_refs = []
+
+  class BatchCur:
+   def execute(self, sql, params=None):
+    return self
+   def fetchall(self):
+    return []
+
+  @contextmanager
+  def tx(_c):
+   yield BatchCur()
+
+  def batch_hidden(cur, dep, chain, refs, _scope):
+   seen_refs.append(list(refs))
+   return frozenset({note_b})
+
+  self.s.drivers = [OneDriver()]
+  req = {"protocol_version": 2, "q": "batch", "budget_ms": 500, "filter": {"version": 2, "kinds": ["docs"]}}
+  owner = n.RequestOwner(self.s, "search", json.dumps(req).encode(), False)
+  with (patch.object(self.s, "prefilter", return_value=scope),
+        patch.object(n, "_transaction", tx),
+        patch.object(fa, "_head", side_effect=lambda _c, _d, r, _repo: head_a if r == note_a else None) as read_head,
+        patch.object(n.owner_only, "hidden_candidate_refs", side_effect=batch_hidden) as batch_spy,
+        patch.object(n.owner_only, "is_hidden") as per_item_spy):
+   prepared = self.s.prepare(owner, req, req["filter"])
+
+  body = json.loads(prepared.body)
+  self.assertEqual([hit["ref"] for hit in body["results"]], [note_a])
+  batch_spy.assert_called_once()
+  self.assertEqual(seen_refs, [[note_b, note_a]])
+  per_item_spy.assert_not_called()
+  # Hidden note_b was pruned before hydration, so _head was only fetched for visible note_a.
+  self.assertEqual(read_head.call_count, 1)
 
 if __name__=="__main__":unittest.main()

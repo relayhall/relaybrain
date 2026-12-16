@@ -210,11 +210,18 @@ class A2Startup(unittest.TestCase):
         self.assertFalse(self.logged("awaiting-checkpoint"))
 
     def test_the_other_verdicts_still_refuse_at_once(self):
-        ps.FakeConnection.state = {"initialized": True, "denied": True}
-        s = ps.ServiceTests.service(self, log=self.lines.append, checkpoint_window=WINDOW)
+        reads = []
+        ps.FakeConnection.state = {
+            "initialized": True,
+            "denied": True,
+            "observe": lambda: (reads.append(1), (now(), now() + 60 * SECOND, 5))[1],
+        }
+        s = ps.ServiceTests.service(self, log=self.lines.append, checkpoint_window=10.0)
         outcome, elapsed = self.build(s)
         self.assertEqual(str(outcome.get("error")), "lifecycle/readiness prerequisite (denied)")
-        self.assertLess(elapsed, WINDOW)
+        self.assertEqual(len(reads), 1, "denied must refuse on the first check without waiting")
+        self.assertFalse(self.logged("awaiting-checkpoint"))
+        self.assertLess(elapsed, 10.0)
 
 
 class Window(unittest.TestCase):

@@ -46,7 +46,13 @@ REF_PREFIX = {REPORT_KIND: 'relayhall/report/', TASK_KIND: 'relayhall/task/'}
 SHARED_VISIBILITIES = ('default',)
 LOOPBACK_NAMES = ('localhost',)
 PUBLICATION_CONTRACT_PATH = '/board-publication/contract'
-PUBLICATION_CONTRACT = {'protocolVersion': 1, 'audience': 'project', 'releaseAuthorization': 'current'}
+PUBLICATION_RECONCILE_PATH = '/board-publication/reconcile'
+PUBLICATION_ACKS_PATH = '/board-publication/acks'
+PUBLICATION_DECISIONS_PREFIX = '/board-publication/decisions/'
+PUBLICATION_BROKER_GET_PATH = '/board-publication/broker/get'
+PUBLICATION_CONTRACT = {'protocolVersion': 2, 'audience': 'project', 'releaseAuthorization': 'current'}
+RECONCILE_PAGE_LIMIT = 100
+RECONCILE_KNOWN_REFS_MAX = 25
 
 
 class ConnectorError(Exception):
@@ -125,8 +131,8 @@ class RelayHallClient:
             raise ConnectorError('credential unavailable')
         return token
 
-    def get(self, path: str, params: dict | None = None):
-        """(status, decoded JSON or None). 200 and 404 are answers; anything else is ConnectorError."""
+    def _send(self, method: str, path: str, *, params: dict | None = None, payload: dict | None = None,
+              headers: dict | None = None, allow_statuses=(404,)):
         if not path.startswith('/') or '..' in path:
             raise ConnectorError('path')
         query = ('?' + urllib.parse.urlencode(params)) if params else ''
@@ -134,16 +140,25 @@ class RelayHallClient:
             wait = self.pause - (self.clock() - self._last)
             if wait > 0:
                 self.sleep(wait)
-        request = urllib.request.Request(self.base + path + query, method='GET',
-                                         headers={'Authorization': 'Bearer ' + self.credential(), 'Accept': 'application/json'})
+        req_headers = {'Authorization': 'Bearer ' + self.credential(), 'Accept': 'application/json'}
+        if headers:
+            req_headers.update(headers)
+        data = None
+        if payload is not None:
+            req_headers['Content-Type'] = 'application/json'
+            data = json.dumps(payload).encode('utf-8')
+        request = urllib.request.Request(self.base + path + query, data=data, method=method, headers=req_headers)
         self.requests += 1
         try:
             try:
                 with self.opener.open(request, timeout=self.timeout) as response:
-                    status, payload = response.status, response.read(BODY_MAX + 1)
+                    status, raw = response.status, response.read(BODY_MAX + 1)
             except urllib.error.HTTPError as error:
-                status, payload = error.code, b''
-                error.close()
+                status = error.code
+                try:
+                    raw = error.read(BODY_MAX + 1) if status in allow_statuses else b''
+                finally:
+                    error.close()
         except ConnectorError:
             raise
         except Exception:
@@ -153,13 +168,29 @@ class RelayHallClient:
         if status == 404:
             return 404, None
         if status != 200:
+            if status in allow_statuses:
+                if len(raw) > BODY_MAX:
+                    return status, None
+                try:
+                    return status, (json.loads(raw.decode('utf-8')) if raw else None)
+                except (UnicodeDecodeError, ValueError):
+                    return status, None
             raise ConnectorError('status %d' % status if 100 <= status <= 599 else 'status')
-        if len(payload) > BODY_MAX:
+        if len(raw) > BODY_MAX:
             raise ConnectorError('response too large')
         try:
-            return 200, json.loads(payload.decode('utf-8'))
+            return 200, json.loads(raw.decode('utf-8'))
         except (UnicodeDecodeError, ValueError):
             raise ConnectorError('response not JSON') from None
+
+    def get(self, path: str, params: dict | None = None):
+        """(status, decoded JSON or None). 200 and 404 are answers; anything else is ConnectorError."""
+        return self._send('GET', path, params=params)
+
+    def post(self, path: str, payload: dict | None = None, *, headers: dict | None = None, allow_statuses=(404,)):
+        """(status, decoded JSON or None) for Pilot v2 control-plane / broker endpoints."""
+        return self._send('POST', path, payload=payload if payload is not None else {}, headers=headers,
+                          allow_statuses=allow_statuses)
 
 
 # ---- the operator's project map and the fail-closed policy ------------------------------------------------------------
@@ -232,9 +263,11 @@ def _line(label, value) -> str:
 
 def render_report(row: dict) -> str:
     text = '# %s\n\n' % str(row.get('title') or '').replace('\n', ' ')
+    created = row.get('createdAt') or row.get('created_at')
+    updated = row.get('updatedAt') or row.get('updated_at')
     text += _line('Project', row.get('project_name')) + _line('Author', row.get('author_actor_name')) + \
-        _line('Tags', ', '.join(str(t) for t in row.get('tags') or [])) + _line('Created', row.get('created_at')) + \
-        _line('Updated', row.get('updated_at'))
+        _line('Tags', ', '.join(str(t) for t in row.get('tags') or [])) + _line('Created', created) + \
+        _line('Updated', updated)
     if row.get('summary'):
         text += '\n## Summary\n\n%s\n' % row['summary']
     text += '\n%s\n' % (row.get('content') or '')
@@ -243,9 +276,11 @@ def render_report(row: dict) -> str:
 
 def render_task(row: dict) -> str:
     text = '# %s\n\n' % str(row.get('title') or '').replace('\n', ' ')
+    created = row.get('createdAt') or row.get('created')
+    updated = row.get('updatedAt') or row.get('updated')
     text += _line('Project', row.get('project')) + _line('Status', row.get('status')) + _line('Priority', row.get('priority')) + \
-        _line('Tags', ', '.join(str(t) for t in row.get('tags') or [])) + _line('Created', row.get('created')) + \
-        _line('Updated', row.get('updated'))
+        _line('Tags', ', '.join(str(t) for t in row.get('tags') or [])) + _line('Created', created) + \
+        _line('Updated', updated)
     if row.get('description'):
         text += '\n%s\n' % row['description']
     subtasks = [s for s in row.get('subtasks') or [] if isinstance(s, dict)]
@@ -324,7 +359,7 @@ class RelayHallSource:
 
     def __init__(self, client: RelayHallClient, projects: ProjectMap, policy: Policy = Policy(), *,
                  kinds=(REPORT_KIND, TASK_KIND), overlap_seconds: int = OVERLAP_SECONDS, max_pages: int = 1000,
-                 require_publication: bool = False):
+                 require_publication: bool = False, deployment_id: str | None = None):
         self.client, self.projects, self.policy = client, projects, policy
         if not set(kinds) <= {REPORT_KIND, TASK_KIND} or not kinds:
             raise ValueError('kinds')
@@ -332,32 +367,191 @@ class RelayHallSource:
         self.overlap = datetime.timedelta(seconds=overlap_seconds)
         self.max_pages = max_pages
         self.require_publication = require_publication
+        self.deployment_id = deployment_id
+        self._capability_token: str | None = None
+        self._approved_project_ids: set[str] = set()
+        self._pending_acks: list[str] = []
 
-    def check_publication_contract(self) -> None:
+    def check_publication_contract(self):
         if not self.require_publication:
-            return
-        status, body = self.client.get(PUBLICATION_CONTRACT_PATH)
-        if status != 200 or not isinstance(body, dict) or type(body.get("protocolVersion")) is not int or \
-                body != PUBLICATION_CONTRACT:
+            return None
+        if not isinstance(self.deployment_id, str) or not self.deployment_id:
             raise ConnectorError('board publication contract unavailable')
+        status, body = self.client.post(PUBLICATION_CONTRACT_PATH, {'deploymentId': self.deployment_id})
+        if (
+            status != 200
+            or not isinstance(body, dict)
+            or type(body.get('protocolVersion')) is not int
+            or body['protocolVersion'] != 2
+            or body.get('audience') != 'project'
+            or body.get('releaseAuthorization') != 'current'
+            or body.get('deploymentId') != self.deployment_id
+            or not isinstance(body.get('capabilityToken'), str)
+            or not body['capabilityToken']
+            or not isinstance(body.get('approvedProjects'), list)
+        ):
+            self._capability_token = None
+            self._approved_project_ids = set()
+            raise ConnectorError('board publication contract unavailable')
+        approved = set()
+        for entry in body['approvedProjects']:
+            if not isinstance(entry, dict):
+                continue
+            pid = entry.get('projectId')
+            cid = entry.get('compartmentId')
+            if not isinstance(pid, str) or not isinstance(cid, str) or pid != cid:
+                continue
+            proj = self.projects.by_id.get(pid)
+            if proj is not None and proj.id == proj.compartment:
+                approved.add(pid)
+        self._capability_token = body['capabilityToken']
+        self._approved_project_ids = approved
+        return body
 
-    def _publication_project(self, row, kind):
-        """The Core's project-audience decision is separate from the connector's right to fetch the item."""
-        if not self.require_publication:
-            return self.projects
-        proof = row.get("boardPublication")
-        if not isinstance(proof, dict) or set(proof) != {"protocolVersion", "audience", "projectId"} or \
-                type(proof["protocolVersion"]) is not int or proof["protocolVersion"] != 1 or proof["audience"] != "project":
-            return ProjectMap([])
-        project_id = proof["projectId"]
-        if not isinstance(project_id, str):
-            return ProjectMap([])
-        project = self.projects.by_id.get(project_id)
-        if project is None or project.id != project.compartment:
-            return ProjectMap([])
-        if kind == REPORT_KIND and row.get("project_id") != project_id:
-            return ProjectMap([])
-        return ProjectMap([project])
+    def _v2_reconcile_page(self, after_seq: int, known_refs: list[dict] | None = None) -> dict:
+        payload = {
+            'deploymentId': self.deployment_id,
+            'capabilityToken': self._capability_token,
+            'afterSeq': after_seq,
+            'limit': RECONCILE_PAGE_LIMIT,
+        }
+        if known_refs is not None:
+            payload['knownRefs'] = known_refs
+        status, body = self.client.post(
+            PUBLICATION_RECONCILE_PATH,
+            payload,
+            headers={'x-board-capability': self._capability_token},
+        )
+        if (
+            status != 200
+            or not isinstance(body, dict)
+            or type(body.get('protocolVersion')) is not int
+            or body['protocolVersion'] != 2
+            or body.get('deploymentId') != self.deployment_id
+            or not isinstance(body.get('decisions'), list)
+            or type(body.get('nextCursorSeq')) is not int
+        ):
+            raise ConnectorError('board publication reconcile failed')
+        return body
+
+    def _parse_v2_changes(self, body: dict):
+        changes, acks = [], []
+        for item in body['decisions']:
+            if not isinstance(item, dict) or not isinstance(item.get('decision'), dict):
+                raise ConnectorError('response shape')
+            dec = item['decision']
+            kind_raw = dec.get('kind')
+            if kind_raw == 'task':
+                kind = TASK_KIND
+            elif kind_raw == 'report':
+                kind = REPORT_KIND
+            else:
+                raise ConnectorError('response shape')
+            object_id = _id(dec.get('objectId'))
+            seq = dec.get('decisionSeq')
+            if type(seq) is not int:
+                raise ConnectorError('response shape')
+            dec_id = dec.get('id')
+            if isinstance(dec_id, str):
+                try:
+                    acks.append(str(uuid.UUID(dec_id)))
+                except ValueError:
+                    pass
+            if kind not in self.kinds:
+                continue
+            decision_action = dec.get('decision')
+            if decision_action == 'publish' and dec.get('projectId') == dec.get('compartmentId') and \
+                    dec.get('projectId') in self._approved_project_ids:
+                marker = 'v2:%d:%s' % (seq, str(dec.get('sourceRevision') or ''))
+            else:
+                marker = 'v2:%d:withdraw' % seq
+            changes.append(Change(kind, object_id, marker))
+        return changes, acks
+
+    def _v2_changes(self, state: dict):
+        self.check_publication_contract()
+        try:
+            after_seq = int(state.get('v2_cursor_seq') or 0)
+        except (TypeError, ValueError):
+            raise ConnectorError('state') from None
+        if after_seq < 0:
+            raise ConnectorError('state')
+        collected, ack_ids = [], []
+        for _ in range(self.max_pages):
+            body = self._v2_reconcile_page(after_seq)
+            page_changes, page_acks = self._parse_v2_changes(body)
+            collected.extend(page_changes)
+            ack_ids.extend(page_acks)
+            next_seq = body['nextCursorSeq']
+            if next_seq < after_seq:
+                raise ConnectorError('board publication reconcile failed')
+            after_seq = next_seq
+            if not body.get('truncated') or not body['decisions']:
+                break
+        else:
+            raise ConnectorError('too many pages')
+        self._pending_acks = list(dict.fromkeys(ack_ids))
+        next_state = dict(state)
+        next_state['v2_cursor_seq'] = str(after_seq)
+        return list(dict.fromkeys(collected)), next_state
+
+    def confirm_poll(self, state: dict) -> None:
+        if not self.require_publication or not self._pending_acks or not self._capability_token:
+            return
+        pending = list(self._pending_acks)
+        for idx in range(0, len(pending), RECONCILE_PAGE_LIMIT):
+            chunk = pending[idx:idx + RECONCILE_PAGE_LIMIT]
+            status, body = self.client.post(
+                PUBLICATION_ACKS_PATH,
+                {'deploymentId': self.deployment_id, 'capabilityToken': self._capability_token, 'decisionIds': chunk},
+                headers={'x-board-capability': self._capability_token},
+            )
+            if status != 200 or not isinstance(body, dict) or type(body.get('acked')) is not int:
+                raise ConnectorError('board publication ack failed')
+        self._pending_acks = []
+
+    def recheck_refs(self, refs, state: dict | None = None):
+        """Pilot v2 bounded resync: refresh known live refs in batches of <= 25 via /board-publication/reconcile."""
+        self.check_publication_contract()
+        items = []
+        seen = set()
+        for kind, raw_id in refs:
+            kind_name = 'task' if kind == TASK_KIND else 'report' if kind == REPORT_KIND else None
+            if kind_name is None:
+                continue
+            ident = _id(raw_id)
+            key = (kind_name, ident)
+            if key not in seen:
+                seen.add(key)
+                items.append({'kind': kind_name, 'objectId': ident})
+        after_seq = 0
+        if isinstance(state, dict) and state.get('v2_cursor_seq') is not None:
+            try:
+                after_seq = max(0, int(state['v2_cursor_seq']))
+            except (TypeError, ValueError):
+                after_seq = 0
+        changes, acks = [], []
+        for idx in range(0, max(1, len(items)), RECONCILE_KNOWN_REFS_MAX):
+            batch = items[idx:idx + RECONCILE_KNOWN_REFS_MAX]
+            if not batch and idx > 0:
+                break
+            body = self._v2_reconcile_page(after_seq, known_refs=batch)
+            page_changes, page_acks = self._parse_v2_changes(body)
+            changes.extend(page_changes)
+            acks.extend(page_acks)
+            if body['nextCursorSeq'] >= after_seq:
+                after_seq = body['nextCursorSeq']
+            if not batch:
+                break
+        if acks and self._capability_token:
+            for idx in range(0, len(acks), RECONCILE_PAGE_LIMIT):
+                self.client.post(
+                    PUBLICATION_ACKS_PATH,
+                    {'deploymentId': self.deployment_id, 'capabilityToken': self._capability_token,
+                     'decisionIds': acks[idx:idx + RECONCILE_PAGE_LIMIT]},
+                    headers={'x-board-capability': self._capability_token},
+                )
+        return list(dict.fromkeys(changes))
 
     def _rows(self, payload, key):
         if not isinstance(payload, dict) or not isinstance(payload.get(key), list):
@@ -420,6 +614,8 @@ class RelayHallSource:
     def changes(self, state: dict):
         """(changes, new state) for every configured kind; state stores the watermarks."""
         state = dict(state or {})
+        if self.require_publication:
+            return self._v2_changes(state)
         out = []
         for kind in self.kinds:
             found, mark = (self.report_changes if kind == REPORT_KIND else self.task_changes)(state.get(kind))
@@ -427,12 +623,107 @@ class RelayHallSource:
             state[kind] = mark
         return out, state
 
+    @staticmethod
+    def _v2_tombstone(ref: str, reason: object) -> Tombstone:
+        raw = str(reason or '').lower()
+        if raw == 'deleted':
+            return Tombstone(ref, 'deleted')
+        if raw == 'archived':
+            return Tombstone(ref, 'archived')
+        if raw in ('absent', 'not_found'):
+            return Tombstone(ref, 'absent')
+        return Tombstone(ref, 'withdrawn')
+
+    def _v2_fetch(self, kind: str, item: str):
+        ref = REF_PREFIX[kind] + item
+        obj_kind = 'report' if kind == REPORT_KIND else 'task'
+        if self._capability_token is None:
+            self.check_publication_contract()
+        dec_path = PUBLICATION_DECISIONS_PREFIX + obj_kind + '/' + item
+        status_d, dec_body = self.client.post(
+            dec_path,
+            {'deploymentId': self.deployment_id, 'capabilityToken': self._capability_token},
+            headers={'x-board-capability': self._capability_token},
+        )
+        if status_d != 200 or not isinstance(dec_body, dict) or \
+                type(dec_body.get('protocolVersion')) is not int or dec_body['protocolVersion'] != 2 or \
+                not isinstance(dec_body.get('boardPublication'), dict):
+            raise ConnectorError('board publication decision unavailable')
+        bp = dec_body['boardPublication']
+        if bp.get('kind') != obj_kind or str(bp.get('objectId') or '').lower() != item:
+            raise ConnectorError('response shape')
+        if bp.get('decision') != 'publish':
+            return self._v2_tombstone(ref, bp.get('removalReason'))
+        project_id = bp.get('projectId')
+        compartment_id = bp.get('compartmentId')
+        expected_rev = bp.get('sourceRevision')
+        if (
+            not isinstance(project_id, str)
+            or project_id != compartment_id
+            or project_id not in self._approved_project_ids
+            or project_id not in self.projects.by_id
+            or not isinstance(expected_rev, str)
+            or not expected_rev
+        ):
+            return Tombstone(ref, 'withdrawn')
+        project = self.projects.by_id[project_id]
+
+        status_b, broker_body = self.client.post(
+            PUBLICATION_BROKER_GET_PATH,
+            {
+                'deploymentId': self.deployment_id,
+                'kind': obj_kind,
+                'objectId': item,
+                'expectedRevision': expected_rev,
+            },
+            allow_statuses=(403, 404, 503),
+        )
+        if status_b in (403, 404):
+            return Tombstone(ref, 'withdrawn')
+        if status_b == 503 or not isinstance(broker_body, dict):
+            raise ConnectorError('broker release unavailable')
+        if broker_body.get('ok') is not True:
+            if broker_body.get('refused') == 'not_authorized':
+                return Tombstone(ref, 'withdrawn')
+            raise ConnectorError('broker release unavailable')
+        projection = broker_body.get('projection')
+        if (
+            broker_body.get('deploymentId') != self.deployment_id
+            or broker_body.get('kind') != obj_kind
+            or str(broker_body.get('objectId') or '').lower() != item
+            or broker_body.get('projectId') != project_id
+            or broker_body.get('compartmentId') != compartment_id
+            or broker_body.get('sourceRevision') != expected_rev
+            or not isinstance(projection, dict)
+            or str(projection.get('id') or '').lower() != item
+        ):
+            raise ConnectorError('response shape')
+        credential = self.client.credential()
+        if _carries_marker(projection, self.policy.private_markers, credential):
+            return Tombstone(ref, 'withdrawn')
+        if kind == REPORT_KIND:
+            report_row_v2 = {
+                **projection,
+                'project_id': projection.get('projectId', project_id),
+                'visibility': 'default',
+            }
+            return report_item(report_row_v2, ProjectMap([project]), self.policy, credential)
+        task_row_v2 = {
+            **projection,
+            'project': project.name,
+            'created': projection.get('createdAt'),
+            'updated': projection.get('updatedAt'),
+        }
+        return task_item(task_row_v2, ProjectMap([project]), self.policy, credential)
+
     def fetch(self, effect_kind: str):
         """The item behind a job's effect_kind, read now: Document or Tombstone (404 is absence)."""
         kind, _, item = effect_kind.partition('/')
         if kind not in self.kinds:
             raise ConnectorError('effect kind')
         item = _id(item)
+        if self.require_publication:
+            return self._v2_fetch(kind, item)
         credential = self.client.credential()
         if kind == REPORT_KIND:
             status, payload = self.client.get('/reports/' + item)
@@ -441,14 +732,11 @@ class RelayHallSource:
             row = payload.get('report') if isinstance(payload, dict) else None
             if not isinstance(row, dict) or _id(row.get('id')) != item:
                 raise ConnectorError('response shape')
-            projects = self._publication_project(row, kind)
-            if self.require_publication and row.get("visibility") not in SHARED_VISIBILITIES:
-                projects = ProjectMap([])
-            return report_item(row, projects, self.policy, credential)
+            return report_item(row, self.projects, self.policy, credential)
         status, payload = self.client.get('/tasks/' + item)
         if status == 404:
             return Tombstone(REF_PREFIX[kind] + item, 'absent')
         row = payload.get('task') if isinstance(payload, dict) and isinstance(payload.get('task'), dict) else payload
         if not isinstance(row, dict) or _id(row.get('id')) != item:
             raise ConnectorError('response shape')
-        return task_item(row, self._publication_project(row, kind), self.policy, credential)
+        return task_item(row, self.projects, self.policy, credential)

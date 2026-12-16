@@ -4,8 +4,14 @@ The live proof (real PostgreSQL 16 grants, commit -> outbox consumed -> keyword 
 tests/test_notes_index_live.py; these run without a database.
 """
 import hashlib
+import http.server
+import json
+import os
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +19,7 @@ from relaybrain import ingest, runtime_pg, runtime_pg_ingest
 from relaybrain.foundation.postgres.semantic_query import (
     KEYWORD_ONLY_FALLBACK_REASON,
     KeywordOnlySemanticLeg,
+    NativeSemanticQueryDriver,
     SemanticFallback,
 )
 
@@ -167,6 +174,125 @@ class RunNotesIndexTests(unittest.TestCase):
                 raise psycopg.OperationalError("connection lost")
         with self.assertRaises(psycopg.OperationalError):
             runtime_pg_ingest.run_notes_index(SimpleNamespace(notes_indexer=Lost()), log=logged.append)
+
+
+class NativeSemanticQueryClientTests(unittest.TestCase):
+    """Verify HTTP keep-alive reuse, bearer-key rotation/caching, stale-socket recovery, warm(), and close()."""
+
+    def _start_keepalive_server(self, *, drop_after_first=False):
+        stats = {"connections": 0, "requests": 0, "auths": []}
+        lock = threading.Lock()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def setup(self):
+                with lock:
+                    stats["connections"] += 1
+                    self._conn_num = stats["connections"]
+                super().setup()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                with lock:
+                    stats["requests"] += 1
+                    req_no = stats["requests"]
+                    stats["auths"].append(self.headers.get("Authorization"))
+                if drop_after_first and self._conn_num == 1 and req_no == 2:
+                    self.connection.close()
+                    self.close_connection = True
+                    return
+                body = json.dumps({"data": [{"embedding": [1.0, 0.0, 0.0, 0.0], "index": 0}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv, stats
+
+    def _make_driver(self, url, *, api_key_file=None, has_gen=True):
+        captured = []
+
+        class FakeVec:
+            def query(self, vq, ids, f, limit, deadline):
+                captured.append(vq)
+                return ["note/ok"]
+
+        driver = NativeSemanticQueryDriver(
+            DEP,
+            pool=None,
+            vector_driver=FakeVec(),
+            embedder_url=url,
+            timeout_seconds=2.0,
+            api_key_file=api_key_file,
+        )
+        driver._active_generation = lambda: (
+            {"generation_id": "gen-1", "dimensions": 4} if has_gen else None
+        )
+        self.addCleanup(driver.close)
+        return driver, captured
+
+    def test_keepalive_reuses_connection_across_sequential_and_concurrent_queries(self):
+        srv, stats = self._start_keepalive_server()
+        url = f"http://127.0.0.1:{srv.server_address[1]}/v1/embeddings"
+        driver, captured = self._make_driver(url)
+        self.assertTrue(driver.warm())
+        for i in range(6):
+            res = driver.query(f"query {i}", set(), {}, 5, time.monotonic() + 5.0)
+            self.assertEqual(res, ["note/ok"])
+        self.assertEqual(stats["requests"], 7)
+        self.assertEqual(stats["connections"], 1, "sequential queries + warm() reused a single HTTP keep-alive socket")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(
+                lambda i: driver.query(f"conc {i}", set(), {}, 5, time.monotonic() + 5.0),
+                range(24),
+            ))
+        self.assertEqual(len(results), 24)
+        self.assertEqual(len(captured), 30)
+        self.assertLessEqual(stats["connections"], 8)
+
+    def test_api_key_rotation_and_missing_fail_closed(self):
+        srv, stats = self._start_keepalive_server()
+        url = f"http://127.0.0.1:{srv.server_address[1]}/v1/embeddings"
+        with tempfile.TemporaryDirectory(prefix="rb-sem-key-") as td:
+            key_path = Path(td) / "embed.key"
+            key_path.write_text("tok-one\n", encoding="ascii")
+            driver, _ = self._make_driver(url, api_key_file=str(key_path))
+            driver.query("q1", set(), {}, 5, time.monotonic() + 5.0)
+            driver.query("q2", set(), {}, 5, time.monotonic() + 5.0)
+            key_path.write_text("tok-two-rotated\n", encoding="ascii")
+            driver.query("q3", set(), {}, 5, time.monotonic() + 5.0)
+            self.assertEqual(stats["auths"], ["Bearer tok-one", "Bearer tok-one", "Bearer tok-two-rotated"])
+            key_path.write_text("   \n", encoding="ascii")
+            with self.assertRaises(SemanticFallback) as caught:
+                driver.query("q4", set(), {}, 5, time.monotonic() + 5.0)
+            self.assertEqual(caught.exception.fallback_reason, "embedder_unavailable")
+
+    def test_recovers_transparently_from_stale_server_closed_keepalive_socket(self):
+        srv, stats = self._start_keepalive_server(drop_after_first=True)
+        url = f"http://127.0.0.1:{srv.server_address[1]}/v1/embeddings"
+        driver, _ = self._make_driver(url)
+        self.assertEqual(driver.query("q1", set(), {}, 5, time.monotonic() + 5.0), ["note/ok"])
+        self.assertEqual(driver.query("q2", set(), {}, 5, time.monotonic() + 5.0), ["note/ok"])
+        self.assertEqual(stats["connections"], 2)
+        self.assertEqual(stats["requests"], 3)
+
+    def test_warm_returns_false_cleanly_when_unavailable(self):
+        driver_no_gen, _ = self._make_driver("http://127.0.0.1:1/v1/embeddings", has_gen=False)
+        self.assertFalse(driver_no_gen.warm())
+        driver_bad_url, _ = self._make_driver("ftp://127.0.0.1:1/v1/embeddings", has_gen=True)
+        self.assertFalse(driver_bad_url.warm())
 
 
 if __name__ == "__main__":

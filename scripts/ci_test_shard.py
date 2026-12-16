@@ -105,8 +105,8 @@ WEIGHTS = {
     "test_ingest_live": 10.6,  # N5, measured on the lane host (CI-equivalent run, 3 shards)
     "test_ingest_text": 0.4,  # N5
     "test_inheritance_live": 0.2,
-    "test_installer": 2.0,  # N6
-    "test_installer_live": 6.0,  # N6, real PostgreSQL
+    "test_installer": 52.7,  # N6; measured 52.7s locally (189s on shared fallback runner, 2086791)
+    "test_installer_live": 39.6,  # N6, real PostgreSQL; re-measured
     "test_graph_neighbourhood_curators": 25.0,
     "test_kf_driver": 27.9,
     "test_kf_legacy_areas": 15.0,
@@ -128,7 +128,7 @@ WEIGHTS = {
     "test_native_lock_tolerance_live": 21.5,
     "test_native_postgres": 0.1,
     "test_note_neighbourhood_live": 12.0,
-    "test_notes_live": 18.0,
+    "test_notes_live": 20.9,  # re-measured
     "test_notes_reembedding_live": 2.5,
     "test_pg_service": 0.5,
     "test_reason_truth": 0.7,
@@ -145,12 +145,92 @@ WEIGHTS = {
     "test_semantic_query_live": 15.0,
     "test_stats_door_live": 10.0,
     "test_vault_backlinks": 26.0,  # G2 backlinks and graph reads, measured on the lane host (27 tests)
-    "test_vault_notes": 12.0,
+    "test_vault_notes": 82.5,  # re-measured (was 12.0s)
     "test_vault_notes_live": 18.0,
     "test_vector_search_live": 117.7,
     "test_e1188_codemap_onpath": 18.0,
     "test_codemap_rm6_installer": 4.0,
     "test_e1516_hardware_templates": 2.0,
+    # 9b761f09 [2086791]: newly measured weights for previously unweighed modules
+    "test_a2_boot_checkpoint": 32.6,  # measured on lane PG16/Qdrant
+    "test_att_b10_clamav": 3.9,  # measured on lane PG16/Qdrant
+    "test_att_b4_digester_classes": 2.3,  # measured on lane PG16/Qdrant
+    "test_att_b5_digestion_settings": 1.8,  # measured on lane PG16/Qdrant
+    "test_att_b5_digestion_settings_live": 4.3,  # measured on lane PG16/Qdrant
+    "test_bootstrap": 0.1,  # measured on lane PG16/Qdrant
+    "test_channel_capability": 0.2,  # measured on lane PG16/Qdrant
+    "test_clean_install_drill": 2.2,  # measured on lane PG16/Qdrant
+    "test_client_lock": 0.1,  # measured on lane PG16/Qdrant
+    "test_clock_daemons": 0.2,  # measured on lane PG16/Qdrant
+    "test_clock_transport": 0.2,  # measured on lane PG16/Qdrant
+    "test_clockd": 2.8,  # measured on lane PG16/Qdrant
+    "test_clockd_client": 6.8,  # measured on lane PG16/Qdrant
+    "test_clockd_profile": 6.1,  # measured on lane PG16/Qdrant
+    "test_clockd_rootful_live": 0.1,  # measured on lane PG16/Qdrant
+    "test_container_entrypoint": 12.2,  # measured on lane PG16/Qdrant
+    "test_container_images_live": 0.1,  # measured on lane PG16/Qdrant
+    "test_dd8_solo_compose_live": 0.2,  # measured on lane PG16/Qdrant
+    "test_digest_polish_ocr_live": 0.1,  # measured on lane PG16/Qdrant
+    "test_driver_deadline": 0.1,  # measured on lane PG16/Qdrant
+    "test_driver_protocol": 0.1,  # measured on lane PG16/Qdrant
+    "test_e1516_phase2_0038": 2.4,  # measured on lane PG16/Qdrant
+    "test_e1516_universal_ocr_vision": 4.7,  # measured on lane PG16/Qdrant
+    "test_e1545_step5_and_v11_descriptor": 1.9,  # measured on lane PG16/Qdrant
+    "test_e1545_step5_codemap_sync_live": 4.8,  # measured on lane PG16/Qdrant
+    "test_erasure": 20.6,  # measured on lane PG16/Qdrant
+    "test_foundation_access": 0.3,  # measured on lane PG16/Qdrant
+    "test_foundation_jobs": 0.1,  # measured on lane PG16/Qdrant
+    "test_foundation_lifecycle": 0.2,  # measured on lane PG16/Qdrant
+    "test_foundation_provider_registry": 0.2,  # measured on lane PG16/Qdrant
+    "test_foundation_revisions": 0.2,  # measured on lane PG16/Qdrant
+    "test_foundation_vector_reuse": 0.1,  # measured on lane PG16/Qdrant
+    "test_governor_basis_kind_live": 4.4,  # measured on lane PG16/Qdrant
+    "test_governor_fillrule": 2.1,  # measured on lane PG16/Qdrant
+    "test_governor_kf_relay_live": 1.7,  # measured on lane PG16/Qdrant
+    "test_governor_named_targets": 3.6,  # measured on lane PG16/Qdrant
+    "test_governor_project_write": 5.1,  # measured on lane PG16/Qdrant
+    "test_installer_adopt": 1.4,  # measured on lane PG16/Qdrant
+    "test_k8s_manifests": 1.1,  # measured on lane PG16/Qdrant
+    "test_kf_attachment_hits": 9.2,  # measured on lane PG16/Qdrant
+    "test_kf_live": 0.2,  # measured on lane PG16/Qdrant
+    "test_license_gate": 0.1,  # measured on lane PG16/Qdrant
+    "test_lifecycle_capabilities": 0.2,  # measured on lane PG16/Qdrant
+    "test_lifecycle_connection_exit": 0.2,  # measured on lane PG16/Qdrant
+    "test_lifecycle_retry": 0.2,  # measured on lane PG16/Qdrant
+    "test_migration_import_content": 0.3,  # measured on lane PG16/Qdrant
+    "test_migration_runner": 0.3,  # measured on lane PG16/Qdrant
+    "test_n8_publication_pack": 16.0,  # measured on lane PG16/Qdrant
+    "test_native_pg_notes_live": 8.5,  # measured on lane PG16/Qdrant
+    "test_native_repository": 0.2,  # measured on lane PG16/Qdrant
+    "test_note_neighbourhood": 1.8,  # measured on lane PG16/Qdrant
+    "test_notes": 1.1,  # measured on lane PG16/Qdrant
+    "test_notes_connectivity": 4.1,  # measured on lane PG16/Qdrant
+    "test_notes_connectivity_live": 9.1,  # measured on lane PG16/Qdrant
+    "test_notes_index": 0.5,  # measured on lane PG16/Qdrant
+    "test_notes_index_live": 16.1,  # measured on lane PG16/Qdrant
+    "test_pg_deployment_config": 0.3,  # measured on lane PG16/Qdrant
+    "test_pg_lifecycle_singleton": 0.2,  # measured on lane PG16/Qdrant
+    "test_pg_live_guard": 0.2,  # measured on lane PG16/Qdrant
+    "test_pg_resilience_soak": 2.0,  # measured on lane PG16/Qdrant
+    "test_postgres_lexical": 0.3,  # measured on lane PG16/Qdrant
+    "test_postgres_readiness": 1.1,  # measured on lane PG16/Qdrant
+    "test_postgres_runtime": 1.7,  # measured on lane PG16/Qdrant
+    "test_preflight_content_dir": 0.2,  # measured on lane PG16/Qdrant
+    "test_processing_status": 0.5,  # measured on lane PG16/Qdrant
+    "test_ratified_0014": 0.1,  # measured on lane PG16/Qdrant
+    "test_rb_pg_perf": 4.6,  # measured on lane PG16/Qdrant
+    "test_readiness_reasons": 1.6,  # measured on lane PG16/Qdrant
+    "test_readiness_reasons_live": 6.3,  # measured on lane PG16/Qdrant
+    "test_reboot_drill": 0.4,  # measured on lane PG16/Qdrant
+    "test_relayhall_board_ingest": 1.7,  # measured on lane PG16/Qdrant
+    "test_rollback_verifier": 0.1,  # measured on lane PG16/Qdrant
+    "test_s0b_compartment_fields": 2.8,  # measured on lane PG16/Qdrant
+    "test_search_quality_gate": 12.6,  # measured on lane PG16/Qdrant
+    "test_sql_mutant": 0.6,  # measured on lane PG16/Qdrant
+    "test_stats_door": 21.6,  # measured on lane PG16/Qdrant
+    "test_target_roles": 0.1,  # measured on lane PG16/Qdrant
+    "test_vector_search": 0.7,  # measured on lane PG16/Qdrant
+    "test_write_assertion": 0.4,  # measured on lane PG16/Qdrant
 }
 DEFAULT_WEIGHT = 0.05
 WATCHDOG_SECONDS = 300

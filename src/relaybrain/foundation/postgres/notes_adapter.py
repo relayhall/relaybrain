@@ -7,6 +7,7 @@ In capability mode (chain is not None), every read executes exclusively through 
 SQL functions added in migration 0029_native_notes_and_stats.sql, bound to (deployment, chain) in
 rb_access.native_logins. Direct mode (chain is None) runs equivalent SQL for non-capability tests.
 """
+import datetime
 import json
 import re
 import uuid
@@ -26,6 +27,7 @@ _SAFE_LIST_CURSOR_MAX = 1024
 # Owner-only (E1439 (1)): a page whose rows are hidden is refilled from the next raw page, at most this many times;
 # then the read fails closed (StoreUnavailable) rather than answer with a cursor that names a hidden object.
 _OWNER_ONLY_REFILLS = 32
+_CONNECTIVITIES = ("all", "unlinked", "linked")
 
 _HEAD_CAP_SQL = (
     "SELECT ref,title,kind,category,compartment_id,compartment_label,compartment_kind,note_type,publication_version"
@@ -43,6 +45,12 @@ _EDGES_CAP_SQL = "SELECT from_ref,to_ref FROM rb_notes.native_edges(%s,%s,%s,%s,
 _LIST_CAP_SQL = (
     "SELECT ref,title,kind,category,compartment_id,compartment_label,compartment_kind,note_type,sort_key"
     " FROM rb_notes.native_list(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+)
+_LIST_CONN_CAP_SQL = (
+    "SELECT row_kind,ref,title,kind,category,compartment_id,compartment_label,compartment_kind,"
+    "note_type,sort_key,created_at,total_count,notes_count,documents_count,"
+    "reason_standalone,reason_unresolved,reason_unavailable,reason_imports"
+    " FROM rb_notes.native_list_connectivity(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
 )
 _CLUSTERS_CAP_SQL = (
     "SELECT cluster_id,kind,label,category,compartment_id,note_count,document_count,moc_count"
@@ -151,16 +159,36 @@ def _uuid_str(value, what):
     return parsed
 
 
-def _node_out(row):
+def _iso_utc(ts):
+    if ts is None:
+        return None
+    if isinstance(ts, str):
+        return ts
+    if isinstance(ts, datetime.datetime):
+        dt = ts if ts.tzinfo is not None else ts.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None
+
+
+def _node_out(row, *, include_connectivity_meta=False):
     cid = str(row["compartment_id"])
     raw_lbl = row["compartment_label"] if row.get("compartment_label") is not None else cid
-    return {
+    out = {
         "ref": row["ref"],
         "title": fence((row["title"] or row["ref"])[:400]),
         "contentKind": row["kind"],
         "category": row["category"],
         "compartment": {"id": cid, "label": str(raw_lbl)[:128]},
     }
+    if include_connectivity_meta:
+        out["recordKind"] = "document" if str(row["ref"]).startswith("doc/") else "note"
+        nt = row.get("note_type")
+        if isinstance(nt, str) and nt:
+            out["noteType"] = nt
+        created = _iso_utc(row.get("created_at"))
+        if created is not None:
+            out["createdAt"] = created
+    return out
 
 
 def _scope_compartments(scope):
@@ -398,6 +426,12 @@ class NativePgNotes:
         group = r.get("group")
         if group is not None and group not in vn.GROUPS:
             raise ValueError("group")
+        has_connectivity = "connectivity" in r
+        connectivity = r.get("connectivity") if has_connectivity else "all"
+        if has_connectivity and (type(connectivity) is not str or connectivity not in _CONNECTIVITIES):
+            raise ValueError("connectivity")
+        if group is not None and connectivity != "all":
+            raise ValueError("connectivity")
         order = r.get("order", "title")
         if order not in vn.LIST_ORDERS:
             raise ValueError("order")
@@ -466,12 +500,113 @@ class NativePgNotes:
                 empty.update({"clusters": [], "truncatedClusters": False, "orphanCount": 0, "clusterEdges": []})
                 if use_paged_clusters:
                     empty["totalClusters"] = 0
+            elif has_connectivity:
+                empty.update({"totalCount": 0, "notesCount": 0, "documentsCount": 0, "graphPredicateVersion": "v3"})
+                if connectivity == "unlinked":
+                    empty["reasonBreakdown"] = {
+                        "standalone": 0, "unresolvedReferences": 0, "unavailableTargets": 0, "unlinkedImports": 0,
+                    }
             return empty, []
         kinds = list(f["kinds"])
         categories = f.get("categories")
         owned = owner_only.owned_of(scope)
 
         def _work(conn):
+            conn_meta = None
+            if has_connectivity and group is None:
+                hidden = owner_only.hidden_compartments(conn, self.deployment, self.chain, cids, owned)
+                eff_cids = [c for c in cids if c not in hidden]
+                if not eff_cids or (comp_filter is not None and comp_filter not in eff_cids):
+                    return [], (), (), {
+                        "totalCount": 0, "notesCount": 0, "documentsCount": 0, "graphPredicateVersion": "v3",
+                        "reasonBreakdown": {"standalone": 0, "unresolvedReferences": 0, "unavailableTargets": 0, "unlinkedImports": 0},
+                    }
+                if self.chain is not None:
+                    fetched = conn.execute(
+                        _LIST_CONN_CAP_SQL,
+                        (self.deployment, self.chain, eff_cids, kinds, categories, comp_filter, note_type,
+                         order, connectivity, after_key, after_ref, vn.PAGE + 1),
+                    ).fetchall()
+                else:
+                    sort_expr = "CASE WHEN %(order)s='path' THEN r.ref ELSE lower(r.title) END"
+                    direct_conn_sql = (
+                        "WITH readable AS ("
+                        " SELECT h.ref,h.title,h.kind,h.category,h.compartment_id,c.label AS compartment_label,"
+                        "  c.kind AS compartment_kind,"
+                        "  COALESCE(n.note_type, CASE WHEN starts_with(h.ref,'doc/') THEN 'document' ELSE 'note' END) AS note_type,"
+                        "  h.publication_version,COALESCE(n.created_at,d.created_at) AS created_at,"
+                        "  COALESCE(n.captured_by,d.captured_by) AS captured_by"
+                        " FROM rb_publication.heads h"
+                        " JOIN rb_authority.compartments c ON c.deployment_id=h.deployment_id AND c.id=h.compartment_id"
+                        " LEFT JOIN rb_notes.notes n ON n.deployment_id=h.deployment_id AND n.ref=h.ref AND NOT n.tombstoned"
+                        " LEFT JOIN rb_documents.documents d ON d.deployment_id=h.deployment_id AND d.ref=h.ref"
+                        " WHERE " + _READABLE_PRED +
+                        "), edges_readable AS ("
+                        " SELECT DISTINCT l.from_ref, l.target AS to_ref"
+                        " FROM readable rf"
+                        " JOIN rb_notes.links l ON l.deployment_id=%(deployment)s AND l.from_ref=rf.ref AND l.from_version=rf.publication_version"
+                        " JOIN readable rt ON rt.ref=l.target"
+                        " WHERE l.link_kind='note' AND l.from_ref<>l.target"
+                        "), connected AS ("
+                        " SELECT from_ref AS ref FROM edges_readable UNION SELECT to_ref AS ref FROM edges_readable"
+                        "), classified AS ("
+                        f" SELECT r.ref,r.title,r.kind,r.category,r.compartment_id,r.compartment_label,r.compartment_kind,r.note_type,{sort_expr} AS sort_key,r.created_at,"
+                        "  (co.ref IS NOT NULL) AS is_connected,"
+                        "  CASE WHEN co.ref IS NOT NULL THEN 'connected'"
+                        "   WHEN COALESCE(r.captured_by,'') ILIKE '%%import%%' THEN 'import'"
+                        "   WHEN EXISTS(SELECT 1 FROM rb_notes.links l WHERE l.deployment_id=%(deployment)s AND l.from_ref=r.ref AND l.from_version=r.publication_version AND l.link_kind='note') THEN 'unresolved'"
+                        "   ELSE 'standalone' END AS unlinked_reason"
+                        " FROM readable r LEFT JOIN connected co ON co.ref=r.ref"
+                        "), matching AS ("
+                        " SELECT cl.* FROM classified cl"
+                        " WHERE (%(comp_filter)s::uuid IS NULL OR cl.compartment_id=%(comp_filter)s::uuid)"
+                        "  AND (%(note_type)s::text IS NULL OR cl.note_type=%(note_type)s::text)"
+                        "  AND (%(connectivity)s='all' OR (%(connectivity)s='unlinked' AND NOT cl.is_connected) OR (%(connectivity)s='linked' AND cl.is_connected))"
+                        "), summary_row AS ("
+                        " SELECT 'summary'::text AS row_kind,NULL::text AS ref,NULL::text AS title,NULL::text AS kind,NULL::text AS category,"
+                        "  NULL::uuid AS compartment_id,NULL::text AS compartment_label,NULL::text AS compartment_kind,"
+                        "  NULL::text AS note_type,NULL::text AS sort_key,NULL::timestamptz AS created_at,"
+                        "  LEAST(count(*)::integer,1000000) AS total_count,"
+                        "  LEAST(count(*) FILTER (WHERE starts_with(m.ref,'note/'))::integer,1000000) AS notes_count,"
+                        "  LEAST(count(*) FILTER (WHERE starts_with(m.ref,'doc/'))::integer,1000000) AS documents_count,"
+                        "  LEAST(count(*) FILTER (WHERE m.unlinked_reason='standalone')::integer,1000000) AS reason_standalone,"
+                        "  LEAST(count(*) FILTER (WHERE m.unlinked_reason='unresolved')::integer,1000000) AS reason_unresolved,"
+                        "  0::integer AS reason_unavailable,"
+                        "  LEAST(count(*) FILTER (WHERE m.unlinked_reason='import')::integer,1000000) AS reason_imports"
+                        " FROM matching m"
+                        "), item_rows AS ("
+                        " SELECT 'item'::text AS row_kind,m.ref,m.title,m.kind,m.category,m.compartment_id,m.compartment_label,"
+                        "  m.compartment_kind,m.note_type,m.sort_key,m.created_at,"
+                        "  NULL::integer AS total_count,NULL::integer AS notes_count,NULL::integer AS documents_count,"
+                        "  NULL::integer AS reason_standalone,NULL::integer AS reason_unresolved,"
+                        "  NULL::integer AS reason_unavailable,NULL::integer AS reason_imports"
+                        " FROM matching m"
+                        " WHERE %(after_ref)s::text IS NULL OR m.sort_key COLLATE \"C\" > %(after_key)s::text COLLATE \"C\""
+                        "  OR (m.sort_key COLLATE \"C\" = %(after_key)s::text COLLATE \"C\" AND m.ref COLLATE \"C\" > %(after_ref)s::text COLLATE \"C\")"
+                        " ORDER BY m.sort_key COLLATE \"C\" ASC, m.ref COLLATE \"C\" ASC LIMIT %(limit)s"
+                        ") SELECT * FROM summary_row UNION ALL SELECT * FROM item_rows"
+                    )
+                    fetched = conn.execute(
+                        direct_conn_sql,
+                        {"deployment": self.deployment, "compartments": eff_cids, "kinds": kinds, "categories": categories,
+                         "comp_filter": comp_filter, "note_type": note_type, "order": order,
+                         "connectivity": connectivity, "after_key": after_key, "after_ref": after_ref, "limit": vn.PAGE + 1},
+                    ).fetchall()
+                summary = next((row for row in fetched if row["row_kind"] == "summary"), None)
+                item_rows = [row for row in fetched if row["row_kind"] == "item"]
+                conn_meta = {
+                    "totalCount": int(summary["total_count"] or 0) if summary else 0,
+                    "notesCount": int(summary["notes_count"] or 0) if summary else 0,
+                    "documentsCount": int(summary["documents_count"] or 0) if summary else 0,
+                    "graphPredicateVersion": "v3",
+                    "reasonBreakdown": {
+                        "standalone": int(summary["reason_standalone"] or 0) if summary else 0,
+                        "unresolvedReferences": int(summary["reason_unresolved"] or 0) if summary else 0,
+                        "unavailableTargets": int(summary["reason_unavailable"] or 0) if summary else 0,
+                        "unlinkedImports": int(summary["reason_imports"] or 0) if summary else 0,
+                    },
+                }
+                return item_rows, (), (), conn_meta
             if self.chain is not None:
                 if clusters_only:
                     rows = []
@@ -510,7 +645,7 @@ class NativePgNotes:
                             (self.deployment, self.chain, agg, kinds, categories, comp_filter, note_type,
                              group, kept_ids),
                         ).fetchall()
-                return rows, clusters, galaxy
+                return rows, clusters, galaxy, conn_meta
             # Direct mode fallback for unit/fixture tests with chain=None:
             note_filter_sql = " AND (%(note_type)s::text IS NULL OR COALESCE(n.note_type, CASE WHEN starts_with(h.ref,'doc/') THEN 'document' ELSE 'note' END)=%(note_type)s::text)"
             sort_expr = "CASE WHEN %(order)s='path' THEN h.ref ELSE lower(h.title) END"
@@ -536,12 +671,12 @@ class NativePgNotes:
                           "order": order, "after_key": key, "after_ref": last, "limit": vn.PAGE + 1}
                 return conn.execute(list_sql, params).fetchall()
             rows = self._visible_page(conn, fetch, lambda x: (x["sort_key"], x["ref"]), owned)
-            return rows, (), ()
+            return rows, (), (), None
 
-        rows, cluster_rows, galaxy_rows = self._run(_work)
+        rows, cluster_rows, galaxy_rows, conn_meta = self._run(_work)
         truncated = len(rows) > vn.PAGE
         page = rows[:vn.PAGE]
-        out = [_node_out(row) for row in page]
+        out = [_node_out(row, include_connectivity_meta=has_connectivity) for row in page]
         result = {
             "protocol_version": 2,
             "status": "list",
@@ -549,6 +684,13 @@ class NativePgNotes:
             "truncated": truncated,
             "retrieval": {"status": "complete", "reasons": []},
         }
+        if conn_meta is not None:
+            result["totalCount"] = conn_meta["totalCount"]
+            result["notesCount"] = conn_meta["notesCount"]
+            result["documentsCount"] = conn_meta["documentsCount"]
+            result["graphPredicateVersion"] = conn_meta["graphPredicateVersion"]
+            if connectivity == "unlinked":
+                result["reasonBreakdown"] = conn_meta["reasonBreakdown"]
         if group is not None:
             truncated_clusters = len(cluster_rows) > vn.MAX_CLUSTERS
             kept_clusters = []
@@ -606,4 +748,5 @@ class NativePgNotesDriver:
             "list": True,
             "backlinks": True,
             "edges": True,
+            "connectivityFilter": True,
         }

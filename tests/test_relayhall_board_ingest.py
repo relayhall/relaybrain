@@ -177,6 +177,11 @@ class Listing:
         self.paths.append(path)
         return self.answers[path]
 
+    def post(self, path, payload=None, *, headers=None, allow_statuses=(404,)):
+        self.paths.append(path)
+        entry = self.answers[path]
+        return entry(payload) if callable(entry) else entry
+
     def credential(self):
         return "x"
 
@@ -277,37 +282,112 @@ class BoardPass(unittest.TestCase):
 
 
 class PublicationEligibility(unittest.TestCase):
-    def test_per_item_proof_is_required_and_private_and_mismatched_projects_withdraw(self):
+    def test_v2_contract_reconcile_acks_and_broker_get_fail_closed(self):
+        dep_id = "pilot-dep-1"
         other = str(uuid.UUID(int=9))
         item_id = str(uuid.UUID(int=8))
-        proof = {"protocolVersion": 1, "audience": "project", "projectId": PROJECT}
-        task = {"id": item_id, "project": "Alpha", "title": "Synthetic task", "boardPublication": proof}
-        report = {"id": item_id, "project_id": PROJECT, "title": "Synthetic report", "visibility": "default",
-                  "boardPublication": proof}
+        task_proj = {
+            "kind": "task", "id": item_id, "projectId": PROJECT, "compartmentId": PROJECT,
+            "title": "Synthetic task", "description": "Pilot v2 task body", "status": "todo",
+            "priority": "normal", "tags": [], "subtasks": [], "definitionOfDone": ["Check 1"],
+            "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+        }
+        report_proj = {
+            "kind": "report", "id": item_id, "projectId": PROJECT, "compartmentId": PROJECT,
+            "title": "Synthetic report", "summary": "Pilot v2 summary", "content": "Pilot v2 body",
+            "tags": [], "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+        }
+        decision_id = str(uuid.uuid4())
+        task_decision = {
+            "id": decision_id, "deploymentId": dep_id, "kind": "task", "objectId": item_id,
+            "decisionSeq": 1, "decision": "publish", "projectId": PROJECT, "compartmentId": PROJECT,
+            "sourceRevision": "rev-t1", "payloadDigest": "d1", "policyGeneration": 1,
+            "removalReason": None, "signedDecision": "jwt-1", "outboxState": "pending",
+            "createdAt": "2026-12-14T00:00:00Z",
+        }
+        report_decision = {
+            "id": str(uuid.uuid4()), "deploymentId": dep_id, "kind": "report", "objectId": item_id,
+            "decisionSeq": 2, "decision": "publish", "projectId": PROJECT, "compartmentId": PROJECT,
+            "sourceRevision": "rev-r1", "payloadDigest": "d2", "policyGeneration": 1,
+            "removalReason": None, "signedDecision": "jwt-2", "outboxState": "pending",
+            "createdAt": "2026-12-14T00:00:00Z",
+        }
+        contract = {
+            "protocolVersion": 2, "audience": "project", "releaseAuthorization": "current",
+            "deploymentId": dep_id, "approvedProjects": [{"projectId": PROJECT, "compartmentId": PROJECT}],
+            "capabilityToken": "cap-tok-1",
+        }
         client = Listing({
-            relayhall.PUBLICATION_CONTRACT_PATH: (200, relayhall.PUBLICATION_CONTRACT),
-            "/tasks/" + item_id: (200, {"task": task}),
-            "/reports/" + item_id: (200, {"report": report}),
+            relayhall.PUBLICATION_CONTRACT_PATH: (200, contract),
+            relayhall.PUBLICATION_RECONCILE_PATH: (200, {
+                "protocolVersion": 2, "deploymentId": dep_id, "cursorSeq": 0, "nextCursorSeq": 2,
+                "truncated": False, "decisions": [{"decision": task_decision, "projection": task_proj},
+                                                  {"decision": report_decision, "projection": report_proj}],
+            }),
+            relayhall.PUBLICATION_ACKS_PATH: (200, {"acked": 2}),
+            relayhall.PUBLICATION_DECISIONS_PREFIX + "task/" + item_id: (200, {
+                "protocolVersion": 2, "boardPublication": task_decision, "projection": task_proj,
+            }),
+            relayhall.PUBLICATION_DECISIONS_PREFIX + "report/" + item_id: (200, {
+                "protocolVersion": 2, "boardPublication": report_decision, "projection": report_proj,
+            }),
+            relayhall.PUBLICATION_BROKER_GET_PATH: lambda payload: (
+                200,
+                {
+                    "ok": True, "deploymentId": dep_id, "kind": payload["kind"], "objectId": payload["objectId"],
+                    "projectId": PROJECT, "compartmentId": PROJECT,
+                    "sourceRevision": payload["expectedRevision"],
+                    "projection": task_proj if payload["kind"] == "task" else report_proj,
+                },
+            ),
         })
-        source = relayhall.RelayHallSource(client, relayhall.ProjectMap([relayhall.Project(PROJECT, "Alpha", PROJECT)]),
-                                          require_publication=True)
-        source.check_publication_contract()
+        source = relayhall.RelayHallSource(
+            client, relayhall.ProjectMap([relayhall.Project(PROJECT, "Alpha", PROJECT)]),
+            policy=relayhall.Policy(private_markers=("kf:private",)),
+            require_publication=True, deployment_id=dep_id,
+        )
+        changes, state = source.changes({})
+        self.assertEqual(len(changes), 2)
+        self.assertEqual(state["v2_cursor_seq"], "2")
+        source.confirm_poll(state)
+
         task_effect, report_effect = f"{relayhall.TASK_KIND}/{item_id}", f"{relayhall.REPORT_KIND}/{item_id}"
         self.assertEqual(source.fetch(task_effect).compartment, PROJECT)
         self.assertEqual(source.fetch(report_effect).compartment, PROJECT)
-        for change in (None, {**proof, "protocolVersion": True}, {**proof, "projectId": other}):
-            task["boardPublication"] = change
-            self.assertEqual(source.fetch(task_effect).reason, "withdrawn")
-        for visibility in ("private", None):
-            report["visibility"] = visibility
-            self.assertEqual(source.fetch(report_effect).reason, "withdrawn")
-        report["visibility"], report["project_id"] = "default", other
-        self.assertEqual(source.fetch(report_effect).reason, "withdrawn")
-        client.answers["/reports/" + item_id] = (404, None)
-        self.assertEqual(source.fetch(report_effect).reason, "absent")
-        client.answers[relayhall.PUBLICATION_CONTRACT_PATH] = (404, None)
+
+        # Broker 403 / refusal or private marker -> fail-closed Tombstone('withdrawn').
+        client.answers[relayhall.PUBLICATION_BROKER_GET_PATH] = (403, {"ok": False, "refused": "not_authorized"})
+        self.assertEqual(source.fetch(task_effect).reason, "withdrawn")
+        client.answers[relayhall.PUBLICATION_BROKER_GET_PATH] = (503, {"ok": False, "refused": "unavailable"})
         with self.assertRaises(relayhall.ConnectorError):
-            source.check_publication_contract()
+            source.fetch(task_effect)
+        client.answers[relayhall.PUBLICATION_BROKER_GET_PATH] = lambda payload: (
+            200,
+            {"ok": True, "deploymentId": dep_id, "kind": payload["kind"], "objectId": payload["objectId"],
+             "projectId": PROJECT, "compartmentId": PROJECT, "sourceRevision": payload["expectedRevision"],
+             "projection": {**report_proj, "content": "secret kf:private leaked"}},
+        )
+        self.assertEqual(source.fetch(report_effect).reason, "withdrawn")
+
+        # Point withdrawals map deletion -> deleted, archive -> archived, unapproved project -> withdrawn.
+        client.answers[relayhall.PUBLICATION_DECISIONS_PREFIX + "report/" + item_id] = (200, {
+            "protocolVersion": 2,
+            "boardPublication": {**report_decision, "decision": "withdraw", "removalReason": "deleted"},
+            "projection": None,
+        })
+        self.assertEqual(source.fetch(report_effect).reason, "deleted")
+        client.answers[relayhall.PUBLICATION_DECISIONS_PREFIX + "task/" + item_id] = (200, {
+            "protocolVersion": 2,
+            "boardPublication": {**task_decision, "projectId": other, "compartmentId": other},
+            "projection": task_proj,
+        })
+        self.assertEqual(source.fetch(task_effect).reason, "withdrawn")
+
+        # Pilot v1 contract or 404 inactive is refused fail-closed.
+        for bad in ((404, None), (200, {**contract, "protocolVersion": 1}), (200, {**contract, "protocolVersion": True})):
+            client.answers[relayhall.PUBLICATION_CONTRACT_PATH] = bad
+            with self.assertRaises(relayhall.ConnectorError):
+                source.check_publication_contract()
 
 
 class TaskRendering(unittest.TestCase):

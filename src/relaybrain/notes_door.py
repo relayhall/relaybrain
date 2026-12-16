@@ -27,7 +27,7 @@ KEYS = {
     "links": {"protocol_version", "assertion", "filter", "ref", "compartment_id", "after"},
     "backlinks": {"protocol_version", "assertion", "filter", "ref", "compartment_id", "after"},
     "neighbourhood": {"protocol_version", "assertion", "filter", "ref", "compartment_id", "depth", "after"},
-    "list": {"protocol_version", "assertion", "filter", "compartment_id", "note_type", "group", "order", "after", "clusterOrder", "clusterKind", "clusterQuery", "clusterAfter", "clustersOnly"},
+    "list": {"protocol_version", "assertion", "filter", "compartment_id", "note_type", "group", "order", "after", "clusterOrder", "clusterKind", "clusterQuery", "clusterAfter", "clustersOnly", "connectivity"},
     "edges": {"protocol_version", "assertion", "filter", "refs"},
 }
 STARTED = ("links", "backlinks", "neighbourhood")   # the reads that start at one note (the get arms decide it)
@@ -48,6 +48,30 @@ _CLUSTER_EDGE_KEYS = {"from", "to", "weight"}
 _CLUSTER_COMP_ID = re.compile(r"^cluster:compartment:([A-Za-z0-9._:-]{1,128})$")
 _CLUSTER_CAT_ID = re.compile(r"^cluster:category:([a-z0-9][a-z0-9:._-]{0,127})$")
 _CLUSTER_MOC_ID = re.compile(r"^cluster:moc:[0-9a-f]{12,64}$")
+_CONNECTIVITY_REASON_KEYS = frozenset({"standalone", "unresolvedReferences", "unavailableTargets", "unlinkedImports"})
+_PREDICATE_VERSIONS = frozenset({"v3"})
+
+
+def _check_connectivity(answer, op):
+    has_any = any(k in answer for k in ("totalCount", "notesCount", "documentsCount", "graphPredicateVersion", "reasonBreakdown"))
+    if not has_any:
+        return
+    if op != "list":
+        raise AnswerContract()
+    for k in ("totalCount", "notesCount", "documentsCount"):
+        if k in answer:
+            v = answer[k]
+            if type(v) is not int or not 0 <= v <= vn.MAX_CLUSTER_COUNT:
+                raise AnswerContract()
+    if "graphPredicateVersion" in answer and answer["graphPredicateVersion"] not in _PREDICATE_VERSIONS:
+        raise AnswerContract()
+    if "reasonBreakdown" in answer:
+        rb = answer["reasonBreakdown"]
+        if not isinstance(rb, dict) or not set(rb) <= _CONNECTIVITY_REASON_KEYS:
+            raise AnswerContract()
+        for rv in rb.values():
+            if type(rv) is not int or not 0 <= rv <= vn.MAX_CLUSTER_COUNT:
+                raise AnswerContract()
 
 
 class AnswerContract(Exception):
@@ -143,6 +167,7 @@ def checked(answer, op=None):
     if "retrieval" in answer and not _RETRIEVAL.is_valid(answer["retrieval"]):
         raise AnswerContract()
     _check_clusters(answer, op)
+    _check_connectivity(answer, op)
     return answer
 
 
@@ -178,9 +203,24 @@ def _recheck(op, result, scope, driver=None):
     """Drop every released node or cluster whose compartment/category is no longer in the caller's current scope; mark partial."""
     key, dropped = _nodes(op, result), False
     if key is not None:
-        kept = [x for x in result[key] if admits(scope, vn._Row(x["compartment"]["id"], x["category"] == "kf:private"))]
-        dropped = len(kept) != len(result[key])
+        kept = []
+        removed = []
+        for x in result[key]:
+            if admits(scope, vn._Row(x["compartment"]["id"], x["category"] == "kf:private")):
+                kept.append(x)
+            else:
+                removed.append(x)
+        dropped = len(removed) > 0
         result[key] = kept
+        if key == "notes" and removed:
+            if "totalCount" in result and type(result["totalCount"]) is int:
+                result["totalCount"] = max(len(kept), result["totalCount"] - len(removed))
+            if "documentsCount" in result and type(result["documentsCount"]) is int:
+                rm_docs = sum(1 for x in removed if x.get("recordKind") == "document" or str(x.get("ref", "")).startswith("doc/"))
+                result["documentsCount"] = max(0, result["documentsCount"] - rm_docs)
+            if "notesCount" in result and type(result["notesCount"]) is int:
+                rm_notes = sum(1 for x in removed if not (x.get("recordKind") == "document" or str(x.get("ref", "")).startswith("doc/")))
+                result["notesCount"] = max(0, result["notesCount"] - rm_notes)
     if "clusters" in result and isinstance(result["clusters"], list):
         snap_ctx = getattr(driver, "lookup_snapshot", contextlib.nullcontext) if driver is not None else contextlib.nullcontext
         with snap_ctx():

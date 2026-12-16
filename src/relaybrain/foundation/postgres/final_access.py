@@ -258,6 +258,16 @@ def finalize(connection, deployment, chain, attempt, prepared, *, assertion_curr
                         from types import SimpleNamespace
                         codemap_scope=(repository.codemap_scope(c,attempt.claims,deployment) if repository is not None else SimpleNamespace(compartment_ids=(), owned_compartment_ids=()))
                     ext_map={h.reference:h for h in prepared.external_heads}
+                    native_heads={}
+                    for candidate in sorted(prepared.heads,key=lambda h:h.reference):
+                        is_codemap = candidate.reference.startswith(CODEMAP_REF_PREFIXES)
+                        active_scope = codemap_scope if is_codemap else scope
+                        if not (is_codemap or candidate.reference.startswith("kf:") or candidate.reference in ext_map):
+                            native_heads[candidate.reference]=_head(c,deployment.id,candidate.reference,repository)
+                    # E1439 (1): batch imported private object check across all native candidates in one query.
+                    hidden_native=owner_only.hidden_heads(
+                        c,deployment.id,chain if repository is not None else None,
+                        [h for h in native_heads.values() if h is not None],scope)
                     by_ref={}
                     for candidate in sorted(prepared.heads,key=lambda h:h.reference):
                         is_codemap = candidate.reference.startswith(CODEMAP_REF_PREFIXES)
@@ -270,10 +280,8 @@ def finalize(connection, deployment, chain, attempt, prepared, *, assertion_curr
                             else:
                                 current=ext.to_head()
                         else:
-                            current=_head(c,deployment.id,candidate.reference,repository)
-                            # E1439 (1): an imported private object is released to its owner only.
-                            if current is not None and owner_only.is_hidden(
-                                    c,deployment.id,chain if repository is not None else None,current,scope):
+                            current=native_heads[candidate.reference]
+                            if current is not None and current.reference in hidden_native:
                                 current=None
                         # Missing, erased, unreadable and filtered refs share one refusal.
                         # Check CURRENT scope/labels before exposing an authorized mismatch.
@@ -369,6 +377,7 @@ def confirm_current(connection, deployment, attempt, prepared, envelope, *, mono
             from types import SimpleNamespace
             codemap_scope=(repository.codemap_scope(c,attempt.claims,deployment) if repository is not None else SimpleNamespace(compartment_ids=(), owned_compartment_ids=()))
         ext_map={h.reference:h for h in prepared.external_heads}
+        native_confirm=[]
         for head in sorted(prepared.heads,key=lambda h:h.reference):
             is_codemap=head.reference.startswith(CODEMAP_REF_PREFIXES)
             active_scope=codemap_scope if is_codemap else scope
@@ -379,9 +388,13 @@ def confirm_current(connection, deployment, attempt, prepared, envelope, *, mono
                 ext=ext_map.get(head.reference)
                 if ext is None or ext.to_head()!=head or (ext.owner_only and head.compartment not in owned):
                     raise AuthorityUnavailable("confirmation publication changed")
-            elif _head(c,deployment.id,head.reference,repository)!=head or owner_only.is_hidden(
-                    c,deployment.id,repository.chain if repository is not None else None,head,scope):
-                raise AuthorityUnavailable("confirmation publication changed")
+            else:
+                if _head(c,deployment.id,head.reference,repository)!=head:
+                    raise AuthorityUnavailable("confirmation publication changed")
+                native_confirm.append(head)
+        if native_confirm and owner_only.hidden_heads(
+                c,deployment.id,repository.chain if repository is not None else None,native_confirm,scope):
+            raise AuthorityUnavailable("confirmation publication changed")
         row=(repository.observation(c,attempt.claims.subject) if repository is not None else _one(c,"SELECT authority_expires_at,clock_timestamp() AS checked_at FROM rb_authority.deployments WHERE id=%s",(deployment.id,)))
         if row["checked_at"]>=row["authority_expires_at"]: raise AuthorityUnavailable("confirmation expired")
         p=_micros(row["checked_at"])*1000

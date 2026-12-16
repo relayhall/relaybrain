@@ -292,7 +292,7 @@ class NotesLive(unittest.TestCase):
                                                        "0025_lifecycle_schema_v2_group_spaces.sql",
                                                        "0026_group_and_public_compartments.sql",
                                                        "0027_pg_cutover_parity_and_audit_archive.sql", "0028_codemap_foundations.sql", "0029_native_notes_and_stats.sql", "0030_provider_kinds_and_digestion_settings.sql",
-                  "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql"])
+                  "0031_erasure_extension_and_quotas.sql", "0032_large_media.sql", "0033_vault_import_map.sql", "0034_import_owner_only.sql", "0035_overview_stats_v3.sql", "0036_graph_cluster_paging.sql", "0037_codemap_erasure_registry.sql", "0038_e1516_ocr_vision_settings.sql", "0039_notes_connectivity_list.sql", "0040_vector_search_hnsw_stability.sql"])
         # The runner checked the version-17 snapshot when it applied the migration (before pageinspect was added).
 
     def test_replaying_the_proposal_is_refused_before_anything_changes(self):
@@ -984,6 +984,7 @@ class NotesLive(unittest.TestCase):
                   "rb_notes.native_list(uuid,uuid,uuid[],text[],text[],uuid,text,text,text,text,integer)",
                   "rb_notes.native_list_clusters(uuid,uuid,uuid[],text[],text[],uuid,text,text,text,integer)",
                   "rb_notes.native_list_clusters_paged(uuid,uuid,uuid[],text[],text[],uuid,text,text,text,text,text,text,integer,text,text,integer)",
+                  "rb_notes.native_list_connectivity(uuid,uuid,uuid[],text[],text[],uuid,text,text,text,text,text,integer)",
                   "rb_notes.native_list_galaxy(uuid,uuid,uuid[],text[],text[],uuid,text,text,text[])",
                   "rb_notes.native_note_head(uuid,uuid,text,uuid[],text[],text[])",
                   "rb_notes.native_own_growth(uuid,uuid,uuid[],text[],text[],text,integer,uuid,text,text)",

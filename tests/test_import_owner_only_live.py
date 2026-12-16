@@ -506,6 +506,42 @@ class OwnerOnlyLive(unittest.TestCase):
         status, answer = self.get("sub-bob", self.native_note)
         self.assertEqual((status, answer.get("status")), (200, "content"), answer)
 
+    def test_revoking_both_mapped_ref_and_0034_or_schema_usage_fails_closed_when_ref_map_has_rows(self):
+        """V-210 item (1): if the native login holds neither mapped_ref nor 0034 functions while ref_map has rows
+        (even with USAGE on rb_import revoked), non-owner reads fail closed (503) on both warm and fresh connections."""
+        from relaybrain.foundation.postgres import owner_only
+        fns = (
+            "rb_import.owner_only_refs(uuid,uuid,text[])",
+            "rb_import.owner_only_compartments(uuid,uuid,uuid[])",
+            "rb_import.mapped_ref(uuid,uuid,text)",
+        )
+        with self.db.connect(autocommit=True) as su:
+            for fn in fns:
+                su.execute("REVOKE EXECUTE ON FUNCTION %s FROM relaybrain_native" % fn)
+            su.execute("REVOKE USAGE ON SCHEMA rb_import FROM relaybrain_native")
+        try:
+            # 1) Warm pooled connections (whose privilege error invalidates cache -> 503)
+            for ref in self.imported() + [self.native_note]:
+                status, answer = self.get("sub-bob", ref)
+                self.assertNotEqual(answer.get("status"), "content", (ref, status, answer))
+                self.assertEqual(status, 503, (ref, answer))
+            # 2) Clear cache so CAP_PRESENT_SQL itself executes with m=0, n=0 and must still see r=True -> 503.
+            owner_only.clear_presence_cache()
+            for ref in (self.mapped(PRIV_NOTE), self.native_note):
+                status, answer = self.get("sub-bob", ref)
+                self.assertEqual(status, 503, (ref, answer))
+            # Owner still reads their own imported private note without invoking owner_only functions.
+            status, answer = self.get("sub-alice", self.mapped(PRIV_NOTE))
+            self.assertEqual((status, answer.get("status")), (200, "content"), answer)
+        finally:
+            owner_only.clear_presence_cache()
+            with self.db.connect(autocommit=True) as su:
+                su.execute("GRANT USAGE ON SCHEMA rb_import TO relaybrain_native")
+                for fn in fns:
+                    su.execute("GRANT EXECUTE ON FUNCTION %s TO relaybrain_native" % fn)
+        status, answer = self.get("sub-bob", self.native_note)
+        self.assertEqual((status, answer.get("status")), (200, "content"), answer)
+
 
 if __name__ == "__main__":
     unittest.main()

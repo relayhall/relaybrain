@@ -114,3 +114,90 @@ class DigestionSettingsLive(unittest.TestCase):
                     " VALUES(%s,'external','gemini-embedding-2')",
                     (str(uuid.uuid4()),),
                 )
+
+    def test_0038_ocr_vision_and_local_endpoints_live_constraints(self):
+        with self.db.login("relaybrain_ingest") as writer:
+            with writer.transaction():
+                vis = provider_registry.register(
+                    writer,
+                    DEPLOYMENT,
+                    {**ASR_PROVIDER, "provider_id": "vlm-vis", "model_id": "qwen2.5-vl-7b"},
+                    kind="vision",
+                )
+                self.assertTrue(vis.created)
+
+        with self.db.login("relaybrain_store_reader") as reader:
+            listed_vis = provider_registry.list_by_kind(reader, DEPLOYMENT, "vision")
+            self.assertEqual(len(listed_vis), 1)
+            self.assertEqual(listed_vis[0][1], "vision")
+
+        dep2 = str(uuid.uuid4())
+        payload2 = {
+            "embeddings": {"mode": "text", "provider": "local"},
+            "ocr": {
+                "enabled": True,
+                "languages": ["eng", "pol"],
+                "provider": "local",
+                "mode": "openai-vision",
+                "providerName": "local-vlm",
+                "model": "qwen2.5-vl-7b",
+                "endpoint": "http://127.0.0.1:8088/v1",
+                "secretRef": "secret-ref:local/vlm",
+                "maxPages": 10,
+            },
+            "vision": {
+                "enabled": True,
+                "provider": "external",
+                "providerName": "openai",
+                "model": "gpt-4o-mini",
+                "endpoint": "https://openai.example.com/v1",
+                "egressRule": "relaybrain-prod-vision-egress",
+                "secretRef": "secret-ref:prod/openai-vision",
+                "maxTokens": 768,
+            },
+            "transcription": {
+                "enabled": True,
+                "provider": "local",
+                "endpoint": "http://speaches:8000/v1",
+                "secretRef": "secret-ref:local/speaches",
+                "maxMinutesPerFile": 30,
+                "maxMinutesPerDay": 120,
+            },
+        }
+        with self.db.login("relaybrain_ingest") as writer:
+            with writer.transaction():
+                saved2 = digestion_settings.save_settings(
+                    writer, dep2, payload2, updated_by="paulina@example.com", step_up_confirmed=True
+                )
+
+        with self.db.login("relaybrain_store_reader") as reader:
+            self.assertEqual(digestion_settings.get_settings_row(reader, dep2), saved2)
+
+        # DB CHECK constraints reject unsafe combinations directly in SQL
+        bad_sqls = [
+            (
+                "INSERT INTO rb_provider.digestion_settings(deployment_id,ocr_provider,ocr_model,ocr_endpoint)"
+                " VALUES(%s,'local','','http://127.0.0.1:8080/v1')"
+            ),
+            (
+                "INSERT INTO rb_provider.digestion_settings(deployment_id,ocr_provider,ocr_provider_name,ocr_model,ocr_endpoint,ocr_egress_rule,ocr_secret_ref)"
+                " VALUES(%s,'external','mistral','mistral-ocr','http://mistral.example.com/v1','r','secret-ref:a/b')"
+            ),
+            (
+                "INSERT INTO rb_provider.digestion_settings(deployment_id,vision_enabled,vision_provider)"
+                " VALUES(%s,FALSE,'local')"
+            ),
+            (
+                "INSERT INTO rb_provider.digestion_settings(deployment_id,vision_enabled,vision_provider,vision_provider_name,vision_model,vision_endpoint)"
+                " VALUES(%s,TRUE,'external','openai','gpt-4o-mini','https://openai.example.com/v1')"
+            ),
+            (
+                "INSERT INTO rb_provider.digestion_settings(deployment_id,transcription_enabled,transcription_provider,transcription_secret_ref)"
+                " VALUES(%s,TRUE,'local','secret-ref:local/asr')"
+            ),
+        ]
+        for stmt in bad_sqls:
+            with self.assertRaises(self.psycopg.errors.CheckViolation):
+                with self.db.connect() as conn:
+                    conn.execute(stmt, (str(uuid.uuid4()),))
+

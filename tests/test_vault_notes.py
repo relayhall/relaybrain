@@ -1247,7 +1247,7 @@ class DescriptorAndSwitchTests(unittest.TestCase):
                 d = s.descriptor()
                 if notes:
                     # neighbourhood is NOT declared: it is not served until the index carries complete wikilink lists
-                    self.assertEqual(d["notes"], {"protocol_version": 1, "links": True, "list": True})
+                    self.assertEqual(d["notes"], {"protocol_version": 1, "links": True, "list": True, "connectivityFilter": True})
                 else:
                     self.assertNotIn("notes", d)
                 client = TestClient(application(s))
@@ -1296,7 +1296,7 @@ class OverviewClusterTests(VaultNotesBase):
 
     def test_ungrouped_list_and_descriptor_remain_byte_identical(self):
         # Ungrouped list omits clusters and truncatedClusters; descriptor stays v5/v6 compatible (zero new flags).
-        self.assertEqual(self.s.descriptor()["notes"], {"protocol_version": 1, "links": True, "list": True})
+        self.assertEqual(self.s.descriptor()["notes"], {"protocol_version": 1, "links": True, "list": True, "connectivityFilter": True})
         self.assertEqual(self.s.descriptor()["categories"], sorted(["relaybrain:note", *CATEGORIES]))
         res = self.call("list", "outsider", order="path")
         self.assertEqual(set(res), {"protocol_version", "status", "notes", "truncated", "retrieval"})

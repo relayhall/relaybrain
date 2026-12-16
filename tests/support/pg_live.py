@@ -271,6 +271,13 @@ def upgrade_past_provisioned(db, owner_login, *, target=None, past_reserved=Fals
                 "ALTER FUNCTION rb_access.native_scope(uuid, uuid, text, text[], text, text)"
                 " OWNER TO relaybrain_migration_owner"
             )
+        if effective_max >= 40:
+            for sig in (
+                "rb_model.ensure_projection_index(uuid,uuid)",
+                "rb_model.search_projections(uuid,uuid,uuid,text,uuid[],text[],text[],integer,integer,integer,integer)",
+            ):
+                if connection.execute("SELECT to_regprocedure(%s) IS NOT NULL", (sig,)).fetchone()[0]:
+                    connection.execute(f"ALTER FUNCTION {sig} OWNER TO relaybrain_migration_owner")
 
     with login_retry(connect_fn) as connection:
         second = migration_runner.Runner(connection, past_reserved=past_reserved).upgrade(target)
@@ -280,6 +287,9 @@ def upgrade_past_provisioned(db, owner_login, *, target=None, past_reserved=Fals
         if (second is not None and second["version"] >= 27
                 and connection.execute("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='relaybrain_governor'").fetchone() is not None):
             connection.execute((TARGET_ROLES / "provision-cutover.sql").read_text("utf-8"))
+        if (second is not None and second["version"] >= 40
+                and connection.execute("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='relaybrain_vector_owner'").fetchone() is not None):
+            connection.execute((TARGET_ROLES / "provision-store-capabilities.sql").read_text("utf-8"))
 
     return {
         "applied": (first["applied"] if first else []) + second["applied"],

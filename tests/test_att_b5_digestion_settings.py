@@ -91,16 +91,32 @@ class _FakeTx:
                 "embeddings_secret_ref": params[6],
                 "ocr_enabled": params[7],
                 "ocr_languages": params[8],
-                "transcription_enabled": params[9],
-                "transcription_provider": params[10],
-                "transcription_provider_name": params[11],
-                "transcription_model": params[12],
-                "transcription_endpoint": params[13],
-                "transcription_egress_rule": params[14],
-                "transcription_secret_ref": params[15],
-                "transcription_max_minutes_per_file": params[16],
-                "transcription_max_minutes_per_day": params[17],
-                "updated_by": params[18],
+                "ocr_provider": params[9],
+                "ocr_mode": params[10],
+                "ocr_provider_name": params[11],
+                "ocr_model": params[12],
+                "ocr_endpoint": params[13],
+                "ocr_egress_rule": params[14],
+                "ocr_secret_ref": params[15],
+                "ocr_max_pages": params[16],
+                "vision_enabled": params[17],
+                "vision_provider": params[18],
+                "vision_provider_name": params[19],
+                "vision_model": params[20],
+                "vision_endpoint": params[21],
+                "vision_egress_rule": params[22],
+                "vision_secret_ref": params[23],
+                "vision_max_tokens": params[24],
+                "transcription_enabled": params[25],
+                "transcription_provider": params[26],
+                "transcription_provider_name": params[27],
+                "transcription_model": params[28],
+                "transcription_endpoint": params[29],
+                "transcription_egress_rule": params[30],
+                "transcription_secret_ref": params[31],
+                "transcription_max_minutes_per_file": params[32],
+                "transcription_max_minutes_per_day": params[33],
+                "updated_by": params[34],
             }
             return _Cursor()
         return _Cursor()
@@ -115,8 +131,8 @@ class ProviderKindsAndDigestionSettingsUnit(unittest.TestCase):
         self.assertNotIn("GRANT ", m.sql.decode("utf-8"))
 
     def test_provider_kinds_validate_and_register_asr_and_ocr(self):
-        self.assertEqual(provider_config.KINDS, ("embedding", "asr", "ocr"))
-        for kind in ("embedding", "asr", "ocr"):
+        self.assertEqual(provider_config.KINDS, ("embedding", "asr", "ocr", "vision"))
+        for kind in ("embedding", "asr", "ocr", "vision"):
             self.assertEqual(provider_config.validate_kind(kind), kind)
         with self.assertRaises(provider_config.Invalid):
             provider_config.validate_kind("llm")
@@ -213,3 +229,113 @@ class ProviderKindsAndDigestionSettingsUnit(unittest.TestCase):
         self.assertEqual(dig["transcription"], "off")
         self.assertFalse(dig["transcriptionExternal"])
         self.assertTrue(dig["ocr"])
+
+    def test_0038_ocr_vision_and_local_custom_endpoints_and_4b_negative_http(self):
+        SQL_38 = ROOT / "src" / "relaybrain" / "foundation" / "postgres" / "sql" / "0038_e1516_ocr_vision_settings.sql"
+        self.assertIn(38, migrations.REGISTRY)
+        m38 = migrations.registered_migration(38)
+        self.assertEqual(m38.sha256, hashlib.sha256(SQL_38.read_bytes()).hexdigest())
+        self.assertNotIn("GRANT ", m38.sql.decode("utf-8"))
+
+        # Condition 4(b): non-local http:// MUST be refused under provider="local" across OCR, Vision, and Transcription
+        for bad_url in ("http://public.example.com/v1", "http://198.51.100.10:8080/v1", "http://ocr-public.example.com/v1"):
+            with self.assertRaisesRegex(provider_config.Invalid, "loopback or private"):
+                digestion_settings.validate_settings({
+                    "ocr": {"enabled": True, "provider": "local", "model": "qwen2.5-vl", "endpoint": bad_url}
+                })
+            with self.assertRaisesRegex(provider_config.Invalid, "loopback or private"):
+                digestion_settings.validate_settings({
+                    "vision": {"enabled": True, "provider": "local", "model": "qwen2.5-vl", "endpoint": bad_url}
+                })
+            with self.assertRaisesRegex(provider_config.Invalid, "loopback or private"):
+                digestion_settings.validate_settings({
+                    "transcription": {"enabled": True, "provider": "local", "endpoint": bad_url}
+                })
+
+        # Local http:// loopback/private/service host + https:// accepted without step-up; egressRule refused under local
+        with self.assertRaisesRegex(provider_config.Invalid, "egressRule"):
+            digestion_settings.validate_settings({
+                "ocr": {"enabled": True, "provider": "local", "model": "glm-ocr", "endpoint": "http://127.0.0.1:8080/v1", "egressRule": "r"}
+            })
+        with self.assertRaisesRegex(provider_config.Invalid, "egressRule"):
+            digestion_settings.validate_settings({
+                "vision": {"enabled": True, "provider": "local", "model": "qwen2.5-vl", "endpoint": f"http://{'.'.join(('10', '0', '0', '5'))}:8080/v1", "egressRule": "r"}
+            })
+
+        tx = _FakeTx()
+        saved = digestion_settings.save_settings(
+            tx,
+            DEPLOYMENT,
+            {
+                "ocr": {
+                    "enabled": True,
+                    "languages": ["eng", "pol"],
+                    "provider": "local",
+                    "mode": "ocr-json",
+                    "providerName": "local-ocr",
+                    "model": "glm-ocr",
+                    "endpoint": "http://127.0.0.1:8088/v1",
+                    "secretRef": "secret-ref:local/ocr-token",
+                    "maxPages": 12,
+                },
+                "vision": {
+                    "enabled": True,
+                    "provider": "external",
+                    "providerName": "openai",
+                    "model": "gpt-4o-mini",
+                    "endpoint": "https://openai.example.com/v1",
+                    "egressRule": "relaybrain-prod-vision-egress",
+                    "secretRef": "secret-ref:prod/openai-vision",
+                    "maxTokens": 1024,
+                },
+                "transcription": {
+                    "enabled": True,
+                    "provider": "local",
+                    "endpoint": "http://speaches:8000/v1",
+                    "secretRef": "secret-ref:local/speaches",
+                },
+            },
+            updated_by="admin@example.com",
+            step_up_confirmed=True,
+        )
+        self.assertEqual(digestion_settings.get_settings(tx, DEPLOYMENT), saved)
+        desc = digestion_settings.descriptor_digestion(saved)
+        self.assertTrue(desc["captions"])
+        self.assertEqual(desc["ocrProvider"], "local-ocr")
+        self.assertEqual(desc["visionProvider"], "openai")
+        self.assertEqual(desc["visionModel"], "gpt-4o-mini")
+        self.assertNotIn("secretRef", desc)
+        self.assertNotIn("endpoint", desc)
+
+        warnings = digestion_settings.preview_warnings(saved)
+        self.assertTrue(any("openai" in w and "image captioning" in w for w in warnings))
+
+        # External OCR/Vision without step-up or egress/secretRef refused
+        with self.assertRaisesRegex(provider_config.Invalid, "step-up"):
+            digestion_settings.validate_settings({
+                "ocr": {
+                    "enabled": True, "provider": "external", "providerName": "mistral",
+                    "model": "mistral-ocr", "endpoint": "https://mistral.example.com/v1",
+                    "egressRule": "rule-ocr", "secretRef": "secret-ref:prod/mistral",
+                }
+            }, step_up_confirmed=False)
+        with self.assertRaisesRegex(provider_config.Invalid, "step-up"):
+            digestion_settings.validate_settings({
+                "vision": {
+                    "enabled": True, "provider": "external", "providerName": "openai",
+                    "model": "gpt-4o-mini", "endpoint": "https://openai.example.com/v1",
+                    "egressRule": "rule-vis", "secretRef": "secret-ref:prod/vis",
+                }
+            }, step_up_confirmed=False)
+
+        # Disabling OCR or Vision normalizes provider and clears endpoint/egressRule/secretRef cleanly
+        disabled = digestion_settings.validate_settings({
+            "ocr": {"enabled": False, "provider": "external", "endpoint": "https://mistral.example.com/v1"},
+            "vision": {"enabled": False, "provider": "off"},
+        })
+        self.assertEqual(disabled["ocr"]["provider"], "tesseract")
+        self.assertIsNone(disabled["ocr"]["endpoint"])
+        self.assertIsNone(disabled["ocr"]["secretRef"])
+        self.assertEqual(disabled["vision"]["provider"], "off")
+        self.assertIsNone(disabled["vision"]["endpoint"])
+
