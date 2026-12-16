@@ -24,6 +24,10 @@ Two runtime objects are left out by name (default store N2):
   the shape its generation derives (the name, access method, operator class, expression, predicate and
   build options `ensure_projection_index` creates), and the runner refuses a faulty one by name wherever it
   compares the live schema (status, verify, upgrade, adopt).
+- the optional CodeMap extension (`--with-codemap`, RM-6) installed outside the core migration registry:
+  schema `rb_codemap` and trigger `codemap_slice_head_guard` on `rb_publication.heads` (bound to
+  `rb_codemap.slice_head_guard()`). Any other trigger on `rb_publication.heads` or object in another
+  schema remains part of the digest and fails closed on mismatch.
 Deparsed definitions are read under `search_path = pg_catalog`, so every user object is schema-qualified
 and the text does not depend on the caller's search_path. The digests are bound to the server's major
 version (deparse output is stable within a major release); `server_major` is part of every snapshot.
@@ -36,14 +40,27 @@ import json
 
 FORMAT = "relaybrain-schema-snapshot/1"
 LEDGER_SCHEMA = "rb_migrations"
+OPTIONAL_EXTENSION_SCHEMAS = ("rb_codemap",)
+# Optional CodeMap extension (`--with-codemap`) trigger on `rb_publication.heads` (`rb_codemap.slice_head_guard()`).
+OPTIONAL_EXTENSION_TRIGGER = ("rb_publication.heads", "codemap_slice_head_guard", "rb_codemap", "slice_head_guard")
+_EXCLUDED_SCHEMAS = (LEDGER_SCHEMA, *OPTIONAL_EXTENSION_SCHEMAS)
 # Runtime objects left out by name (see the module docstring).
 PREREQUISITE_EXTENSIONS = ("plpgsql", "vector")
 RUNTIME_INDEX_PATTERN = "^projection_hnsw_[0-9a-f]{32}$"
 
 _USER_SCHEMA = ("{n}.nspname NOT IN ('pg_catalog','information_schema') AND {n}.nspname !~ '^pg_' "
-                "AND {n}.nspname <> %(ledger)s")
+                "AND {n}.nspname <> ALL(%(excluded_schemas)s)")
 _NOT_EXTENSION = ("NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend dep WHERE dep.classid={cls}::regclass "
                   "AND dep.objid={oid} AND dep.deptype='e')")
+_OPTIONAL_EXTENSION_TRIGGER_SQL = (
+    "coalesce("
+    "t.tgrelid=pg_catalog.to_regclass(%(codemap_trigger_relation)s)::oid "
+    "AND t.tgname=%(codemap_trigger_name)s "
+    "AND EXISTS (SELECT 1 FROM pg_catalog.pg_proc tp "
+    "JOIN pg_catalog.pg_namespace tpn ON tpn.oid=tp.pronamespace "
+    "WHERE tp.oid=t.tgfoid AND tpn.nspname=%(codemap_trigger_schema)s "
+    "AND tp.proname=%(codemap_trigger_function)s), false)"
+)
 
 QUERIES = {
     "schemas": (
@@ -92,7 +109,8 @@ QUERIES = {
         " pg_catalog.pg_get_triggerdef(t.oid, true) AS definition, t.tgenabled::text AS enabled"
         " FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid"
         " JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace"
-        " WHERE NOT t.tgisinternal AND " + _USER_SCHEMA.format(n="n") + " ORDER BY 1,2,3"),
+        " WHERE NOT t.tgisinternal AND " + _USER_SCHEMA.format(n="n")
+        + " AND NOT " + _OPTIONAL_EXTENSION_TRIGGER_SQL + " ORDER BY 1,2,3"),
     "functions": (
         "SELECT n.nspname AS schema, p.proname AS name, pg_catalog.pg_get_function_identity_arguments(p.oid) AS arguments,"
         " pg_catalog.pg_get_function_result(p.oid) AS result, l.lanname AS language, p.prokind::text AS kind,"
@@ -125,7 +143,7 @@ QUERIES = {
     "policies": (
         "SELECT p.schemaname::text AS schema, p.tablename::text AS relation, p.policyname::text AS name,"
         " p.permissive AS permissive, p.roles::text[] AS roles, p.cmd AS command, p.qual AS using, p.with_check AS with_check"
-        " FROM pg_catalog.pg_policies p WHERE p.schemaname <> %(ledger)s ORDER BY 1,2,3"),
+        " FROM pg_catalog.pg_policies p WHERE p.schemaname <> ALL(%(excluded_schemas)s) ORDER BY 1,2,3"),
 }
 SECTIONS = tuple(QUERIES)
 
@@ -147,8 +165,15 @@ def _plain(value):
 
 
 def _rows(cursor, sql):
-    cursor.execute(sql, {"ledger": LEDGER_SCHEMA, "prerequisites": list(PREREQUISITE_EXTENSIONS),
-                         "runtime_index": RUNTIME_INDEX_PATTERN})
+    cursor.execute(sql, {
+        "excluded_schemas": list(_EXCLUDED_SCHEMAS),
+        "prerequisites": list(PREREQUISITE_EXTENSIONS),
+        "runtime_index": RUNTIME_INDEX_PATTERN,
+        "codemap_trigger_relation": OPTIONAL_EXTENSION_TRIGGER[0],
+        "codemap_trigger_name": OPTIONAL_EXTENSION_TRIGGER[1],
+        "codemap_trigger_schema": OPTIONAL_EXTENSION_TRIGGER[2],
+        "codemap_trigger_function": OPTIONAL_EXTENSION_TRIGGER[3],
+    })
     names = [column.name for column in cursor.description]
     out = []
     for row in cursor.fetchall():
@@ -175,7 +200,7 @@ def snapshot(cursor):
 # Every index the snapshot leaves out (same predicate as the "indexes" query) against the shape its generation
 # derives, exactly as rb_model.ensure_projection_index (0013) creates and checks it: the name from
 # sha256(deployment/generation), hnsw, one column, valid and ready, the metric's operator class in schema
-# public (vector up to 2,000 dimensions, halfvec up to 4,000), the expression, the predicate, m=16 and
+# public (vector up to 768 dimensions, halfvec 769-4,000 while tolerating legacy vector up to 2,000), the expression, the predicate, m=16 and
 # ef_construction=64. One row per faulty index: (name, fault). Read under search_path = pg_catalog.
 RUNTIME_INDEX_FAULTS_SQL = (
     "WITH runtime AS (SELECT ic.relname AS name, ic.reloptions, i.indexrelid, i.indrelid, i.indnatts, i.indisvalid,"
@@ -186,15 +211,18 @@ RUNTIME_INDEX_FAULTS_SQL = (
     " LEFT JOIN pg_catalog.pg_namespace ocn ON ocn.oid=oc.opcnamespace"
     " WHERE i.indrelid=pg_catalog.to_regclass('rb_model.projections')::oid AND ic.relname ~ %(runtime_index)s),"
     " derived AS (SELECT runtime.*, g.deployment_id, g.id AS generation_id, g.dimensions,"
-    " CASE WHEN g.dimensions<=2000 THEN 'vector' ELSE 'halfvec' END AS vtype,"
+    " CASE WHEN g.dimensions<=768 THEN 'vector' ELSE 'halfvec' END AS vtype,"
     " CASE g.metric WHEN 'cosine' THEN '_cosine_ops' WHEN 'dot' THEN '_ip_ops' WHEN 'euclidean' THEN '_l2_ops' END AS ops"
     " FROM runtime LEFT JOIN rb_model.processing_generations g ON 'projection_hnsw_'||pg_catalog.left(pg_catalog.encode("
     "pg_catalog.sha256(pg_catalog.convert_to(g.deployment_id::text||'/'||g.id::text,'UTF8')),'hex'),32)=runtime.name)"
     " SELECT name, CASE WHEN generation_id IS NULL THEN 'no generation derives this name'"
     " WHEN dimensions>4000 THEN 'its generation has more than 4000 dimensions'"
-    " WHEN NOT coalesce(amname='hnsw' AND indnatts=1 AND indisvalid AND indisready AND opcname=vtype||ops"
+    " WHEN NOT coalesce(amname='hnsw' AND indnatts=1 AND indisvalid AND indisready"
     " AND opcschema='public'"
-    " AND pg_catalog.pg_get_expr(indexprs,indrelid)=pg_catalog.format('(embedding)::public.%%s(%%s)',vtype,dimensions)"
+    " AND ((opcname=vtype||ops"
+    " AND pg_catalog.pg_get_expr(indexprs,indrelid)=pg_catalog.format('(embedding)::public.%%s(%%s)',vtype,dimensions))"
+    " OR (dimensions BETWEEN 769 AND 2000 AND opcname='vector'||ops"
+    " AND pg_catalog.pg_get_expr(indexprs,indrelid)=pg_catalog.format('(embedding)::public.vector(%%s)',dimensions)))"
     " AND pg_catalog.pg_get_expr(indpred,indrelid)=pg_catalog.format("
     "'((deployment_id = %%L::uuid) AND (generation_id = %%L::uuid))',deployment_id,generation_id)"
     " AND reloptions IS NOT DISTINCT FROM ARRAY['m=16','ef_construction=64']::text[], false)"

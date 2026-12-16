@@ -335,6 +335,23 @@ def _documents_config(value):
         _require(vision_egress is not None and vision_secret is not None,"documents.vision_egress_rule and documents.vision_secret_ref required")
     return DocumentsConfig(max_bytes,min_free_bytes,daily_bytes,max_open,staged_acct,staged_glob,digest_timeout,ocr,enabled,erasure,staging_dir,digester_socket,asr_endpoint,asr_model,asr_ca_file,tx_state,lifetime_bytes,spend_cap,media_max_bytes,media_max_acct,media_max_glob,ocr_provider,ocr_mode,ocr_endpoint,ocr_model,ocr_egress,ocr_secret,ocr_ca,ocr_max_pages,ocr_microusd,vision_enabled,vision_provider,vision_endpoint,vision_model,vision_egress,vision_secret,vision_ca,vision_prompt,vision_max_tokens,vision_microusd,secret_files or None)
 
+def _codemap_config(value, *, require_socket=True):
+    if value is None:
+        return None
+    cm=_object(value,"codemap",("enabled",),("guardian_socket","expected_supervisor_uid","hmac_secret_file","timeout_seconds","snapshot_file"))
+    cm_enabled=cm["enabled"];_require(type(cm_enabled) is bool,"codemap.enabled")
+    if not cm_enabled:
+        return {"enabled":False}
+    cm_sock=_path(cm.get("guardian_socket"),"codemap.guardian_socket") if cm.get("guardian_socket") is not None else (_require(False,"codemap.guardian_socket") if require_socket else None)
+    cm_uid=_int(cm["expected_supervisor_uid"],"codemap.expected_supervisor_uid",0,2**31-1) if cm.get("expected_supervisor_uid") is not None else None
+    cm_sec=_path(cm["hmac_secret_file"],"codemap.hmac_secret_file") if cm.get("hmac_secret_file") is not None else None
+    cm_tout=_number(cm.get("timeout_seconds",5.0),"codemap.timeout_seconds",0.1,30.0)
+    cm_snap=_path(cm["snapshot_file"],"codemap.snapshot_file") if cm.get("snapshot_file") is not None else None
+    out={"enabled":True,"guardian_socket":cm_sock,"expected_supervisor_uid":cm_uid,"hmac_secret_file":cm_sec,"timeout_seconds":cm_tout}
+    if cm_snap is not None:
+        out["snapshot_file"]=cm_snap
+    return out
+
 @dataclass(frozen=True,repr=False)
 class ApiConfig:
     deployment: object
@@ -529,18 +546,7 @@ def load_api_config(path):
         from ...clamav import parse_clamav_config
         try:clamav_cfg=parse_clamav_config(d["clamav"])
         except ValueError:raise ConfigRefused("clamav") from None
-    codemap_cfg=None
-    if "codemap" in d and d["codemap"] is not None:
-        cm=_object(d["codemap"],"codemap",("enabled",),("guardian_socket","expected_supervisor_uid","hmac_secret_file","timeout_seconds"))
-        cm_enabled=cm["enabled"];_require(type(cm_enabled) is bool,"codemap.enabled")
-        if cm_enabled:
-            cm_sock=_path(cm.get("guardian_socket"),"codemap.guardian_socket") if cm.get("guardian_socket") is not None else _require(False,"codemap.guardian_socket")
-            cm_uid=_int(cm["expected_supervisor_uid"],"codemap.expected_supervisor_uid",0,2**31-1) if cm.get("expected_supervisor_uid") is not None else None
-            cm_sec=_path(cm["hmac_secret_file"],"codemap.hmac_secret_file") if cm.get("hmac_secret_file") is not None else None
-            cm_tout=_number(cm.get("timeout_seconds",5.0),"codemap.timeout_seconds",0.1,30.0)
-            codemap_cfg={"enabled":True,"guardian_socket":cm_sock,"expected_supervisor_uid":cm_uid,"hmac_secret_file":cm_sec,"timeout_seconds":cm_tout}
-        else:
-            codemap_cfg={"enabled":False}
+    codemap_cfg=_codemap_config(d.get("codemap"),require_socket=True)
     return ApiConfig(deployment,chain,database,native_user,native_password,channel_user,channel_password,
         channel_secret,keys,cas,categories,resources,bounds,helper,helper_sha256,container,network,address,
         postmaster,server_host,server_port,startup,ready_wait,clockd_socket,clockd_uid,documents,
@@ -566,6 +572,7 @@ class LifecycleConfig:
     status_port: int|None=None
     standby_poll_seconds: float=2.0
     standby: bool=False
+    codemap: dict|None=None
     def __repr__(self):return "LifecycleConfig(deployment="+self.deployment.id+")"
     @property
     def conninfo(self):return conninfo(self.database,self.user,self.password,"relaybrain-pg-lifecycle")
@@ -573,7 +580,7 @@ class LifecycleConfig:
 def load_lifecycle_config(path):
     d=_object(_load_document(path),"config",("schema_version","deployment","database","login","public_key_files",
         "config_version","admission","renewal_seconds"),
-        ("snapshot_file","snapshot_url","snapshot_credential_file","snapshot_poll_timeout","snapshot_ca_file","status_server","standby","standby_poll_seconds"))
+        ("snapshot_file","snapshot_url","snapshot_credential_file","snapshot_poll_timeout","snapshot_ca_file","status_server","standby","standby_poll_seconds","codemap"))
     deployment,_=_deployment(d["deployment"],False)
     database=_database(d["database"])
     user,password=_login(d["login"],"login")
@@ -608,8 +615,9 @@ def load_lifecycle_config(path):
     standby_poll=_number(d.get("standby_poll_seconds",2.0),"standby_poll_seconds",0.1,60.0)
     standby=d.get("standby",bool(snapshot_url is not None or status_port is not None))
     _require(type(standby) is bool,"standby")
+    codemap_cfg=_codemap_config(d.get("codemap"),require_socket=False) if "codemap" in d else None
     return LifecycleConfig(deployment,database,user,password,keys,version,admission,snapshot,renewal,
-        snapshot_url,snapshot_auth,poll_timeout,snapshot_ca,status_host,status_port,standby_poll,standby)
+        snapshot_url,snapshot_auth,poll_timeout,snapshot_ca,status_host,status_port,standby_poll,standby,codemap=codemap_cfg)
 
 
 @dataclass(frozen=True,repr=False)
@@ -663,6 +671,7 @@ class RelayHallSourceConfig:
     poll_seconds: float
     batch: int
     resync_seconds: int=21600
+    deployment_id: str|None=None
     def __repr__(self):return "RelayHallSourceConfig(base_url="+self.base_url+")"
     def resolve_secret(self,ref):
         for name,path in self.secret_files:
@@ -682,7 +691,7 @@ def _relayhall_source_config(value):
     if value is None:return None
     from ...connectors import relayhall as connector
     d=_object(value,"relayhall_source",("base_url","credential_ref","secret_files","projects","state_file"),
-        ("kinds","shared_visibilities","private_markers","plain_http_hosts","ca_file","poll_seconds","batch","resync_seconds"))
+        ("kinds","shared_visibilities","private_markers","plain_http_hosts","ca_file","poll_seconds","batch","resync_seconds","deployment_id"))
     hosts=_text_list(d.get("plain_http_hosts"),"relayhall_source.plain_http_hosts",8,_HOST,())
     base=_text(d["base_url"],"relayhall_source.base_url",512)
     try:connector.check_base(base,hosts)
@@ -723,8 +732,11 @@ def _relayhall_source_config(value):
     batch=_int(d.get("batch",10),"relayhall_source.batch",1,100)
     resync=d.get("resync_seconds",21600)
     _require(type(resync) is int and 600<=resync<=604800,"relayhall_source.resync_seconds (600 to 604800)")
+    pub_dep_id=d.get("deployment_id")
+    if pub_dep_id is not None:
+        pub_dep_id=_text(pub_dep_id,"relayhall_source.deployment_id",128,r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
     return RelayHallSourceConfig(base.rstrip("/"),ref,tuple(pairs),projects,kinds,visibilities,markers,hosts,ca,state,
-        float(poll),batch,resync)
+        float(poll),batch,resync,pub_dep_id)
 
 @dataclass(frozen=True,repr=False)
 class IngestConfig:

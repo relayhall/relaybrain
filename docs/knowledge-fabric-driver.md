@@ -396,7 +396,11 @@ every project compartment in scope, and every wikilink of the note resolving thr
 and read the note's readable targets through `links`. A `hub-` note is titled `Topic hub` with an empty snippet for
 non-full readers wherever it is released. The local graph (`neighbourhood`) never walks onto a curator note for a
 non-full reader: the native door re-reads every graph node under the `get` rule, so such a node could never be
-released there (it is left out, as a hidden note is; links and backlinks are unchanged). A `moc-` note carrying
+released there (it is left out without placeholders, as a hidden note is, so depth-2 notes reachable only through
+an omitted curator note are absent from a non-full reader's local graph; `links` and `backlinks` continue to release
+`hub-` entries as `Topic hub`). Even for a full reader, a curator note with an unresolved wikilink cannot pass `get`
+(`note_full`) and is omitted from `neighbourhood` walks rather than failing the graph, and `neighbourhood` reads and
+confirms nodes uncached (`cache=False`) so its confirmation matches `hydrate`. A `moc-` note carrying
 `relayhall-project-id` maps to that project's compartment; one carrying `clawboard-project-id` goes only to full
 readers. `raw` is withheld from non-full readers for links to or from curator notes, and from everyone for links of a
 note the index marks retired.

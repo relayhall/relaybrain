@@ -150,21 +150,19 @@ Current Core releases lack this contract. Keep the source unconfigured until a C
 the publication decision and current release authorization. A reachability check or successful connector read alone
 does not establish eligibility.
 
-- The authenticated source checks `GET /board-publication/contract` before each pass. A participating Core answers
-  `{"protocolVersion":1,"audience":"project","releaseAuthorization":"current"}`. Missing, refused or different
-  versions stop the Board pass before polling or publishing.
-- On a successful `GET /tasks/:id` or `GET /reports/:id`, Core adds the server-owned property
-  `"boardPublication":{"protocolVersion":1,"audience":"project","projectId":"<canonical project UUID>"}`
-  inside the item only when the exported fields may be read by all principals authorized solely through that
-  project's inherited read grant. Core evaluates the effective Task and Phase restrictions and associated Report
-  rules, including live Task links. The Report must also carry the shared `default` visibility and match its own
-  `project_id`. RelayBrain checks the proof against the operator's explicit same-project compartment mapping.
-  Missing or invalid proof withdraws a previously published item.
-- Core may advertise the contract only with a current per-caller read gate on every downstream release of a
-  mirrored Board item, including search, fetch and metadata previews. Every role and relevant relation is checked
-  live. During Core authorization failure or uncertainty the item is withheld. Periodic tombstones converge stored
-  data after change or deletion. They are not the authority for live access. An environment with direct readers must
-  enforce the same release rule or keep Board ingestion disabled.
+- The authenticated source checks `POST /board-publication/contract` (`deploymentId`) before each pass. A
+  participating Core answers
+  `{"protocolVersion":2,"audience":"project","releaseAuthorization":"current","deploymentId":"...","capabilityToken":"...","approvedProjects":[...]}`.
+  Missing, refused, inactive, or version-1/other-version responses stop the Board pass before polling or publishing.
+- Ledger reconciliation (`POST /board-publication/reconcile` with `afterSeq`, `limit <= 100`, and optional `knownRefs`
+  batches of `<= 25`) delivers signed per-item `publish` and `withdraw` decisions for Core-approved project
+  compartments only; acknowledgements (`POST /board-publication/acks`) are emitted only after local job enqueue and
+  cursor state persist. Private and assignment-only items are never admitted and yield withdrawals.
+- On fetch (`fetch`) and live resync, RelayBrain verifies `POST /board-publication/decisions/:kind/:id` and performs
+  a release-time single-item broker recheck via `POST /board-publication/broker/get` (`expectedRevision`). Any `403`,
+  `404`, `not_authorized`, withdrawal, revision mismatch, unapproved compartment, or private marker withdraws the item
+  to a `Tombstone` fail-closed; Core/broker unavailability fails closed as a retriable `ConnectorError` without leaking
+  cached content. Automatic publication stays off by default (`enabled: false`), with zero general backfill.
 
 ### Optional processing statistics
 

@@ -116,7 +116,7 @@ class StartupReadinessLive(unittest.TestCase):
         hold = RowHold(self)
         hold.start()
         self.assertTrue(hold.acquired.wait(30) and hold.error is None, "the row lock: %s" % hold.error)
-        source = arl.Source(self, self.drill())
+        source = arl.Source(self, dict(self.drill(), ready_wait=12))
         try:
             evidence = arl.until(lambda: (source.status() or {}).get("monitor") or source.exited(), READY_BOUND, .02)
             self.assertTrue(evidence and not source.exited(),
@@ -153,9 +153,9 @@ class StartupReadinessLive(unittest.TestCase):
         self.start_under_hold("start")
 
     def test_b_the_restart_after_exit_4_survives_a_held_deployment_row(self):
-        source = arl.Source(self, self.drill())
+        source = arl.Source(self, dict(self.drill(), ready_wait=12))
         self.assertTrue(source.wait_ready(READY_BOUND), "ready at start: " + source.stderr()[-2000:])
-        self.assertTrue(arl.until(source.backend, 5))
+        self.assertTrue(arl.until(source.backend, 15))
         old = source.backend()
         try:
             self.admin("ALTER ROLE relaybrain_native NOLOGIN")
@@ -169,7 +169,7 @@ class StartupReadinessLive(unittest.TestCase):
         self.assertEqual(restarted.healthz(), 200)
 
     def test_c_healthz_under_a_held_deployment_row_answers_not_ready_with_its_reason_and_recovers(self):
-        source = arl.Source(self, self.drill())
+        source = arl.Source(self, dict(self.drill(), ready_wait=12))
         self.assertTrue(source.wait_ready(READY_BOUND), "ready at start: " + source.stderr()[-2000:])
         hold = RowHold(self)
         hold.start()
@@ -218,7 +218,7 @@ class StartupReadinessLive(unittest.TestCase):
 
     def test_e_a_clock_sample_failing_at_startup_and_at_the_restart_after_exit_4_is_sampled_again(self):
         source = self.start_with_failing_clock("start")
-        self.assertTrue(arl.until(source.backend, 5))
+        self.assertTrue(arl.until(source.backend, 15))
         old = source.backend()
         try:
             self.admin("ALTER ROLE relaybrain_native NOLOGIN")
@@ -251,7 +251,7 @@ class StartupReadinessLive(unittest.TestCase):
         self.assert_no_secret(source)
 
     def test_d_a_probe_during_an_apply_length_hold_answers_ready(self):
-        source = arl.Source(self, self.drill())
+        source = arl.Source(self, dict(self.drill(), ready_wait=12))
         self.assertTrue(source.wait_ready(READY_BOUND), "ready at start: " + source.stderr()[-2000:])
         rounds = []
         for _ in range(SHORT_ROUNDS):

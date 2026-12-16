@@ -26,3 +26,4 @@ GRANT SELECT, INSERT ON TABLE rb_content.objects TO relaybrain_codemap;
 
 REVOKE ALL ON TABLE rb_publication.heads FROM relaybrain_codemap;
 GRANT SELECT(deployment_id, ref, publication_version, content_sha256) ON TABLE rb_publication.heads TO relaybrain_codemap;
+GRANT SELECT(id, deployment_id, kind, stable_id) ON TABLE rb_authority.compartments TO relaybrain_lifecycle;

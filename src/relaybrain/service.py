@@ -80,7 +80,7 @@ class Service:
         # but they are NOT declared here yet: the core refuses unknown notes flags until it ships `backlinks` and
         # `edges`, and the declaration goes out only with the descriptor publish the design leaves to a production act.
         if any(getattr(d,"notes",None) is not None for d in self.drivers):
-            out["notes"]={"protocol_version":1,"links":True,"list":True}
+            out["notes"]={"protocol_version":1,"links":True,"list":True,"connectivityFilter":True}
         return out
     def _request(self,r,op):
         if r.get("protocol_version")!=2:raise ValueError("unsupported protocol")

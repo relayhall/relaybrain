@@ -3277,3 +3277,126 @@ class ApiRecreatedAfterEveryConfigWrite(unittest.TestCase):
         self.assertLess(emb_up, act_idx)
         self.assertLess(act_idx, api_rec)
         self.assertLess(act_idx, ing_rec)
+
+
+class SkyDeploymentRegressionFixes(unittest.TestCase):
+    def test_embedder_tls_cert_carries_loopback_san_and_upgrades_stale_cert(self):
+        from cryptography import x509 as cx509
+        from relaybrain.foundation import embedding_models
+        inst = Installed(self)
+        inst.run()
+        advance(self, inst, "lifecycle-accepted")
+        owner = (PUID, PGID)
+        stale = installer.make_pg_tls([installer.EMBEDDER_SERVICE])
+        inst.estate.ensure_dir("tls", 0o755, owner)
+        inst.estate.write(installer.EMBEDDER_CA_FILE, stale["ca"], 0o644, owner)
+        inst.estate.write(installer.EMBEDDER_CERT_FILE, stale["server"], 0o644, owner)
+        inst.estate.write(installer.EMBEDDER_KEY_FILE, stale["server_key"], 0o600, owner)
+
+        fake_weights = b"gguf-bge-m3-san-check"
+        fake_sha = __import__("hashlib").sha256(fake_weights).hexdigest()
+        with mock.patch.dict(embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT["weights"],
+                             {"sha256": fake_sha, "size_bytes": len(fake_weights)}):
+            installer.run_embedder(
+                argparse.Namespace(keyword_only=False, pin=None, weights=None, download=True,
+                                   parity_report=None, accept_licence=True),
+                estate=inst.estate, output=io.StringIO(), input_fn=None,
+                fetch=lambda _u, p, _s: Path(p).write_bytes(fake_weights), runner=inst.runner,
+            )
+
+        cert = cx509.load_pem_x509_certificate(inst.estate.read(installer.EMBEDDER_CERT_FILE))
+        san = cert.extensions.get_extension_for_class(cx509.SubjectAlternativeName).value
+        self.assertIn(installer.EMBEDDER_SERVICE, san.get_values_for_type(cx509.DNSName))
+        self.assertIn("localhost", san.get_values_for_type(cx509.DNSName))
+        self.assertIn("127.0.0.1", {str(ip) for ip in san.get_values_for_type(cx509.IPAddress)})
+
+    def test_run_embedder_pulls_missing_pruned_image_and_refuses_when_air_gapped(self):
+        from relaybrain.foundation import embedding_models
+        inst = Installed(self)
+        inst.run()
+        advance(self, inst, "lifecycle-accepted")
+        fake_weights = b"gguf-bge-m3-pull-check"
+        fake_sha = __import__("hashlib").sha256(fake_weights).hexdigest()
+
+        orig_runner = inst.runner
+        inspect_calls = {"n": 0}
+
+        class _WrappedRunner:
+            calls = orig_runner.calls
+
+            def __call__(self, argv, **kwargs):
+                if argv[:3] == ["docker", "image", "inspect"] and inspect_calls["n"] == 0:
+                    inspect_calls["n"] += 1
+                    raise installer.InstallerRefused("no such image")
+                return orig_runner(argv, **kwargs)
+
+            def argvs(self):
+                return orig_runner.argvs()
+
+        inst.runner = _WrappedRunner()
+        with mock.patch.dict(embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT["weights"],
+                             {"sha256": fake_sha, "size_bytes": len(fake_weights)}):
+            installer.run_embedder(
+                argparse.Namespace(keyword_only=False, pin=None, weights=None, download=True,
+                                   parity_report=None, accept_licence=True),
+                estate=inst.estate, output=io.StringIO(), input_fn=None,
+                fetch=lambda _u, p, _s: Path(p).write_bytes(fake_weights), runner=inst.runner,
+            )
+        pull_calls = [a for a in inst.runner.argvs() if a[:2] == ["docker", "pull"]]
+        self.assertTrue(any(installer.LLAMACPP_IMAGE in a for a in pull_calls), inst.runner.argvs())
+
+        state = installer.load_state(inst.estate)
+        state["air_gapped"] = True
+        installer.save_state(inst.estate, state)
+        inspect_calls["n"] = 0
+        with mock.patch.dict(embedding_models.DEFAULT_BGE_M3_PIN_DOCUMENT["weights"],
+                             {"sha256": fake_sha, "size_bytes": len(fake_weights)}):
+            with self.assertRaisesRegex(installer.InstallerRefused, "air-gapped"):
+                installer.run_embedder(
+                    argparse.Namespace(keyword_only=False, pin=None, weights=None, download=True,
+                                       parity_report=None, accept_licence=True),
+                    estate=inst.estate, output=io.StringIO(), input_fn=None,
+                    fetch=lambda _u, p, _s: Path(p).write_bytes(fake_weights), runner=inst.runner,
+                )
+
+    def test_write_estate_preserves_categories_and_derives_relayhall_source_categories(self):
+        from relaybrain import runtime_pg_service
+        inst = Installed(self)
+        inst.run()
+        api_cfg = inst.estate.read_json("config/api.json")
+        api_cfg["categories"] = api_cfg["categories"] + ["kf:custom"]
+        inst.estate.write_json("config/api.json", api_cfg, 0o600, (PUID, PGID))
+        ingest_cfg = inst.estate.read_json("config/ingest.json")
+        ingest_cfg["relayhall_source"] = {
+            "base_url": "http://relayhall-backend:3001",
+            "plain_http_hosts": ["relayhall-backend"],
+            "credential_ref": "secret-ref:relayhall/board",
+            "secret_files": {"secret-ref:relayhall/board": str(inst.estate.path("secrets/native.pw"))},
+            "projects": [{"id": "11111111-1111-4111-8111-111111111111", "name": "Core",
+                          "compartment": "11111111-1111-4111-8111-111111111111"}],
+            "state_file": str(inst.estate.path("relayhall-state.json")),
+        }
+        inst.estate.write_json("config/ingest.json", ingest_cfg, 0o600, (PUID, PGID))
+
+        state = installer.load_state(inst.estate)
+        installer.write_estate(inst.estate, state, inst.probes.facts)
+
+        updated_api = inst.estate.read_json("config/api.json")
+        for expected in ("kf:custom", "relayhall:report", "relayhall:task"):
+            self.assertIn(expected, updated_api["categories"])
+        updated_ingest = inst.estate.read_json("config/ingest.json")
+        self.assertIn("relayhall_source", updated_ingest)
+
+        # Even if api.json omits relayhall categories, runtime startup derives them from sibling ingest.json
+        updated_api["categories"] = ["relaybrain:note"]
+        inst.estate.write_json("config/api.json", updated_api, 0o600, (PUID, PGID))
+        import dataclasses
+        @dataclasses.dataclass(frozen=True)
+        class _Cfg:
+            categories: tuple
+            codemap: object = None
+        derived_cfg = runtime_pg_service.apply_sibling_ingest_categories(
+            _Cfg(categories=("relaybrain:note",)), inst.estate.path("config/api.json")
+        )
+        self.assertIn("relayhall:report", derived_cfg.categories)
+        self.assertIn("relayhall:task", derived_cfg.categories)

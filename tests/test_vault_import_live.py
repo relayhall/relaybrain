@@ -29,7 +29,7 @@ import uuid
 
 from relaybrain import vault_import, vault_parity
 from relaybrain.drivers import fabric
-from relaybrain.foundation.postgres import lifecycle
+from relaybrain.foundation.postgres import lifecycle, migration_runner as mr
 from support import pg_live
 from support import vault_fixture as vf
 from test_vault_import import ATT_PRIV, ATT_TXT, NOW, populate
@@ -133,8 +133,10 @@ class VaultImportLive(unittest.TestCase):
 
     # ---- the migration
     def test_the_runner_applied_the_registered_0033_and_verifies_the_database(self):
-        self.assertEqual(self.db.verified, {"version": 37, "verified": True})
-        self.assertEqual(self.su("SELECT max(version) FROM rb_migrations.applied")[0][0], 37)
+        head = max(mr.migrations.REGISTRY)
+        self.assertGreaterEqual(head, 40)
+        self.assertEqual(self.db.verified, {"version": head, "verified": True})
+        self.assertEqual(self.su("SELECT max(version) FROM rb_migrations.applied")[0][0], head)
 
     # ---- the import through the doors
     def test_the_import_wrote_notes_links_documents_and_map_rows(self):

@@ -26,10 +26,14 @@ N1, N2, D1 = "note/" + "1" * 32, "note/" + "2" * 32, "doc/" + "3" * 32
 class Cursor:
     """Answers the presence probe with `present`, and the owner-only statements from `covered` {ref: compartment}."""
 
-    def __init__(self, covered=None, present=True, hidden_compartments=(), mapped=False):
+    def __init__(self, covered=None, present=True, hidden_compartments=(), mapped=False, has_rows=False,
+                 connection=None, fail_privilege=False):
         self.covered = dict(covered or {})
         self.present = present
         self.mapped = mapped
+        self.has_rows = has_rows
+        self.connection = connection
+        self.fail_privilege = fail_privilege
         self.hidden_compartments = set(hidden_compartments)
         self.calls = []
         self._rows = []
@@ -38,7 +42,11 @@ class Cursor:
         self.calls.append((sql, params))
         if sql in (owner_only.CAP_PRESENT_SQL, owner_only.DIRECT_PRESENT_SQL):
             want = 2 if sql == owner_only.CAP_PRESENT_SQL else 1
-            self._rows = [{"n": want if self.present else 0, "m": 1 if self.mapped else 0}]
+            self._rows = [{"n": want if self.present else 0, "m": 1 if self.mapped else 0, "r": bool(self.has_rows)}]
+        elif sql in (owner_only.REFS_CAP_SQL, owner_only.COMPARTMENTS_CAP_SQL) and self.fail_privilege:
+            err = RuntimeError("permission denied for function owner_only")
+            err.sqlstate = "42501"
+            raise err
         elif sql == owner_only.REFS_CAP_SQL:
             self._rows = [{"ref": r, "compartment_id": self.covered[r]} for r in params[2] if r in self.covered]
         elif sql == owner_only.REFS_DIRECT_SQL:
@@ -135,6 +143,113 @@ class OwnerOnlyHelperTests(unittest.TestCase):
         class Other:
             owned = (B,)
         self.assertEqual(owner_only.owned_of(Other()), {B})
+
+    def test_neither_mapped_ref_nor_0034_fails_closed_when_ref_map_has_rows(self):
+        for chain in (CHAIN, None):
+            for call in (lambda c: owner_only.hidden_refs(c, DEP, chain, ((N1, A),), ()),
+                         lambda c: owner_only.hidden_compartments(c, DEP, chain, (A,), ())):
+                with self.assertRaises(owner_only.StoreUnavailable):
+                    call(Cursor({N1: A}, present=False, mapped=False, has_rows=True, hidden_compartments={A}))
+            # Empty ref_map with no grants still hides nothing.
+            self.assertEqual(
+                owner_only.hidden_refs(Cursor({N1: A}, present=False, mapped=False, has_rows=False),
+                                       DEP, chain, ((N1, A),), ()),
+                frozenset(),
+            )
+
+    def test_presence_check_handles_tuple_row_cursors_in_direct_and_capability_modes(self):
+        class TupleCursor:
+            def __init__(self, row, covered=None):
+                self.row = row
+                self.covered = dict(covered or {})
+                self.rows = []
+
+            def execute(self, sql, params=None):
+                if sql in (owner_only.CAP_PRESENT_SQL, owner_only.DIRECT_PRESENT_SQL):
+                    self.rows = [self.row]
+                elif sql == owner_only.REFS_CAP_SQL:
+                    self.rows = [(r, self.covered[r]) for r in params[2] if r in self.covered]
+                elif sql == owner_only.REFS_DIRECT_SQL:
+                    self.rows = [(r, self.covered[r]) for r in params[0] if r in self.covered]
+                else:
+                    raise AssertionError(sql)
+                return self
+
+            def fetchall(self):
+                return list(self.rows)
+
+        # Fail closed when ref_map has rows on default psycopg tuple_row cursors:
+        # DIRECT_PRESENT_SQL returns 2-tuple (n, r); CAP_PRESENT_SQL returns 3-tuple (n, m, r).
+        with self.assertRaises(owner_only.StoreUnavailable):
+            owner_only.hidden_refs(TupleCursor((0, True)), DEP, None, ((N1, A),), ())
+        with self.assertRaises(owner_only.StoreUnavailable):
+            owner_only.hidden_compartments(TupleCursor((0, True)), DEP, None, (A,), ())
+        with self.assertRaises(owner_only.StoreUnavailable):
+            owner_only.hidden_refs(TupleCursor((0, 0, True)), DEP, CHAIN, ((N1, A),), ())
+        with self.assertRaises(owner_only.StoreUnavailable):
+            owner_only.hidden_compartments(TupleCursor((0, 0, True)), DEP, CHAIN, (A,), ())
+
+        # Empty ref_map answers False cleanly without raising, and present=1/2 enforces the rule.
+        self.assertEqual(owner_only.hidden_refs(TupleCursor((0, False)), DEP, None, ((N1, A),), ()), frozenset())
+        self.assertEqual(owner_only.hidden_refs(TupleCursor((0, 0, False)), DEP, CHAIN, ((N1, A),), ()), frozenset())
+        self.assertEqual(owner_only.hidden_refs(TupleCursor((1, True), {N1: A}), DEP, None, ((N1, A),), ()), {N1})
+        self.assertEqual(owner_only.hidden_refs(TupleCursor((2, 1, True), {N1: A}), DEP, CHAIN, ((N1, A),), ()), {N1})
+
+    def test_presence_check_is_cached_per_connection_and_invalidated_on_revoke(self):
+        class Conn:
+            pass
+
+        conn_a, conn_b = Conn(), Conn()
+        c1 = Cursor({N1: A}, hidden_compartments={A}, connection=conn_a)
+        c2 = Cursor({N1: A}, hidden_compartments={A}, connection=conn_a)
+        c3 = Cursor({N1: A}, hidden_compartments={A}, connection=conn_b)
+
+        self.assertEqual(owner_only.hidden_refs(c1, DEP, CHAIN, ((N1, A),), ()), {N1})
+        self.assertEqual(owner_only.hidden_compartments(c2, DEP, CHAIN, (A,), ()), {A})
+        self.assertEqual(owner_only.hidden_refs(c2, DEP, CHAIN, ((N2, A),), ()), frozenset())
+        # Same connection probed CAP_PRESENT_SQL once across multiple cursors and helpers.
+        self.assertEqual(sum(1 for sql, _ in c1.calls if sql == owner_only.CAP_PRESENT_SQL), 1)
+        self.assertEqual(sum(1 for sql, _ in c2.calls if sql == owner_only.CAP_PRESENT_SQL), 0)
+
+        # Distinct connection probes once for itself.
+        self.assertEqual(owner_only.hidden_refs(c3, DEP, CHAIN, ((N1, A),), ()), {N1})
+        self.assertEqual(sum(1 for sql, _ in c3.calls if sql == owner_only.CAP_PRESENT_SQL), 1)
+
+        # Revoked grant mid-pool invalidates the cached presence entry and raises StoreUnavailable.
+        c_revoked = Cursor({N1: A}, present=False, has_rows=True, connection=conn_a, fail_privilege=True)
+        with self.assertRaises(owner_only.StoreUnavailable):
+            owner_only.hidden_refs(c_revoked, DEP, CHAIN, ((N1, A),), ())
+        c_after = Cursor({N1: A}, present=False, has_rows=True, connection=conn_a)
+        with self.assertRaises(owner_only.StoreUnavailable):
+            owner_only.hidden_refs(c_after, DEP, CHAIN, ((N1, A),), ())
+        self.assertEqual(sum(1 for sql, _ in c_after.calls if sql == owner_only.CAP_PRESENT_SQL), 1)
+
+    def test_hidden_heads_and_candidate_refs_batch_multiple_items_in_one_query(self):
+        class Conn:
+            pass
+
+        cur = Cursor({N1: A}, connection=Conn())
+        scope = Scope((A, B), (B,))
+        hidden = owner_only.hidden_heads(cur, DEP, CHAIN, (Head(N1, A), Head(N2, A), Head(D1, B)), scope)
+        self.assertEqual(hidden, {N1})
+        refs_calls = [p for sql, p in cur.calls if sql == owner_only.REFS_CAP_SQL]
+        self.assertEqual(len(refs_calls), 1)
+        self.assertEqual(sorted(refs_calls[0][2]), sorted([N1, N2]))
+
+        cand_hidden = owner_only.hidden_candidate_refs(cur, DEP, CHAIN, (N1, N2, "kf:foo", None), scope)
+        self.assertEqual(cand_hidden, {N1})
+        # Reuses cached connection presence check and checks both candidates in 1 REFS_CAP_SQL query.
+        self.assertEqual(sum(1 for sql, _ in cur.calls if sql == owner_only.CAP_PRESENT_SQL), 1)
+        self.assertEqual(sum(1 for sql, _ in cur.calls if sql == owner_only.REFS_CAP_SQL), 2)
+
+    def test_non_weakrefable_cursor_or_connection_never_fails_presence_lookup(self):
+        from types import SimpleNamespace
+        ns_cursor = SimpleNamespace(
+            execute=lambda sql, params=None: None,
+            fetchall=lambda: [],
+        )
+        self.assertEqual(owner_only.hidden_refs(ns_cursor, DEP, CHAIN, ((N1, A),), ()), frozenset())
+        owner_only._invalidate_presence(ns_cursor, CHAIN)
 
 
 class ImporterPreconditionTests(unittest.TestCase):

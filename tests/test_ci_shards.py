@@ -83,8 +83,8 @@ class PartitionTests(unittest.TestCase):
 
     def test_a_shard_keeps_discovery_order(self):
         position = {test_id: i for i, test_id in enumerate(self.ids)}
-        for index in range(1, 4):
-            order = [position[t.id()] for t in self.shard.shard_tests(self.tests, index, 3)]
+        for index in range(1, 5):
+            order = [position[t.id()] for t in self.shard.shard_tests(self.tests, index, 4)]
             self.assertEqual(order, sorted(order))
 
     def test_the_ci_shard_count_leaves_no_shard_empty(self):
@@ -261,6 +261,33 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(workflow=str(path.relative_to(ROOT))):
                 found = re.search(r"unittest\s+discover.*", text)
                 self.assertIsNone(found, found and found.group(0))
+
+
+class WeightBalanceTests(unittest.TestCase):
+    """Pin 2086791: heavyweight modules carry real weights and 4-shard LPT stays tightly balanced."""
+
+    def test_heavyweight_modules_have_explicit_non_trivial_weights(self):
+        shard = load_script()
+        for mod in (
+            "test_vault_notes",
+            "test_installer",
+            "test_installer_live",
+            "test_a2_boot_checkpoint",
+            "test_stats_door",
+            "test_erasure",
+            "test_search_ratings",
+            "test_kf_legacy_areas",
+            "test_graph_neighbourhood_curators",
+        ):
+            with self.subTest(module=mod):
+                self.assertGreater(shard.WEIGHTS.get(mod, 0.0), 5.0)
+
+    def test_four_shard_weight_balance_spread_is_small(self):
+        shard = load_script()
+        mods = sorted(shard.WEIGHTS)
+        owner = shard.assignment(mods, 4)
+        loads = [sum(shard.WEIGHTS[m] for m in mods if owner[m] == s) for s in range(1, 5)]
+        self.assertLessEqual(max(loads) - min(loads), 5.0, loads)
 
 
 if __name__ == "__main__":

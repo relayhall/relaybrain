@@ -97,7 +97,8 @@
       "relaybrain-digest": "deployment/sbom/packages.relaybrain-digest.json",
       "pgvector": "deployment/sbom/packages.pgvector.json",
       "gateway": "deployment/sbom/packages.gateway.json",
-      "llamacpp": "deployment/sbom/packages.llamacpp.json"
+      "llamacpp": "deployment/sbom/packages.llamacpp.json",
+      "codemap-qdrant": "deployment/sbom/packages.codemap-qdrant.json"
     }
   }
 }

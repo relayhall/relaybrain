@@ -55,7 +55,7 @@ LEXICAL, VECTOR, FINAL, NATIVE, ERASURE = (PG / "lexical.py", PG / "vector_searc
 # The erasure path: an edits key, not a file. Its anchors are located among the latest registered definitions (0014's
 # functions, and those of them a later migration replaced, from that migration); mutated only in the disposable database.
 ERASURE_SQL = "erasure path"
-VECTOR_0016 = PG / "sql" / "0016_vector_search.sql"   # the bound vector search (rb_model.search_projections), likewise
+VECTOR_0016 = PG / "sql" / "0040_vector_search_hnsw_stability.sql"   # the bound vector search (rb_model.search_projections), likewise
 VECTOR_FUNCTION = "rb_model.search_projections"
 SQL_MUTANT_ENV = "RB_TEST_SQL_MUTANT"
 SQL_KEYS = (ERASURE_SQL, VECTOR_0016)

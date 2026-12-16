@@ -113,6 +113,10 @@ def build_worker(cfg, connection, *, digester_client=None, context=None, cas_bac
         ocr_config=ocr_cfg,
         vision_config=vision_cfg,
         resolve_ocr_vision_secret=resolve_asr_secret,
+        ocr_ca_file=cfg.documents.ocr_ca_file,
+        vision_ca_file=cfg.documents.vision_ca_file,
+        vision_prompt=cfg.documents.vision_prompt,
+        vision_max_tokens=int(cfg.documents.vision_max_tokens),
         ocr_max_pages=int(cfg.documents.ocr_max_pages),
         ocr_microusd_per_page=int(cfg.documents.ocr_microusd_per_page),
         vision_microusd_per_image=int(cfg.documents.vision_microusd_per_image),
@@ -132,10 +136,6 @@ class BoardIngestWorker(ingest.IngestWorker):
     def resync(self, stamp: str) -> int:
         from .connectors import relayhall
 
-        listed, _ = self.source.changes({})
-        changes = {(item.kind, item.id): item.marker for item in listed}
-        # A disappeared ID is re-fetched, never assumed deleted from a paginated listing. Read only this
-        # deployment's live Board heads. A 404 becomes a tombstone; a source failure retains its retry.
         def existing(tx):
             cursor = tx.execute(
                 "SELECT ref FROM rb_publication.heads WHERE deployment_id=%s AND NOT tombstoned"
@@ -145,12 +145,29 @@ class BoardIngestWorker(ingest.IngestWorker):
             return list(iter(cursor.fetchone, None))
 
         prefixes = {prefix: kind for kind, prefix in relayhall.REF_PREFIX.items() if kind in self.source.kinds}
+        live_refs = []
         for row in self._tx(existing):
             ref = row["ref"]
             for prefix, kind in prefixes.items():
                 if ref.startswith(prefix):
-                    changes.setdefault((kind, ref[len(prefix):]), "recheck")
+                    live_refs.append((kind, ref[len(prefix):]))
                     break
+
+        if getattr(self.source, "require_publication", False) is True:
+            state = self.state.read() if self.state is not None else {}
+            changes = list(self.source.recheck_refs(live_refs, state)) if live_refs else []
+            seen = {(c.kind, c.id) for c in changes}
+            for kind, ident in live_refs:
+                if (kind, ident) not in seen:
+                    changes.append(relayhall.Change(kind, ident, f"recheck#resync:{stamp}"))
+            return self.enqueue(changes)
+
+        listed, _ = self.source.changes({})
+        changes = {(item.kind, item.id): item.marker for item in listed}
+        # A disappeared ID is re-fetched, never assumed deleted from a paginated listing. Read only this
+        # deployment's live Board heads. A 404 becomes a tombstone; a source failure retains its retry.
+        for kind, ident in live_refs:
+            changes.setdefault((kind, ident), "recheck")
         return self.enqueue([
             relayhall.Change(kind, ident, f"{marker}#resync:{stamp}")
             for (kind, ident), marker in changes.items()
@@ -177,7 +194,14 @@ def build_board_ingest(cfg, connection, pipeline, *, context=None) -> ingest.Ing
     )
     projects = relayhall.ProjectMap([relayhall.Project(*p) for p in source_cfg.projects])
     policy = relayhall.Policy(shared_visibilities=source_cfg.shared_visibilities, private_markers=source_cfg.private_markers)
-    source = relayhall.RelayHallSource(client, projects, policy, kinds=source_cfg.kinds, require_publication=True)
+    source = relayhall.RelayHallSource(
+        client,
+        projects,
+        policy,
+        kinds=source_cfg.kinds,
+        require_publication=True,
+        deployment_id=getattr(source_cfg, "deployment_id", None) or pipeline.deployment_id,
+    )
     owner = ("relaybrain-pg-ingest/relayhall/%s/%d" % (socket.gethostname(), os.getpid()))[:120]
     board = BoardIngestWorker(connection, pipeline, source, ingest.StateFile(source_cfg.state_file), owner=owner)
     board.poll_seconds = source_cfg.poll_seconds

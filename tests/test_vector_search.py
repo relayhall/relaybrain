@@ -15,7 +15,8 @@ from relaybrain.foundation.vector_codec import vector_checksum
 
 SQL = Path(__file__).resolve().parent.parent / "src" / "relaybrain" / "foundation" / "postgres" / "sql"
 MIGRATION = (SQL / "0013_projections.sql").read_text("utf-8")
-BOUND = (SQL / "0016_vector_search.sql").read_text("utf-8")
+_BOUND_SQL = (SQL / "0040_vector_search_hnsw_stability.sql").read_text("utf-8")
+BOUND = _BOUND_SQL[_BOUND_SQL.index("CREATE OR REPLACE FUNCTION rb_model.search_projections"):]
 LEXICAL_0008 = (SQL / "0008_lexical_capability.sql").read_text("utf-8")
 GEN = str(uuid.UUID(int=7))
 DEP = str(uuid.UUID(int=9))
@@ -220,7 +221,7 @@ class Projections(unittest.TestCase):
         self.assertRegex(name, schema_snapshot.RUNTIME_INDEX_PATTERN)
         self.assertIn("v_name:='projection_hnsw_'||left(encode(sha256(convert_to(p_deployment::text||'/'||p_generation::text,'UTF8')),'hex'),32);",
                       MIGRATION)
-        self.assertEqual([projections.index_type(d) for d in (1, 2000, 2001, 4000)], ["vector", "vector", "halfvec", "halfvec"])
+        self.assertEqual([projections.index_type(d) for d in (1, 768, 769, 4000)], ["vector", "vector", "halfvec", "halfvec"])
         self.assertIn("v_type:=CASE WHEN g.dimensions<=2000 THEN 'vector' ELSE 'halfvec' END;", MIGRATION)
         self.assertIn("IF g.dimensions>4000 THEN RAISE EXCEPTION 'no HNSW projection index above 4000 dimensions'", MIGRATION)
         for dims in (0, 4001, True, "8"):
@@ -293,8 +294,17 @@ class Migration(unittest.TestCase):
     def test_the_snapshot_leaves_out_only_the_runtime_objects_it_names(self):
         self.assertEqual(schema_snapshot.PREREQUISITE_EXTENSIONS, ("plpgsql", "vector"))
         self.assertEqual(schema_snapshot.RUNTIME_INDEX_PATTERN, "^projection_hnsw_[0-9a-f]{32}$")
+        self.assertEqual(schema_snapshot.OPTIONAL_EXTENSION_SCHEMAS, ("rb_codemap",))
+        self.assertEqual(
+            schema_snapshot.OPTIONAL_EXTENSION_TRIGGER,
+            ("rb_publication.heads", "codemap_slice_head_guard", "rb_codemap", "slice_head_guard"),
+        )
         self.assertIn("to_regclass('rb_model.projections')", schema_snapshot.QUERIES["indexes"])
         self.assertIn("%(prerequisites)s", schema_snapshot.QUERIES["extensions"])
+        self.assertIn("%(excluded_schemas)s", schema_snapshot.QUERIES["schemas"])
+        self.assertIn("%(excluded_schemas)s", schema_snapshot.QUERIES["policies"])
+        self.assertIn("%(codemap_trigger_name)s", schema_snapshot.QUERIES["triggers"])
+        self.assertIn("%(codemap_trigger_function)s", schema_snapshot.QUERIES["triggers"])
         self.assertNotRegex("projection_hnsw_" + "a" * 31, schema_snapshot.RUNTIME_INDEX_PATTERN)
         self.assertNotRegex("heads_by_compartment", schema_snapshot.RUNTIME_INDEX_PATTERN)
 

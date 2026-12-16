@@ -22,7 +22,7 @@ COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY src ./src
 COPY scripts/check_venv_lock.py scripts/audit_licenses.py scripts/build_sbom.py ./scripts/
 RUN python -m pip install --no-cache-dir --no-build-isolation --no-deps . \
-    && python scripts/check_venv_lock.py requirements-digest.txt \
+    && python scripts/check_venv_lock.py requirements-digest.txt --self-version 0.1.0b1 \
     && python scripts/audit_licenses.py --policy dependency-policy.digest.json > /app/licence-audit.digest.json \
     && python scripts/build_sbom.py --policy dependency-policy.digest.json --dpkg-status /var/lib/dpkg/status \
        --output /app/sbom.digest.cdx.json \

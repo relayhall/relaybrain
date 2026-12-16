@@ -54,6 +54,7 @@ Every native shared library bundled inside a locked wheel is recorded with its S
 - `deployment/sbom/sbom.pgvector.json` — digest-pinned `pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a` (`PostgreSQL`).
 
 - `deployment/sbom/sbom.gateway.json` — the gateway image `nginx:1.27-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591` (nginx 1.27.4 on Alpine Linux 3.21.3, `BSD-2-Clause`; installer constant `GATEWAY_IMAGE`, bundle file `images/gateway.tar`).
+- `deployment/sbom/sbom.codemap-qdrant.json` — the CodeMap Qdrant image `qdrant/qdrant:v1.18.3@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286` (Qdrant v1.18.3 on Debian GNU/Linux 13, `Apache-2.0`; installer constant `CODEMAP_QDRANT_IMAGE`).
 - `deployment/sbom/packages.<image>.json` — the FULL installed-package list of every shipped image, base layer included (section 6).
 
 GPL, AGPL, and SSPL components are refused in every wheel and image SBOM listed above by `scripts/verify_n8_publication_pack.py`, with exactly one named exception: the Debian package `ffmpeg` `7:5.1.9-0+deb12u1` (`GPL-2.0-or-later`) in the `relaybrain-digest` image. It is admitted only as a separate child process (`execve`) inside the network-isolated digester container, never linked into Python or RelayBrain code (ratified separate-process CLI exception, attachments design section 15 row 7). The verifier admits that one package, at that one version, in that one SBOM, and only with the `os-runtime-subprocess` purpose and the exception basis recorded on the component; any other GPL, AGPL or SSPL component, or `ffmpeg` at another version or in another SBOM, is refused. Its source offer is section 5. The full package lists of section 6 are a different thing: they inventory the unmodified distribution packages of the base layers and are not subject to that refusal.
@@ -86,6 +87,7 @@ The air-gapped install loads whole images (`docker save` output: `images/{relayb
 | `pgvector` | `pgvector/pgvector:0.8.7-pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a` | Debian 12 | 144 | `deployment/sbom/packages.pgvector.json` |
 | `gateway` | `nginx:1.27-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591` | Alpine Linux 3.21.3 | 67 | `deployment/sbom/packages.gateway.json` |
 | `llamacpp` | `ghcr.io/ggml-org/llama.cpp:server@sha256:472fde764c6c0d48d76f6563aeef68fedb7bb3514b2e2b5b71997cae26412ccb` | Ubuntu 26.04 | 376 | `deployment/sbom/packages.llamacpp.json` |
+| `codemap-qdrant` | `qdrant/qdrant:v1.18.3@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286` | Debian 13 | 81 | `deployment/sbom/packages.codemap-qdrant.json` |
 
 The base layers contain unmodified distribution packages under copyleft licences that the curated SBOMs do not list (for example the shell, GNU core utilities and `apt` on Debian and Ubuntu, and `busybox` (`GPL-2.0-only`) on Alpine). For these:
 

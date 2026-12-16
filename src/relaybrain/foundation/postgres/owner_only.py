@@ -36,6 +36,8 @@ may have been imported) but not both 0034 functions (0034 applied without provis
 every read that would ask the rule is refused as StoreUnavailable until the grants are in place.
 """
 import re
+import threading
+import weakref
 
 from ...control import StoreUnavailable
 
@@ -43,15 +45,22 @@ MAX_ITEMS = 1024
 _REF = re.compile(r"(?:note/[0-9a-f]{32}|doc/[0-9a-f]{32}(?:\.(?:text|transcript))?)")
 
 FUNCTIONS = ("owner_only_refs", "owner_only_compartments")
-# n: the 0034 functions this login executes; m: whether it executes 0033's mapped_ref (imports possible).
+_REF_MAP_NONEMPTY_SQL = (
+    "EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace ns ON ns.oid=c.relnamespace"
+    " WHERE ns.nspname='rb_import' AND c.relname='ref_map' AND c.relkind='r'"
+    " AND (pg_catalog.pg_relation_size(c.oid)>0 OR pg_catalog.pg_stat_get_live_tuples(c.oid)>0 OR c.reltuples>0))"
+)
+# n: the 0034 functions this login executes; m: whether it executes 0033's mapped_ref; r: whether ref_map has rows.
 CAP_PRESENT_SQL = (
     "SELECT count(*) FILTER (WHERE p.proname IN ('owner_only_refs','owner_only_compartments')) AS n,"
-    " count(*) FILTER (WHERE p.proname='mapped_ref') AS m"
+    " count(*) FILTER (WHERE p.proname='mapped_ref') AS m,"
+    f" ({_REF_MAP_NONEMPTY_SQL}) AS r"
     " FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace"
     " WHERE n.nspname='rb_import' AND p.proname IN ('owner_only_refs','owner_only_compartments','mapped_ref')"
     " AND has_schema_privilege(n.oid,'USAGE') AND has_function_privilege(p.oid,'EXECUTE')")
 DIRECT_PRESENT_SQL = (
-    "SELECT count(*) AS n FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace"
+    f"SELECT count(*) AS n, ({_REF_MAP_NONEMPTY_SQL}) AS r"
+    " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace"
     " WHERE n.nspname='rb_import' AND c.relname='ref_map' AND has_schema_privilege(n.oid,'USAGE')"
     " AND has_table_privilege(c.oid,'SELECT')")
 
@@ -73,6 +82,18 @@ COMPARTMENTS_DIRECT_SQL = (
     "  JOIN rb_import.ref_map m ON m.deployment_id=h.deployment_id AND m.note_ref=h.ref"
     "  WHERE h.deployment_id=c.deployment_id AND h.compartment_id=c.id AND NOT h.tombstoned)")
 
+_PRESENCE_CACHE = weakref.WeakKeyDictionary()
+_PRESENCE_LOCK = threading.Lock()
+
+
+def clear_presence_cache(connection=None):
+    """Drop cached _present() answers for one connection or for all tracked connections."""
+    with _PRESENCE_LOCK:
+        if connection is None:
+            _PRESENCE_CACHE.clear()
+        else:
+            _PRESENCE_CACHE.pop(connection, None)
+
 
 def owned_of(scope):
     """The caller's own personal compartments: PrefilterScope.owned_compartment_ids (or a Scope's `owned`)."""
@@ -92,16 +113,67 @@ def _value(row, index, name):
     return row[name] if isinstance(row, dict) or hasattr(row, "keys") else row[index]
 
 
+def _has_rows(row, index):
+    if isinstance(row, dict) or hasattr(row, "keys"):
+        return bool(row.get("r"))
+    return len(row) > index and bool(row[index])
+
+
+def _cache_key(cursor):
+    conn = getattr(cursor, "connection", None)
+    return conn if conn is not None else cursor
+
+
+def _invalidate_presence(cursor, chain):
+    owner = _cache_key(cursor)
+    mode = chain is not None
+    with _PRESENCE_LOCK:
+        try:
+            per_conn = _PRESENCE_CACHE.get(owner)
+        except TypeError:
+            per_conn = None
+        if per_conn is not None:
+            per_conn.pop(mode, None)
+
+
+def _is_missing_privilege(exc):
+    return getattr(exc, "sqlstate", None) == "42501" and "import owner-only binding" not in str(exc)
+
+
 def _present(cursor, chain):
-    rows = _rows(cursor, CAP_PRESENT_SQL if chain is not None else DIRECT_PRESENT_SQL, None)
-    if chain is None:
-        return bool(rows) and int(_value(rows[0], 0, "n")) == 1
-    if rows and int(_value(rows[0], 0, "n")) == len(FUNCTIONS):
-        return True
-    if rows and int(_value(rows[0], 1, "m")) > 0:
-        # The import map is provisioned for this login but the rule is not: fail closed.
+    owner = _cache_key(cursor)
+    mode = chain is not None
+    with _PRESENCE_LOCK:
+        try:
+            cached = _PRESENCE_CACHE.get(owner)
+        except TypeError:
+            cached = None
+        if cached is not None and mode in cached:
+            return cached[mode]
+
+    rows = _rows(cursor, CAP_PRESENT_SQL if mode else DIRECT_PRESENT_SQL, None)
+    if not mode:
+        if rows and int(_value(rows[0], 0, "n")) == 1:
+            result = True
+        elif rows and _has_rows(rows[0], 1):
+            raise StoreUnavailable("owner-only rule unavailable in direct mode")
+        else:
+            result = False
+    elif rows and int(_value(rows[0], 0, "n")) == len(FUNCTIONS):
+        result = True
+    elif rows and (int(_value(rows[0], 1, "m")) > 0 or _has_rows(rows[0], 2)):
+        # The import map is provisioned or non-empty for this store, but the rule is not executable: fail closed.
         raise StoreUnavailable("owner-only rule unavailable")
-    return False
+    else:
+        result = False
+
+    with _PRESENCE_LOCK:
+        try:
+            per_conn = _PRESENCE_CACHE.setdefault(owner, {})
+            per_conn[mode] = result
+        except TypeError:
+            pass
+    return result
 
 
 def _chunks(values):
@@ -120,8 +192,14 @@ def hidden_refs(cursor, deployment, chain, items, owned):
         return frozenset()
     hidden = set()
     for chunk in _chunks(refs):
-        rows = (_rows(cursor, REFS_CAP_SQL, (deployment, chain, chunk)) if chain is not None
-                else _rows(cursor, REFS_DIRECT_SQL, (chunk, deployment)))
+        try:
+            rows = (_rows(cursor, REFS_CAP_SQL, (deployment, chain, chunk)) if chain is not None
+                    else _rows(cursor, REFS_DIRECT_SQL, (chunk, deployment)))
+        except Exception as exc:
+            if _is_missing_privilege(exc):
+                _invalidate_presence(cursor, chain)
+                raise StoreUnavailable("owner-only rule privilege unavailable") from None
+            raise
         hidden.update(_value(r, 0, "ref") for r in rows if str(_value(r, 1, "compartment_id")) not in owned)
     return frozenset(hidden)
 
@@ -135,13 +213,53 @@ def hidden_compartments(cursor, deployment, chain, compartments, owned):
         return frozenset()
     hidden = set()
     for chunk in _chunks(candidates):
-        rows = (_rows(cursor, COMPARTMENTS_CAP_SQL, (deployment, chain, chunk)) if chain is not None
-                else _rows(cursor, COMPARTMENTS_DIRECT_SQL, (deployment, chunk)))
+        try:
+            rows = (_rows(cursor, COMPARTMENTS_CAP_SQL, (deployment, chain, chunk)) if chain is not None
+                    else _rows(cursor, COMPARTMENTS_DIRECT_SQL, (deployment, chunk)))
+        except Exception as exc:
+            if _is_missing_privilege(exc):
+                _invalidate_presence(cursor, chain)
+                raise StoreUnavailable("owner-only rule privilege unavailable") from None
+            raise
         hidden.update(str(_value(r, 0, "compartment_id")) for r in rows)
     return frozenset(hidden & candidates)
+
+
+def _batch_hidden(cursor, deployment, chain, pairs, owned):
+    return hidden_refs(cursor, deployment, chain, pairs, owned)
+
+
+def hidden_heads(cursor, deployment, chain, heads, scope):
+    """Batch owner-only check across multiple `final_access.Head` objects; returns hidden reference strings."""
+    items = tuple(heads)
+    if not items:
+        return frozenset()
+    if is_hidden is not _DEFAULT_IS_HIDDEN:
+        return frozenset(h.reference for h in items if is_hidden(cursor, deployment, chain, h, scope))
+    return _batch_hidden(cursor, deployment, chain, ((h.reference, h.compartment) for h in items), owned_of(scope))
+
+
+def hidden_candidate_refs(cursor, deployment, chain, references, scope):
+    """Batch owner-only check across candidate references prior to individual head hydration."""
+    refs = tuple(r for r in references if isinstance(r, str) and _REF.fullmatch(r))
+    if not refs:
+        return frozenset()
+    if is_hidden is not _DEFAULT_IS_HIDDEN:
+        class _RefHead:
+            __slots__ = ("reference", "compartment")
+
+            def __init__(self, reference):
+                self.reference = reference
+                self.compartment = None
+
+        return frozenset(r for r in refs if is_hidden(cursor, deployment, chain, _RefHead(r), scope))
+    return _batch_hidden(cursor, deployment, chain, ((r, None) for r in refs), owned_of(scope))
 
 
 def is_hidden(cursor, deployment, chain, head, scope):
     """True when the native head `head` (final_access.Head) is an imported object the caller holding `scope` may not
     read."""
-    return bool(hidden_refs(cursor, deployment, chain, ((head.reference, head.compartment),), owned_of(scope)))
+    return bool(_batch_hidden(cursor, deployment, chain, ((head.reference, head.compartment),), owned_of(scope)))
+
+
+_DEFAULT_IS_HIDDEN = is_hidden

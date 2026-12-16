@@ -86,7 +86,7 @@ def main(argv):
         drill["channel_secret"], {"drill": Ed25519PrivateKey.generate().public_key()}, drill["cas"],
         ("relaybrain:note",), Resources().validate(), ClockBounds(2000000000, 2000000000, 500, 1000000, 500000000),
         "/nonexistent/clock-probe", "0" * 64, drill["container_id"], drill["network_id"], drill["address"], None,
-        "127.0.0.1", drill["server_port"], 5, 3)
+        "127.0.0.1", drill["server_port"], 5, float(drill.get("ready_wait", 3)))
 
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     namespace = os.readlink("/proc/self/ns/time")

@@ -131,6 +131,8 @@ class IngestWorker:
         changes, state = self.source.changes(self.state.read())
         enqueued = self.enqueue(changes)
         self.state.write(state)
+        if getattr(self.source, 'require_publication', False) is True:
+            self.source.confirm_poll(state)
         return len(changes), enqueued
 
     def work(self, limit: int = 10) -> CycleResult:
@@ -413,6 +415,10 @@ class DocumentDigestWorker:
         ocr_max_pages: int = 8,
         ocr_microusd_per_page: int = 500,
         vision_microusd_per_image: int = 1000,
+        ocr_ca_file: str | None = None,
+        vision_ca_file: str | None = None,
+        vision_prompt: str | None = None,
+        vision_max_tokens: int = 512,
     ) -> None:
         from . import asr_client as asr_mod
         from .foundation.postgres import quotas as quotas_mod
@@ -457,6 +463,10 @@ class DocumentDigestWorker:
         self.ocr_max_pages = int(ocr_max_pages)
         self.ocr_microusd_per_page = int(ocr_microusd_per_page)
         self.vision_microusd_per_image = int(vision_microusd_per_image)
+        self.ocr_ca_file = ocr_ca_file
+        self.vision_ca_file = vision_ca_file
+        self.vision_prompt = vision_prompt
+        self.vision_max_tokens = int(vision_max_tokens)
 
     def _writer(self):
         if self.cas_writer is None:
@@ -901,10 +911,23 @@ class DocumentDigestWorker:
         mt_lower = media_type.lower()
         if mt_lower in parsers_mod.AUDIO_VIDEO_MEDIA_TYPES:
             return self._process_audio_video(candidate, fence=fence)
-        if mt_lower in parsers_mod.IMAGE_MEDIA_TYPES and (self.ocr_config is not None or self.vision_config is not None):
-            return self._process_image_with_endpoints(candidate, fence=fence)
-        if mt_lower == 'application/pdf' and self.ocr_config is not None and self.config.ocr:
-            return self._process_pdf_with_remote_ocr(candidate, fence=fence)
+        eff_ocr, eff_ocr_cfg, eff_vis_cfg, eff_ocr_max_pages = self._effective_ocr_vision_policy()
+        if mt_lower in parsers_mod.IMAGE_MEDIA_TYPES and (eff_ocr_cfg is not None or eff_vis_cfg is not None or not eff_ocr):
+            if eff_ocr_cfg is not None or eff_vis_cfg is not None:
+                return self._process_image_with_endpoints(
+                    candidate,
+                    fence=fence,
+                    ocr_enabled=eff_ocr,
+                    ocr_config=eff_ocr_cfg,
+                    vision_config=eff_vis_cfg,
+                )
+        if mt_lower == 'application/pdf' and eff_ocr_cfg is not None and eff_ocr:
+            return self._process_pdf_with_remote_ocr(
+                candidate,
+                fence=fence,
+                ocr_config=eff_ocr_cfg,
+                ocr_max_pages=eff_ocr_max_pages,
+            )
 
         fd = self._open_cas_rdonly_fd(orig_sha)
         try:
@@ -912,7 +935,7 @@ class DocumentDigestWorker:
                 parsed_res = self.digester_client.digest_fd(
                     fd,
                     media_type,
-                    ocr=self.config.ocr,
+                    ocr=eff_ocr,
                     timeout=self.config.digest_timeout_seconds,
                 )
             except TimeoutError:
@@ -968,23 +991,88 @@ class DocumentDigestWorker:
         with cas_files.open_cas_file(self.cas_root, orig_sha) as handle:
             return os.dup(handle.fileno())
 
-    def _current_digestion_settings(self) -> dict:
+    def _current_digestion_settings_row(self) -> dict | None:
         from .foundation.postgres import digestion_settings
 
         if self.digestion_settings_override is not None:
             return dict(self.digestion_settings_override)
 
         def read_tx(tx):
-            return digestion_settings.get_settings(tx, self.deployment_id)
+            return digestion_settings.get_settings_row(tx, self.deployment_id)
 
         try:
             return self._tx(read_tx)
         except Exception as exc:
-            # Emulated test connections without rb_provider.digestion_settings fall back to E1259 defaults.
+            # Emulated test connections or pre-0038 fixtures without all columns fall back to startup defaults.
             code = getattr(exc, 'sqlstate', None) or getattr(getattr(exc, '__cause__', None), 'sqlstate', None)
-            if _is_emulated_sql_unsupported(exc) or code == '42501':
-                return digestion_settings.default_settings()
+            if _is_emulated_sql_unsupported(exc) or code in ('42501', '42703'):
+                return None
             raise
+
+    def _current_digestion_settings(self) -> dict:
+        from .foundation.postgres import digestion_settings
+
+        row = self._current_digestion_settings_row()
+        if row is None:
+            return digestion_settings.default_settings()
+        return row
+
+    def _effective_ocr_vision_policy(self):
+        from . import ocr_vision_client as ov_mod
+
+        row = self._current_digestion_settings_row()
+        if row is None:
+            return (bool(self.config.ocr), self.ocr_config, self.vision_config, self.ocr_max_pages)
+
+        ocr_sec = row.get('ocr') if isinstance(row.get('ocr'), dict) else {}
+        vis_sec = row.get('vision') if isinstance(row.get('vision'), dict) else None
+
+        eff_ocr = bool(ocr_sec['enabled']) if 'enabled' in ocr_sec else bool(self.config.ocr)
+        eff_max_pages = int(ocr_sec['maxPages']) if ocr_sec.get('maxPages') is not None else self.ocr_max_pages
+        timeout_s = min(float(self.config.digest_timeout_seconds), ov_mod.OCR_VISION_DEFAULT_TIMEOUT_SECONDS)
+
+        if 'provider' in ocr_sec:
+            ocr_prov = str(ocr_sec.get('provider') or 'tesseract')
+            if not eff_ocr or ocr_prov == 'tesseract':
+                eff_ocr_cfg = None
+            elif ocr_prov in ('local', 'external'):
+                ep = str(ocr_sec.get('endpoint') or '').strip()
+                mdl = str(ocr_sec.get('model') or '').strip()
+                eff_ocr_cfg = ov_mod.OcrVisionConfig(
+                    provider=ocr_prov,
+                    endpoint=ep,
+                    model=mdl,
+                    mode=str(ocr_sec.get('mode') or 'openai-vision'),
+                    egress_rule=ocr_sec.get('egressRule'),
+                    secret_ref=ocr_sec.get('secretRef'),
+                    ca_file=self.ocr_ca_file,
+                    timeout_seconds=timeout_s,
+                )
+            else:
+                eff_ocr_cfg = None
+        else:
+            eff_ocr_cfg = self.ocr_config if eff_ocr else None
+
+        if vis_sec is not None:
+            if not vis_sec.get('enabled') or vis_sec.get('provider') == 'off':
+                eff_vis_cfg = None
+            else:
+                eff_vis_cfg = ov_mod.OcrVisionConfig(
+                    provider=str(vis_sec.get('provider')),
+                    endpoint=str(vis_sec.get('endpoint') or '').strip(),
+                    model=str(vis_sec.get('model') or '').strip(),
+                    mode='openai-vision',
+                    egress_rule=vis_sec.get('egressRule'),
+                    secret_ref=vis_sec.get('secretRef'),
+                    ca_file=self.vision_ca_file,
+                    timeout_seconds=timeout_s,
+                    max_tokens=int(vis_sec.get('maxTokens') or self.vision_max_tokens),
+                    prompt=self.vision_prompt,
+                )
+        else:
+            eff_vis_cfg = self.vision_config
+
+        return (eff_ocr, eff_ocr_cfg, eff_vis_cfg, eff_max_pages)
 
     def _build_ocr_vision_client(self, cfg):
         from . import ocr_vision_client as ov_mod
@@ -1010,13 +1098,25 @@ class DocumentDigestWorker:
         self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parse-error')
         return 'absent:parse-error'
 
-    def _process_image_with_endpoints(self, candidate: dict[str, object], *, fence: tuple[str, str, int]) -> str:
-        from . import parsers as parsers_mod
+    def _process_image_with_endpoints(
+        self,
+        candidate: dict[str, object],
+        *,
+        fence: tuple[str, str, int],
+        ocr_enabled: bool | None = None,
+        ocr_config=None,
+        vision_config=None,
+    ) -> str:
+        from . import ocr_vision_client as ov_mod, parsers as parsers_mod
+
+        eff_ocr = self.config.ocr if ocr_enabled is None else bool(ocr_enabled)
+        eff_ocr_cfg = self.ocr_config if ocr_config is None and ocr_enabled is None else ocr_config
+        eff_vis_cfg = self.vision_config if vision_config is None and ocr_enabled is None else vision_config
 
         doc_ref = str(candidate['ref'])
         media_type = str(candidate['media_type'])
         orig_sha = str(candidate['content_sha256'])
-        if not self.config.ocr and self.vision_config is None:
+        if not eff_ocr and eff_vis_cfg is None:
             self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:needs-ocr')
             return 'absent:needs-ocr'
 
@@ -1044,18 +1144,28 @@ class DocumentDigestWorker:
 
         ocr_text = ''
         tags: list[str] = []
-        if self.config.ocr:
-            if self.ocr_config is not None:
-                ocr_client = self._build_ocr_vision_client(self.ocr_config)
-                if self.ocr_config.provider == 'external' and not self._check_and_charge_external_spend(
-                    doc_ref, self.ocr_microusd_per_page
-                ):
-                    if self.vision_config is None:
-                        self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-ocr-daily-cap')
-                        return 'stored-only:ocr-daily-cap'
-                else:
-                    ocr_text = ocr_client.extract_text_from_png(png).strip()
-                    tags.append(f'ocr-{self.ocr_config.provider}@{self.ocr_config.model}')
+        if eff_ocr:
+            if eff_ocr_cfg is not None:
+                try:
+                    ocr_client = self._build_ocr_vision_client(eff_ocr_cfg)
+                    if eff_ocr_cfg.provider == 'external' and not self._check_and_charge_external_spend(
+                        doc_ref, self.ocr_microusd_per_page
+                    ):
+                        if eff_vis_cfg is None:
+                            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-ocr-daily-cap')
+                            return 'stored-only:ocr-daily-cap'
+                    else:
+                        ocr_text = ocr_client.extract_text_from_png(png).strip()
+                        tags.append(f'ocr-{eff_ocr_cfg.provider}@{eff_ocr_cfg.model}')
+                except ov_mod.OcrVisionCredentialError:
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:secret-unavailable')
+                    return 'absent:secret-unavailable'
+                except ov_mod.OcrVisionTimeoutError:
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                    return 'absent:timeout'
+                except ov_mod.OcrVisionError:
+                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parser-unavailable')
+                    return 'absent:parser-unavailable'
             else:
                 fd2 = self._open_cas_rdonly_fd(orig_sha)
                 try:
@@ -1072,17 +1182,27 @@ class DocumentDigestWorker:
                     tags.append(local_res.enriched_by or 'tesseract')
 
         vision_text = ''
-        if self.vision_config is not None:
-            vision_client = self._build_ocr_vision_client(self.vision_config)
-            if self.vision_config.provider == 'external' and not self._check_and_charge_external_spend(
-                doc_ref, self.vision_microusd_per_image
-            ):
-                if not ocr_text:
-                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-vision-daily-cap')
-                    return 'stored-only:vision-daily-cap'
-            else:
-                vision_text = vision_client.analyze_image_png(png).strip()
-                tags.append(f'vision-{self.vision_config.provider}@{self.vision_config.model}')
+        if eff_vis_cfg is not None:
+            try:
+                vision_client = self._build_ocr_vision_client(eff_vis_cfg)
+                if eff_vis_cfg.provider == 'external' and not self._check_and_charge_external_spend(
+                    doc_ref, self.vision_microusd_per_image
+                ):
+                    if not ocr_text:
+                        self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-vision-daily-cap')
+                        return 'stored-only:vision-daily-cap'
+                else:
+                    vision_text = vision_client.analyze_image_png(png).strip()
+                    tags.append(f'vision-{eff_vis_cfg.provider}@{eff_vis_cfg.model}')
+            except ov_mod.OcrVisionCredentialError:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:secret-unavailable')
+                return 'absent:secret-unavailable'
+            except ov_mod.OcrVisionTimeoutError:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+                return 'absent:timeout'
+            except ov_mod.OcrVisionError:
+                self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parser-unavailable')
+                return 'absent:parser-unavailable'
 
         parts: list[str] = []
         if ocr_text:
@@ -1104,8 +1224,18 @@ class DocumentDigestWorker:
             skip_prescan=False,
         )
 
-    def _process_pdf_with_remote_ocr(self, candidate: dict[str, object], *, fence: tuple[str, str, int]) -> str:
-        from . import parsers as parsers_mod
+    def _process_pdf_with_remote_ocr(
+        self,
+        candidate: dict[str, object],
+        *,
+        fence: tuple[str, str, int],
+        ocr_config=None,
+        ocr_max_pages: int | None = None,
+    ) -> str:
+        from . import ocr_vision_client as ov_mod, parsers as parsers_mod
+
+        eff_ocr_cfg = self.ocr_config if ocr_config is None else ocr_config
+        eff_max_pages = self.ocr_max_pages if ocr_max_pages is None else int(ocr_max_pages)
 
         doc_ref = str(candidate['ref'])
         media_type = str(candidate['media_type'])
@@ -1147,7 +1277,7 @@ class DocumentDigestWorker:
                 extracted = self.digester_client.extract_images_fd(
                     fd2,
                     media_type,
-                    max_pages=self.ocr_max_pages,
+                    max_pages=eff_max_pages,
                     only_blank_text=True,
                     timeout=self.config.digest_timeout_seconds,
                 )
@@ -1163,19 +1293,29 @@ class DocumentDigestWorker:
         if isinstance(extracted, parsers_mod.Absent):
             return self._record_absent_from_result(fence, doc_ref, extracted)
 
-        ocr_client = self._build_ocr_vision_client(self.ocr_config)
-        page_texts: list[str] = []
-        for idx, png in enumerate(extracted.pngs, start=1):
-            if self.ocr_config.provider == 'external' and not self._check_and_charge_external_spend(
-                doc_ref, self.ocr_microusd_per_page
-            ):
-                if not page_texts:
-                    self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-ocr-daily-cap')
-                    return 'stored-only:ocr-daily-cap'
-                break
-            txt = ocr_client.extract_text_from_png(png).strip()
-            if txt:
-                page_texts.append(txt if len(extracted.pngs) == 1 else f'--- Page {idx} ---\n{txt}')
+        try:
+            ocr_client = self._build_ocr_vision_client(eff_ocr_cfg)
+            page_texts: list[str] = []
+            for idx, png in enumerate(extracted.pngs, start=1):
+                if eff_ocr_cfg.provider == 'external' and not self._check_and_charge_external_spend(
+                    doc_ref, self.ocr_microusd_per_page
+                ):
+                    if not page_texts:
+                        self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:stored-only-ocr-daily-cap')
+                        return 'stored-only:ocr-daily-cap'
+                    break
+                txt = ocr_client.extract_text_from_png(png).strip()
+                if txt:
+                    page_texts.append(txt if len(extracted.pngs) == 1 else f'--- Page {idx} ---\n{txt}')
+        except ov_mod.OcrVisionCredentialError:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:secret-unavailable')
+            return 'absent:secret-unavailable'
+        except ov_mod.OcrVisionTimeoutError:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:timeout')
+            return 'absent:timeout'
+        except ov_mod.OcrVisionError:
+            self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:parser-unavailable')
+            return 'absent:parser-unavailable'
         joined = '\n\n'.join(page_texts).strip()
         if not joined:
             self._record_outcome_and_finish(fence, ref=doc_ref, digestion_state='absent:empty-result')
@@ -1184,7 +1324,7 @@ class DocumentDigestWorker:
             fence,
             candidate,
             raw_text=joined,
-            enriched_base=f'ocr-{self.ocr_config.provider}@{self.ocr_config.model}'[:128],
+            enriched_base=f'ocr-{eff_ocr_cfg.provider}@{eff_ocr_cfg.model}'[:128],
             truncated_flag=bool(extracted.truncated),
             page_count=extracted.pages,
             skip_prescan=False,

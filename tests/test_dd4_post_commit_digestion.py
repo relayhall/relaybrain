@@ -1049,7 +1049,7 @@ class Registered0023Test(unittest.TestCase):
     def test_23_is_registered_after_22_and_nothing_is_reserved(self):
         from relaybrain.foundation.postgres import migrations
         self.assertEqual(dict(migrations.RESERVED), {})   # 0024 (E854) registered at its approved bytes (P-2718)
-        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 38)))
+        self.assertEqual(sorted(migrations.REGISTRY), list(range(1, 41)))
         self.assertEqual(migrations.REGISTRY[23], ("0023_documents_ingest_door.sql", self.APPROVED[self.MIGRATION][0]))
         self.assertEqual(migrations.registered_migration(23).sql, self.MIGRATION.read_bytes())
         registry = json.loads((self.SQL_DIR / "registry.json").read_text("utf-8"))

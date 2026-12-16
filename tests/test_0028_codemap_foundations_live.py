@@ -133,8 +133,9 @@ class Codemap0028Live(unittest.TestCase):
                 (self.dep,)).fetchall()
 
     def test_01_the_runner_verifies_28(self):
-        self.assertEqual(self.db.verified, {"version": 37, "verified": True})
-        self.assertEqual(max(mr.migrations.REGISTRY), 37)
+        head = max(mr.migrations.REGISTRY)
+        self.assertGreaterEqual(head, 40)
+        self.assertEqual(self.db.verified, {"version": head, "verified": True})
 
     def test_02_repositories_become_read_only_compartments_outside_every_prose_scope(self):
         callers = (("sub-alice", ["team-a"]), ("sub-bob", []), ("sub-nobody", ["team-a"]))
@@ -387,15 +388,25 @@ class Upgrade0028FromProvisioned27Live(unittest.TestCase):
         with self.owner_login() as connection:
             self.assertEqual(mr.Runner(connection).status()["version"], 27)
         # The documented procedure.
+        head = max(mr.migrations.REGISTRY)
         with self.db.connect(autocommit=True) as su:
             for fn in REPLACED:
                 su.execute(f"ALTER FUNCTION {fn} OWNER TO relaybrain_migration_owner")
+            if head >= 40:
+                for sig in (
+                    "rb_model.ensure_projection_index(uuid,uuid)",
+                    "rb_model.search_projections(uuid,uuid,uuid,text,uuid[],text[],text[],integer,integer,integer,integer)",
+                ):
+                    if su.execute("SELECT to_regprocedure(%s) IS NOT NULL", (sig,)).fetchone()[0]:
+                        su.execute(f"ALTER FUNCTION {sig} OWNER TO relaybrain_migration_owner")
         with self.owner_login() as connection:
-            self.assertEqual(mr.Runner(connection).upgrade()["version"], 37)
+            self.assertEqual(mr.Runner(connection).upgrade()["version"], head)
         self.superuser_script("provision-cutover.sql")
         self.superuser_script("provision-native-notes-stats.sql")
+        if head >= 40:
+            self.superuser_script("provision-store-capabilities.sql")
         with self.owner_login() as connection:
-            self.assertEqual(mr.Runner(connection).verify(), {"version": 37, "verified": True})
+            self.assertEqual(mr.Runner(connection).verify(), {"version": head, "verified": True})
         self.assertEqual(self.owners(), before)
         with self.db.connect() as su:
             for role, fn, expected in (("relaybrain_native", REPLACED[0], True), ("relaybrain_native", REPLACED[1], True),

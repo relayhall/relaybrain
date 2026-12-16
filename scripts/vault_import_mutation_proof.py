@@ -231,11 +231,11 @@ MUTANTS = [
      [P_KEEPS, X_CONSENT]),
     # (3) one read path left unguarded, each in turn
     ("U1-native-head-unguarded", NATIVE,
-     "                if head is not None and owner_only.is_hidden(cur, self.deployment.id, self._owner_only_chain(), head, scope):",
-     "                if False:", [O_SEARCH]),       # get and a neighbourhood start keep final_access's re-check
+     "                return owner_only.hidden_candidate_refs(cur, self.deployment.id, self._owner_only_chain(), native_refs, scope)",
+     "                return frozenset()", [O_SEARCH]),       # get and a neighbourhood start keep final_access's re-check
     ("U9-get-path-unguarded", OWNER_ONLY,
-     "    return bool(hidden_refs(cursor, deployment, chain, ((head.reference, head.compartment),), owned_of(scope)))",
-     "    return False", [O_GET, O_ALIAS, O_SEARCH, O_WALK]),     # the native head AND the final re-check
+     "    return hidden_refs(cursor, deployment, chain, pairs, owned)",
+     "    return frozenset()", [O_GET, O_ALIAS, O_SEARCH, O_WALK]),     # the native head AND the final re-check
     ("U2-notes-start-unguarded", NOTES_DOOR,
      "        if owner_only.hidden_refs(conn, self.deployment, self.chain, ((row[\"ref\"], row[\"compartment_id\"]),), owned):",
      "        if False:", [O_LINKS]),

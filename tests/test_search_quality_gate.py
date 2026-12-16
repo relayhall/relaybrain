@@ -52,8 +52,9 @@ def ref_map_doc():
 class FakeCore:
     """The core's door as the gate uses it: POST /knowledge-queries, GET /knowledge-contents, GET /principals/me."""
 
-    def __init__(self, side, ranking, caller="principal-1", partial=(), shared_words_for=()):
+    def __init__(self, side, ranking, caller="principal-1", partial=(), shared_words_for=(), coverage_override=None):
         self.side, self.ranking, self.caller, self.partial = side, ranking, caller, set(partial)
+        self.coverage_override = coverage_override
         self.notes = corpus(side)
         for qid in shared_words_for:  # put the question's own word into the expected note's body
             key = "kf:shared/fixture/note-%s.md" % qid[1:]
@@ -96,7 +97,10 @@ class FakeCore:
                 qid = core.qid_of[body["q"]]
                 keys = core.ranking(qid)
                 cov = {"consulted": [SOURCE], "answered": [SOURCE], "timedOut": [], "unavailable": [],
-                       "refusedBySource": [], "partialSources": [SOURCE] if qid in core.partial else []}
+                       "refusedBySource": [],
+                       "partialSources": [{"id": SOURCE, "reasons": ["embedder_disabled"]}] if qid in core.partial else []}
+                if callable(core.coverage_override):
+                    cov = core.coverage_override(qid, cov)
                 results = [{"handle": "h:" + k, "noteId": "n:" + k, "title": k, "snippet": "", "score": 1.0}
                            for k in keys]
                 return self._send(200, {"protocol_version": 2, "coverage": cov,
@@ -317,6 +321,32 @@ class FixtureRun(unittest.TestCase):
         rc, verdict = h.compare()
         self.assertEqual((rc, verdict["result"]), (4, "NOT BINDING"))
         self.assertTrue(any("q20: partial" in r for r in verdict["not_binding_reasons"]))
+
+    def test_core_object_coverage_unavailable_and_policy_refusal_are_not_binding(self):
+        self.assertEqual(
+            g.coverage_status({"coverage": {"answered": [SOURCE], "unavailable": [{"id": SOURCE, "reason": "transport"}]}}, SOURCE),
+            "unavailable",
+        )
+        self.assertEqual(
+            g.coverage_status({"coverage": {"answered": [], "refusedByPolicy": [SOURCE]}}, SOURCE),
+            "refused_by_policy",
+        )
+        self.assertEqual(
+            g.coverage_status({"coverage": {"answered": [SOURCE], "partialSources": [{"id": SOURCE, "reasons": ["deadline"]}]}}, SOURCE),
+            "partial",
+        )
+        self.assertEqual(
+            g.coverage_status({"coverage": {"answered": [SOURCE], "truncatedResults": [{"id": SOURCE, "reason": "limit"}]}}, SOURCE),
+            "partial",
+        )
+        h = Harness(self)
+        h.run("fabric", FakeCore("fabric", at_rank(1)))
+        h.run("native", FakeCore("native", at_rank(1), coverage_override=lambda qid, cov: (
+            {**cov, "answered": [], "unavailable": [{"id": SOURCE, "reason": "transport"}]} if qid == "q10" else cov
+        )))
+        rc, verdict = h.compare()
+        self.assertEqual((rc, verdict["result"]), (4, "NOT BINDING"))
+        self.assertTrue(any("q10: unavailable" in r for r in verdict["not_binding_reasons"]), verdict)
 
     def test_different_callers_make_the_verdict_not_binding(self):
         h = Harness(self)

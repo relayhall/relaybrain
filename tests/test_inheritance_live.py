@@ -37,6 +37,7 @@ import os
 import secrets
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -201,6 +202,7 @@ class InheritanceLive(unittest.TestCase):
 
     def hydrate(self, ref):
         source = object.__new__(self.native.Source)
+        source._hydration = threading.local()
         connection = self.get_connection
 
         @contextlib.contextmanager

@@ -274,7 +274,8 @@ class NativeSearchByteIdentity(unittest.TestCase):
 
     def prepare(self, scope, **extra):
         r = {"protocol_version": 2, "q": "symbol", "limit": 5, "filter": self.f, **extra}
-        return self.s._prepare_search(SimpleNamespace(tool="search"), r, self.f, scope)
+        owner = n.RequestOwner(self.s, "search", json.dumps(r).encode(), False)
+        return self.s._prepare_search(owner, r, self.f, scope)
 
     def answer(self, prep):
         return prep.body, prep.status, prep.reasons, prep.fingerprint()
