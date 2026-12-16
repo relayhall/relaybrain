@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+requires = ["setuptools==84.1.0", "wheel==0.46.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,7 @@ description = "Governed knowledge source and document engine for RelayHall"
 requires-python = ">=3.10"
 license = "MIT"
 readme = "README.md"
-dependencies = ["fastmcp==4.0.3", "PyJWT==2.13.0", "cryptography==50.0.1", "uvicorn==0.52.4", "jsonschema==4.26.0"]
+dependencies = ["fastmcp==4.1.2", "PyJWT==2.15.0", "cryptography==50.0.1", "uvicorn==0.52.4", "jsonschema==4.26.0"]
 
 [project.optional-dependencies]
 fabric = []
