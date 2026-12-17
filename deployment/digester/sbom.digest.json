@@ -62,10 +62,28 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0",
+      "bom-ref": "pkg:pypi/packaging@26.3",
+      "name": "packaging",
+      "version": "26.3",
+      "purl": "pkg:pypi/packaging@26.3",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR BSD-2-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "relaybrain:dependency-purpose",
+          "value": "runtime"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/pillow@13.0.0",
       "name": "pillow",
-      "version": "12.3.0",
-      "purl": "pkg:pypi/pillow@12.3.0",
+      "version": "13.0.0",
+      "purl": "pkg:pypi/pillow@13.0.0",
       "licenses": [
         {
           "license": {
@@ -190,10 +208,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/wheel@0.45.1",
+      "bom-ref": "pkg:pypi/wheel@0.48.0",
       "name": "wheel",
-      "version": "0.45.1",
-      "purl": "pkg:pypi/wheel@0.45.1",
+      "version": "0.48.0",
+      "purl": "pkg:pypi/wheel@0.48.0",
       "licenses": [
         {
           "license": {
@@ -278,18 +296,18 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libXau-154567c4.so.6.0.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libXau-154567c4.so.6.0.0",
       "name": "libXau",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "05484d24bf78cb8ed03169f1cb067204d829cb7af21de8820400d29d115e4320"
+          "content": "8b5a93469805d3550471766696d4755f05bc6ca0587f22c03037ca7d12545c8b"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
@@ -314,22 +332,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libavif-8a7f9d56.so.16.4.2",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libavif-c6062d5f.so.16.4.2",
       "name": "libavif",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "3a8819e60f0fd7c716ef14776085a81c941db354002a9f9a679da38447e5507f"
+          "content": "d12ec0b696860b292114b130ecac6082fc75c198c1b4fa57b26089e9b0a7eb6a"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libavif-8a7f9d56.so.16.4.2"
+          "value": "pillow.libs/libavif-c6062d5f.so.16.4.2"
         },
         {
           "name": "relaybrain:licence-review",
@@ -350,18 +368,18 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libbrotlicommon-53534446.so.1.2.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libbrotlicommon-53534446.so.1.2.0",
       "name": "libbrotlicommon",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d0034d3c0dc0dc698266f9ce61ef1701402960eb0f18c0defadc61b91f793d88"
+          "content": "72c1ab487e4bd44c906336747bf1926cbf5f164f9d05e0b4fd18b7d8d113b7fe"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
@@ -386,18 +404,18 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libbrotlidec-7e5462ba.so.1.2.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libbrotlidec-7e5462ba.so.1.2.0",
       "name": "libbrotlidec",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "301d8f1b7365c0204485f7bdc89165936fa8212b36c4f78563fe4229df53863c"
+          "content": "1b497acc3d8d8e1fc286088f0c288be7c0c54bf5a8fa94b12b23e54de205d48c"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
@@ -422,22 +440,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libfreetype-9fc94c80.so.6.20.6",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libfreetype-57f805ba.so.6.20.6",
       "name": "libfreetype",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "994d650f4fe686013580524dd868d7001325fa3bbf408800eaa4778138a7e690"
+          "content": "5be086dea47fd1c3fadd431ee79fe0b5e5a0c6c38e78f1db55cf2dad17dea430"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libfreetype-9fc94c80.so.6.20.6"
+          "value": "pillow.libs/libfreetype-57f805ba.so.6.20.6"
         },
         {
           "name": "relaybrain:licence-review",
@@ -458,22 +476,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libharfbuzz-172d1f63.so.0.61421.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libharfbuzz-fb49c9fc.so.0.61450.0",
       "name": "libharfbuzz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7ff87422406706600619c8467a2daa42a8122207dcb95337273ae18419f7a220"
+          "content": "4a30b9e3a12a72691b70b14945f3e8adaa8c2bc191bd8b706aae6ed0f0fa9fc0"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libharfbuzz-172d1f63.so.0.61421.0"
+          "value": "pillow.libs/libharfbuzz-fb49c9fc.so.0.61450.0"
         },
         {
           "name": "relaybrain:licence-review",
@@ -494,22 +512,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libjpeg-31e2ca52.so.62.4.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libjpeg-6dc8d115.so.62.4.0",
       "name": "libjpeg",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "6d7c754529b30aff22efaaf88ba02061714591702c03f297f00ccb32ee6d9d9a"
+          "content": "cc04bc42fd6296e81d24d13955fb95bd829624f6c74105eaf4a7fcf2ce42e048"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libjpeg-31e2ca52.so.62.4.0"
+          "value": "pillow.libs/libjpeg-6dc8d115.so.62.4.0"
         },
         {
           "name": "relaybrain:licence-review",
@@ -528,22 +546,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/liblcms2-dade1fbf.so.2.0.19",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/liblcms2-88eaba2f.so.2.0.19",
       "name": "liblcms2",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "2549d6886e7de9960792e10ac87acfb9895e2afae85b7aac02108080cc7d3a71"
+          "content": "4cf9f69016c7804bcb4fa56f5bbc55640cb1b7196ac7b93ba29ed9df9bd9ff4d"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/liblcms2-dade1fbf.so.2.0.19"
+          "value": "pillow.libs/liblcms2-88eaba2f.so.2.0.19"
         },
         {
           "name": "relaybrain:licence-review",
@@ -564,22 +582,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/liblzma-2be87c3e.so.5.8.3",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/liblzma-de26b416.so.5.8.4",
       "name": "liblzma",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "535737fa00b49f62d14d6d9bce76482440df700b33d2666d636894f751dd25f1"
+          "content": "ab4d2f260d6777088cc4bd96ce4997a5199d20b94e146a764b02c37d42477ce9"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/liblzma-2be87c3e.so.5.8.3"
+          "value": "pillow.libs/liblzma-de26b416.so.5.8.4"
         },
         {
           "name": "relaybrain:licence-review",
@@ -600,22 +618,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libopenjp2-b07f72ad.so.2.5.4",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libopenjp2-e530e1bf.so.2.5.4",
       "name": "libopenjp2",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "185cb358047fd8b351c1d05b84a7e906c59d68d7f41222805f7042895ae266d8"
+          "content": "eea7a2058e0f2084d41ba88c561bddc866bd38e74f76b5ca4fccb965e2fb1c24"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libopenjp2-b07f72ad.so.2.5.4"
+          "value": "pillow.libs/libopenjp2-e530e1bf.so.2.5.4"
         },
         {
           "name": "relaybrain:licence-review",
@@ -636,22 +654,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libpng16-abb096d5.so.16.58.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libpng16-1d1ba958.so.16.58.0",
       "name": "libpng16",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "44f1d1d821c9b57cda2b32d4a278eeaa03bc9930ae9da0ec0f384c3daf165e12"
+          "content": "38d5a01026f61afba1bb94698846722840067fc87b2ee9003fe8dcccf1bc155f"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libpng16-abb096d5.so.16.58.0"
+          "value": "pillow.libs/libpng16-1d1ba958.so.16.58.0"
         },
         {
           "name": "relaybrain:licence-review",
@@ -672,18 +690,18 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libsharpyuv-0066295b.so.0.1.2",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libsharpyuv-0066295b.so.0.1.2",
       "name": "libsharpyuv",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "c2c5e89368b3bf9276a3cfea7e52ceb624db1c0c986c127169616219d5325807"
+          "content": "8abd5c39ee3b26330288b2e833d4d9b5d4b5ed4c881649057354df17326b6996"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
@@ -708,22 +726,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libtiff-fc87e79d.so.6.2.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libtiff-20b7e810.so.6.3.0",
       "name": "libtiff",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "522bafb6812978fc53db6c32e5c57786186b551fc5fd6a7c61b857ca01261d16"
+          "content": "729883f61144533eb3215d405e4daad528a68f89e9a1fccf51e9862819f30020"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libtiff-fc87e79d.so.6.2.0"
+          "value": "pillow.libs/libtiff-20b7e810.so.6.3.0"
         },
         {
           "name": "relaybrain:licence-review",
@@ -744,18 +762,18 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libwebp-51b0b3f7.so.7.2.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libwebp-51b0b3f7.so.7.2.0",
       "name": "libwebp",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7df9ad3680dd09d756511334791c8c896207863816eb2910840e5fc4ae10028a"
+          "content": "6a97159a7c36acacb112618eb74720c97bbab4ecc499a8bfeb495dd726285259"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
@@ -780,18 +798,18 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libwebpdemux-9fe2abcc.so.2.0.17",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libwebpdemux-9fe2abcc.so.2.0.17",
       "name": "libwebpdemux",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a7ccaaf4388d8ec212ca85be17907e8e021b7da113f7f48c47722c1ebe602f8e"
+          "content": "5d728787db553c48c74dccd93d2763ec88234850a5f2f821df11483c8d28d2a7"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
@@ -816,18 +834,18 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libwebpmux-8fb1c9f6.so.3.1.2",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libwebpmux-8fb1c9f6.so.3.1.2",
       "name": "libwebpmux",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "48ebf91c4d208901a48f851fb4c851d380fededd2a272104e3ca24c17499deba"
+          "content": "6bdb41f738f088e7420374d67a4a6523cc4786f340d355d2bf4f124dcf3d5820"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
@@ -852,22 +870,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libxcb-ad31f5a3.so.1.1.0",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libxcb-9065bb12.so.1.1.0",
       "name": "libxcb",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "633fe8df9f1bfc0ef60de6a3495a599ec56e56216491b90b79604cfecfb88000"
+          "content": "f3707868b0b2e78dbdac0994d2977b0ec4303c9c6250f03576b1bd93c42cad63"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libxcb-ad31f5a3.so.1.1.0"
+          "value": "pillow.libs/libxcb-9065bb12.so.1.1.0"
         },
         {
           "name": "relaybrain:licence-review",
@@ -888,22 +906,22 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/pillow@12.3.0#pillow.libs/libzstd-44be1190.so.1.5.7",
+      "bom-ref": "pkg:pypi/pillow@13.0.0#pillow.libs/libzstd-40ad5e7e.so.1.5.7",
       "name": "libzstd",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "9501ab40e92a57491cadd2d02df46b596f24e74e6c0476b8500793f822fa0072"
+          "content": "95a5af7845018639470635243c36b428f90af32b728804af6d951e7fcb08bbea"
         }
       ],
       "properties": [
         {
           "name": "relaybrain:bundled-in",
-          "value": "pkg:pypi/pillow@12.3.0"
+          "value": "pkg:pypi/pillow@13.0.0"
         },
         {
           "name": "relaybrain:bundled-file",
-          "value": "pillow.libs/libzstd-44be1190.so.1.5.7"
+          "value": "pillow.libs/libzstd-40ad5e7e.so.1.5.7"
         },
         {
           "name": "relaybrain:licence-review",

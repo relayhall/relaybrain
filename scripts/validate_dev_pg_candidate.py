@@ -468,7 +468,7 @@ def check_estate_passwd(estate, document):
             continue
         fields = line.split(":")
         if len(fields) != 7:
-            errors.append(where + "is not a 7-field passwd entry: " + line.strip()[:60])
+            errors.append(where + f"is not a 7-field passwd entry (found {len(fields)} fields)")
             continue
         entries.append(fields)
     if len(entries) != 3:
@@ -490,14 +490,13 @@ def check_estate_passwd(estate, document):
                       "still carries the uid/gid placeholders -- --estate belongs with the INSTANTIATED files "
                       "(S8 step 1), where both sides are numeric")
     for fields in entries:
-        name, password, entry_uid, entry_gid, shell = fields[0], fields[1], fields[2], fields[3], fields[6].strip()
+        name, pw_field, entry_uid, entry_gid, shell = fields[0], fields[1], fields[2], fields[3], fields[6].strip()
         if not PASSWD_NAME.match(name):
             errors.append(where + "entry name " + repr(name) + " is not a portable user name (a letter or "
                           "underscore, then up to 31 letters, digits, underscores or hyphens); the name is "
                           "what this check classifies on, so a padded or empty one is refused")
-        if password != "x":
-            errors.append(where + "entry " + name + " must carry the literal password field x (found "
-                          + password[:12] + ")")
+        if pw_field != "x":
+            errors.append(where + "entry " + name + " must carry the literal password field x (found non-'x' value)")
         if shell not in NOLOGIN_SHELLS:
             errors.append(where + "entry " + name + " must have a nologin shell (found " + shell + ")")
         if name == "root":

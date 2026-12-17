@@ -148,12 +148,17 @@ class BoardWorker(Fixture):
         return ssl.create_default_context()
 
     def test_the_runtime_builds_the_board_worker_from_the_block(self):
-        cfg = deployment_config.load_ingest_config(self.config(kinds=["relayhall-task"], batch=25))
+        from relaybrain.foundation.postgres.notes import derive_api_categories
+        cfg = deployment_config.load_ingest_config(
+            self.config(kinds=["relayhall-task", "relayhall-report", "relayhall-project"], batch=25),
+        )
         worker = runtime_pg_ingest.build_worker(cfg, object(), digester_client=self.Digester(), context=self.context())
         board = worker.board_ingest
         self.assertIsInstance(board, ingest.IngestWorker)
         self.assertIs(board.pipeline, worker.pipeline)
-        self.assertEqual(board.source.kinds, (relayhall.TASK_KIND,))
+        self.assertEqual(board.source.kinds, (relayhall.TASK_KIND, relayhall.REPORT_KIND, relayhall.PROJECT_KIND))
+        derived = derive_api_categories(["relaybrain:note"], ingest_cfg={"relayhall_source": {"kinds": list(board.source.kinds)}})
+        self.assertIn("relayhall:project", derived)
         self.assertEqual(board.source.policy.shared_visibilities, ("default",))
         self.assertEqual(board.source.projects.by_id[PROJECT].compartment, PROJECT)
         self.assertEqual(board.source.client.base, "http://relayhall-backend:3001")
@@ -258,26 +263,31 @@ class BoardPass(unittest.TestCase):
         present = str(uuid.UUID(int=1))
         missing = str(uuid.UUID(int=2))
         listed = relayhall.Change(relayhall.TASK_KIND, present, "2026-12-10T00:00:00Z")
-        source = mock.Mock(kinds=(relayhall.TASK_KIND, relayhall.REPORT_KIND))
+        source = mock.Mock(kinds=(relayhall.TASK_KIND, relayhall.REPORT_KIND, relayhall.PROJECT_KIND))
         source.changes.return_value = ([listed, listed], {})
         board = runtime_pg_ingest.BoardIngestWorker(None, SimpleNamespace(deployment_id=PROJECT), source, None, owner="test")
-        board.enqueue = mock.Mock(return_value=2)
+        board.enqueue = mock.Mock(return_value=3)
 
         def rows(fn):
             tx = mock.Mock()
             tx.execute.return_value.fetchone.side_effect = [
-                {"ref": "relayhall/task/" + present}, {"ref": "relayhall/report/" + missing}, None,
+                {"ref": "relayhall/task/" + present},
+                {"ref": "relayhall/report/" + missing},
+                {"ref": "relayhall/project/" + PROJECT},
+                None,
             ]
             result = fn(tx)
+            self.assertIn("relayhall/project/", tx.execute.call_args.args[0])
             self.assertEqual(tx.execute.call_args.args[1], (PROJECT,))
             return result
 
         board._tx = rows
-        self.assertEqual(board.resync("test-stamp"), 2)
+        self.assertEqual(board.resync("test-stamp"), 3)
         source.changes.assert_called_once_with({})
         self.assertEqual(board.enqueue.call_args.args[0], [
             relayhall.Change(relayhall.TASK_KIND, present, "2026-12-10T00:00:00Z#resync:test-stamp"),
             relayhall.Change(relayhall.REPORT_KIND, missing, "recheck#resync:test-stamp"),
+            relayhall.Change(relayhall.PROJECT_KIND, PROJECT, "recheck#resync:test-stamp"),
         ])
 
 
@@ -388,6 +398,62 @@ class PublicationEligibility(unittest.TestCase):
             client.answers[relayhall.PUBLICATION_CONTRACT_PATH] = bad
             with self.assertRaises(relayhall.ConnectorError):
                 source.check_publication_contract()
+
+    def test_v2_project_kind_reconcile_fetch_and_fail_closed(self):
+        dep_id = "pilot-dep-proj"
+        project_proj = {
+            "kind": "project", "id": PROJECT, "projectId": PROJECT, "compartmentId": PROJECT,
+            "name": "Alpha", "description": "Alpha overview", "goal": "Complete RB-12", "status": "active",
+            "phases": [{"id": str(uuid.uuid4()), "name": "Phase 1", "goal": "G1", "status": "in-progress", "position": 0}],
+            "charter": {"content": "Charter content", "version": 1},
+            "createdAt": "2026-12-14T00:00:00Z", "updatedAt": "2026-12-14T00:00:00Z",
+        }
+        project_dec = {
+            "id": str(uuid.uuid4()), "deploymentId": dep_id, "kind": "project", "objectId": PROJECT,
+            "decisionSeq": 1, "decision": "publish", "projectId": PROJECT, "compartmentId": PROJECT,
+            "sourceRevision": "rev-p1", "payloadDigest": "d-p1", "policyGeneration": 1,
+            "removalReason": None, "signedDecision": "jwt-p1", "outboxState": "pending",
+            "createdAt": "2026-12-14T00:00:00Z",
+        }
+        contract = {
+            "protocolVersion": 2, "audience": "project", "releaseAuthorization": "current",
+            "deploymentId": dep_id, "approvedProjects": [{"projectId": PROJECT, "compartmentId": PROJECT}],
+            "capabilityToken": "cap-tok-proj",
+        }
+        client = Listing({
+            relayhall.PUBLICATION_CONTRACT_PATH: (200, contract),
+            relayhall.PUBLICATION_RECONCILE_PATH: (200, {
+                "protocolVersion": 2, "deploymentId": dep_id, "cursorSeq": 0, "nextCursorSeq": 1,
+                "truncated": False, "decisions": [{"decision": project_dec, "projection": project_proj}],
+            }),
+            relayhall.PUBLICATION_ACKS_PATH: (200, {"acked": 1}),
+            relayhall.PUBLICATION_DECISIONS_PREFIX + "project/" + PROJECT: (200, {
+                "protocolVersion": 2, "boardPublication": project_dec, "projection": project_proj,
+            }),
+            relayhall.PUBLICATION_BROKER_GET_PATH: lambda payload: (
+                200,
+                {
+                    "ok": True, "deploymentId": dep_id, "kind": payload["kind"], "objectId": payload["objectId"],
+                    "projectId": PROJECT, "compartmentId": PROJECT,
+                    "sourceRevision": payload["expectedRevision"], "projection": project_proj,
+                },
+            ),
+        })
+        source = relayhall.RelayHallSource(
+            client, relayhall.ProjectMap([relayhall.Project(PROJECT, "Alpha", PROJECT)]),
+            kinds=(relayhall.PROJECT_KIND,), policy=relayhall.Policy(private_markers=("kf:private",)),
+            require_publication=True, deployment_id=dep_id,
+        )
+        changes, state = source.changes({})
+        self.assertEqual(changes, [relayhall.Change(relayhall.PROJECT_KIND, PROJECT, "v2:1:rev-p1")])
+        source.confirm_poll(state)
+        doc = source.fetch(f"{relayhall.PROJECT_KIND}/{PROJECT}")
+        self.assertEqual((doc.ref, doc.compartment, doc.category),
+                         (f"relayhall/project/{PROJECT}", PROJECT, "relayhall:project"))
+        self.assertIn("Complete RB-12", doc.data.decode())
+        self.assertEqual(source.recheck_refs([(relayhall.PROJECT_KIND, PROJECT)], state), changes)
+        client.answers[relayhall.PUBLICATION_BROKER_GET_PATH] = (403, {"ok": False, "refused": "not_authorized"})
+        self.assertEqual(source.fetch(f"{relayhall.PROJECT_KIND}/{PROJECT}").reason, "withdrawn")
 
 
 class TaskRendering(unittest.TestCase):

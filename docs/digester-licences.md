@@ -11,9 +11,9 @@ the same scripts CI runs for the core: `check_venv_lock.py requirements-digest.t
 `/app/sbom.digest.cdx.json`). Any mismatch fails the build.
 
 The lock is the weight-free path and nothing else: et-xmlfile 2.0.0 (MIT), lxml 6.1.3 (BSD-3-Clause), openpyxl
-3.1.5 (MIT), pillow 12.3.0 (MIT-CMU exception), pypdfium2 5.14.0 (BSD-3-Clause/Apache-2.0 exception),
+3.1.5 (MIT), packaging 26.3 (Apache-2.0 OR BSD-2-Clause), pillow 13.0.0 (MIT-CMU exception), pypdfium2 5.14.0 (BSD-3-Clause/Apache-2.0 exception),
 python-docx 1.2.0 (MIT), python-pptx 1.0.2 (MIT), typing-extensions 4.16.0 (PSF-2.0), xlsxwriter 3.3.5
-(BSD-2-Clause), and the build tools pip 25.1.1, setuptools 80.9.0, wheel 0.45.1. Every requirement of
+(BSD-2-Clause), and the build tools pip 25.1.1, setuptools 80.9.0, wheel 0.48.0. Every requirement of
 these is in the lock (`pip check` in the image reports only the RelayBrain wheel's own server dependencies, which are
 deliberately not installed). The core's `dependency-policy.json` and `requirements-ci.txt` are unchanged, and the
 digest policy's `allowed_licenses` equals the core's (`tests/test_digester.py` checks both).
@@ -22,7 +22,7 @@ digest policy's `allowed_licenses` equals the core's (`tests/test_digester.py` c
 
 | Distribution | Version | Declared licence | Evidence (licence file, sha256 checked by the audit at build) | Basis |
 |---|---|---|---|---|
-| pillow | 12.3.0 | `MIT-CMU` | `pillow-12.3.0.dist-info/licenses/LICENSE` | permissive HPND/MIT-CMU text; unmodified, pinned with hashes |
+| pillow | 13.0.0 | `MIT-CMU` | `pillow-13.0.0.dist-info/licenses/LICENSE` | permissive HPND/MIT-CMU text; unmodified, pinned with hashes |
 | pypdfium2 | 5.14.0 | `BSD-3-Clause, Apache-2.0, dependency licenses` | `LICENSES/Apache-2.0.txt`, `LICENSES/BSD-3-Clause.txt`, `BUILD_LICENSES/pdfium.txt` | BSD-3-Clause and Apache-2.0 wrapper with the PDFium build's own licence file; unmodified, pinned with hashes |
 
 The first draft also locked certifi (MPL-2.0), defusedxml (PSFL) and tqdm (MPL-2.0 AND MIT). Nothing in the image

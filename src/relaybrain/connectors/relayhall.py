@@ -17,7 +17,8 @@ GET /tasks with a separate tasks:read credential, paginated with explicit limit 
 - state: archived -> Tombstone('archived'); a soft-deleted Report -> Tombstone('deleted'); 404 on a single read ->
   Tombstone('absent') (a hard delete only shows as absence, so absence is always confirmed by a single read);
 - provenance: the document text is the item rendered as markdown (title, server-side metadata, body); categories
-  `relayhall:report` and `relayhall:task`; refs `relayhall/report/<id>` and `relayhall/task/<id>`.
+  `relayhall:report`, `relayhall:task`, and `relayhall:project`; refs `relayhall/report/<id>`, `relayhall/task/<id>`, and
+  `relayhall/project/<id>`.
 
 Transport: https, or plain http only to a loopback address (a core on the same host); no redirect is followed; the
 credential is a `secret-ref:` resolved at call time and never appears in an exception, a log line or a document.
@@ -40,9 +41,17 @@ PAGE_LIMIT = 100
 PAUSE = 0.25
 OVERLAP_SECONDS = 900
 BODY_MAX = 4 * 1024 * 1024
-REPORT_KIND, TASK_KIND = 'relayhall-report', 'relayhall-task'
-CATEGORIES = {REPORT_KIND: 'relayhall:report', TASK_KIND: 'relayhall:task'}
-REF_PREFIX = {REPORT_KIND: 'relayhall/report/', TASK_KIND: 'relayhall/task/'}
+REPORT_KIND, TASK_KIND, PROJECT_KIND = 'relayhall-report', 'relayhall-task', 'relayhall-project'
+CATEGORIES = {
+    REPORT_KIND: 'relayhall:report',
+    TASK_KIND: 'relayhall:task',
+    PROJECT_KIND: 'relayhall:project',
+}
+REF_PREFIX = {
+    REPORT_KIND: 'relayhall/report/',
+    TASK_KIND: 'relayhall/task/',
+    PROJECT_KIND: 'relayhall/project/',
+}
 SHARED_VISIBILITIES = ('default',)
 LOOPBACK_NAMES = ('localhost',)
 PUBLICATION_CONTRACT_PATH = '/board-publication/contract'
@@ -297,6 +306,36 @@ def render_task(row: dict) -> str:
     return text
 
 
+def render_project(row: dict) -> str:
+    name = str(row.get('name') or row.get('title') or '').replace('\n', ' ')
+    text = '# %s\n\n' % name
+    created = row.get('createdAt') or row.get('created_at')
+    updated = row.get('updatedAt') or row.get('updated_at')
+    text += _line('Project', name) + _line('Status', row.get('status')) + \
+        _line('Created', created) + _line('Updated', updated)
+    if row.get('goal'):
+        text += '\n## Goal\n\n%s\n' % row['goal']
+    if row.get('description'):
+        text += '\n## Description\n\n%s\n' % row['description']
+    phases = [p for p in row.get('phases') or [] if isinstance(p, dict)]
+    if phases:
+        text += '\n## Phases\n\n'
+        for phase in phases:
+            pname = str(phase.get('name') or '').replace('\n', ' ')
+            pstatus = str(phase.get('status') or '').replace('\n', ' ')
+            pgoal = str(phase.get('goal') or '').replace('\n', ' ').strip()
+            line = '- **%s** (%s)' % (pname, pstatus)
+            if pgoal:
+                line += ': %s' % pgoal
+            text += line + '\n'
+    charter = row.get('charter')
+    if isinstance(charter, dict) and charter.get('content'):
+        version = charter.get('version')
+        heading = '## Charter (v%s)' % version if version is not None else '## Charter'
+        text += '\n%s\n\n%s\n' % (heading, charter['content'])
+    return text
+
+
 def report_item(row: dict, projects: ProjectMap, policy: Policy, credential: str | None = None):
     """A Report row -> Document, or Tombstone (archived, deleted, withdrawn)."""
     ref = REF_PREFIX[REPORT_KIND] + _id(row.get('id'))
@@ -323,6 +362,27 @@ def task_item(row: dict, projects: ProjectMap, policy: Policy, credential: str |
         return Tombstone(ref, 'withdrawn')
     title = str(row.get('title') or '').strip()[:1024] or ref
     return Document(ref, project.compartment, title, CATEGORIES[TASK_KIND], 'text/markdown', render_task(row).encode('utf-8'))
+
+
+def project_item(row: dict, projects: ProjectMap, policy: Policy, credential: str | None = None):
+    """A Project row -> Document, or Tombstone (archived, withdrawn)."""
+    item_id = _id(row.get('id'))
+    ref = REF_PREFIX[PROJECT_KIND] + item_id
+    status = str(row.get('status') or '').lower()
+    if status == 'archived':
+        return Tombstone(ref, 'archived')
+    pid = str(row.get('projectId') or item_id)
+    project = projects.by_id.get(pid)
+    if (
+        status not in ('', 'active')
+        or bool(row.get('is_hidden'))
+        or project is None
+        or _carries_marker(row, policy.private_markers, credential)
+    ):
+        return Tombstone(ref, 'withdrawn')
+    title = str(row.get('name') or row.get('title') or '').strip()[:1024] or ref
+    return Document(ref, project.compartment, title, CATEGORIES[PROJECT_KIND], 'text/markdown',
+                    render_project(row).encode('utf-8'))
 
 
 # ---- the source: changes (to enqueue) and fetch (to publish) ----------------------------------------------------------
@@ -361,7 +421,7 @@ class RelayHallSource:
                  kinds=(REPORT_KIND, TASK_KIND), overlap_seconds: int = OVERLAP_SECONDS, max_pages: int = 1000,
                  require_publication: bool = False, deployment_id: str | None = None):
         self.client, self.projects, self.policy = client, projects, policy
-        if not set(kinds) <= {REPORT_KIND, TASK_KIND} or not kinds:
+        if not set(kinds) <= {REPORT_KIND, TASK_KIND, PROJECT_KIND} or not kinds:
             raise ValueError('kinds')
         self.kinds = tuple(kinds)
         self.overlap = datetime.timedelta(seconds=overlap_seconds)
@@ -445,6 +505,8 @@ class RelayHallSource:
                 kind = TASK_KIND
             elif kind_raw == 'report':
                 kind = REPORT_KIND
+            elif kind_raw == 'project':
+                kind = PROJECT_KIND
             else:
                 raise ConnectorError('response shape')
             object_id = _id(dec.get('objectId'))
@@ -516,7 +578,8 @@ class RelayHallSource:
         items = []
         seen = set()
         for kind, raw_id in refs:
-            kind_name = 'task' if kind == TASK_KIND else 'report' if kind == REPORT_KIND else None
+            kind_name = ('task' if kind == TASK_KIND else 'report' if kind == REPORT_KIND
+                         else 'project' if kind == PROJECT_KIND else None)
             if kind_name is None:
                 continue
             ident = _id(raw_id)
@@ -618,6 +681,8 @@ class RelayHallSource:
             return self._v2_changes(state)
         out = []
         for kind in self.kinds:
+            if kind == PROJECT_KIND:
+                continue
             found, mark = (self.report_changes if kind == REPORT_KIND else self.task_changes)(state.get(kind))
             out.extend(found)
             state[kind] = mark
@@ -636,7 +701,7 @@ class RelayHallSource:
 
     def _v2_fetch(self, kind: str, item: str):
         ref = REF_PREFIX[kind] + item
-        obj_kind = 'report' if kind == REPORT_KIND else 'task'
+        obj_kind = 'report' if kind == REPORT_KIND else 'project' if kind == PROJECT_KIND else 'task'
         if self._capability_token is None:
             self.check_publication_contract()
         dec_path = PUBLICATION_DECISIONS_PREFIX + obj_kind + '/' + item
@@ -708,6 +773,12 @@ class RelayHallSource:
                 'visibility': 'default',
             }
             return report_item(report_row_v2, ProjectMap([project]), self.policy, credential)
+        if kind == PROJECT_KIND:
+            project_row_v2 = {
+                **projection,
+                'projectId': projection.get('projectId', project_id),
+            }
+            return project_item(project_row_v2, ProjectMap([project]), self.policy, credential)
         task_row_v2 = {
             **projection,
             'project': project.name,
@@ -724,6 +795,8 @@ class RelayHallSource:
         item = _id(item)
         if self.require_publication:
             return self._v2_fetch(kind, item)
+        if kind == PROJECT_KIND:
+            raise ConnectorError('project requires publication protocol')
         credential = self.client.credential()
         if kind == REPORT_KIND:
             status, payload = self.client.get('/reports/' + item)

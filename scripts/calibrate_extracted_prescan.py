@@ -214,7 +214,7 @@ def _code_fixtures(rng):
             if any(c.islower() for c in v) and any(c.isupper() for c in v) and any(c.isdigit() for c in v):
                 return v
 
-    benign = {
+    clean = {
         "py-service": ("text/x-python", b"def clamp_bytes(val: int, floor: int = 1024) -> int:\n    return max(val, floor)\n"),
         "ts-types": ("text/typescript", b"export interface UploadReceipt {\n  readonly ref: string;\n  readonly digestionState: string;\n}\n"),
         "js-helper": ("text/javascript", b"export function shortHash(hex) { return String(hex || '').slice(0, 12); }\n"),
@@ -224,13 +224,13 @@ def _code_fixtures(rng):
         "json-cfg": ("application/json", b'{"embeddings": {"mode": "text", "dimensions": 768}, "ocr": true}\n'),
         "yaml-cfg": ("application/yaml", b"ocr:\n  enabled: true\n  languages: eng+pol\n"),
     }
-    secrets = {
+    planted = {
         "py-bearer": ("text/x-python", f'HEADERS = {{"Authorization": "Bearer {tok(40)}"}}\n'.encode("utf-8")),
         "ts-rh-cred": ("text/typescript", f'const TOKEN = "rh_live_abcd1234.{tok(24)}";\n'.encode("utf-8")),
         "sh-env-secret": ("application/x-sh", f'export API_SECRET={tok(40)}\n'.encode("utf-8")),
         "json-key": ("application/json", f'{{"api_secret": "{tok(40)}"}}\n'.encode("utf-8")),
     }
-    return benign, secrets
+    return clean, planted
 
 
 def calibrate_b4(repo_scan_dirs=()):
@@ -240,14 +240,14 @@ def calibrate_b4(repo_scan_dirs=()):
     out = {"seed": SEED + 4, "rule": "digest_prescan.secret_rule", "classes": {}, "parsers": {}}
     with tempfile.TemporaryDirectory() as tmp:
         # CSV & XLSX from filled BENIGN and secret_pages
-        benign_corpus = {k: fill(v, rng) for k, v in BENIGN.items()}
-        secret_corpus = secret_pages(rng)
+        clean_cases = {k: fill(v, rng) for k, v in BENIGN.items()}
+        planted_cases = secret_pages(rng)
         for cls_name, mt, builder in (
             ("csv", "text/csv", _csv_bytes),
             ("xlsx", parsers.XLSX_MEDIA_TYPE, _xlsx_bytes),
         ):
             row = {"benign": 0, "false_positives": [], "secret": 0, "misses": [], "not_extracted": []}
-            for kind, corpus in (("benign", benign_corpus), ("secret", secret_corpus)):
+            for kind, corpus in (("benign", clean_cases), ("secret", planted_cases)):
                 for name, lines in corpus.items():
                     text, how = extract(tmp, f"b4-{kind}-{name}.{cls_name}", mt, builder(lines))
                     if text is None:
@@ -265,9 +265,9 @@ def calibrate_b4(repo_scan_dirs=()):
             out["classes"][cls_name] = row
 
         # Code fixtures
-        code_benign, code_secret = _code_fixtures(rng)
+        code_clean, code_planted = _code_fixtures(rng)
         crow = {"benign": 0, "false_positives": [], "secret": 0, "misses": [], "not_extracted": []}
-        for kind, cmap in (("benign", code_benign), ("secret", code_secret)):
+        for kind, cmap in (("benign", code_clean), ("secret", code_planted)):
             for name, (mt, payload) in cmap.items():
                 text, how = extract(tmp, f"b4-{kind}-{name}", mt, payload)
                 if text is None:

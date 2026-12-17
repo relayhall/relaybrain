@@ -54,6 +54,36 @@ class PrescanCopy(unittest.TestCase):
         self.assertEqual(digest_prescan.secret_rule("AKIAIOSFODNN7EXAMPLE"), "aws_access_key")
         self.assertEqual(digest_prescan.secret_rule("ghp_" + "a" * 36), "github_token")
 
+    def test_calibrate_b4_json_emits_counts_only_and_no_planted_tokens(self):
+        import contextlib, importlib.util, io, json
+        from unittest import mock
+
+        script_path = Path(__file__).resolve().parent.parent / "scripts" / "calibrate_extracted_prescan.py"
+        spec = importlib.util.spec_from_file_location("calibrate_extracted_prescan", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        stdout = io.StringIO()
+        # Allow running even in CI venvs where optional openpyxl is absent by falling back to CSV bytes for xlsx.
+        orig_xlsx = mod._xlsx_bytes
+        def safe_xlsx(lines):
+            try:
+                return orig_xlsx(lines)
+            except ImportError:
+                return mod._csv_bytes(lines)
+
+        with mock.patch.object(mod, "_xlsx_bytes", side_effect=safe_xlsx):
+            with mock.patch.object(mod, "extract", side_effect=lambda _t, _n, mt, data: (data.decode("utf-8", errors="replace"), f"mock@{mt}")):
+                with contextlib.redirect_stdout(stdout):
+                    rc = mod.main(["--b4"])
+        self.assertEqual(rc, 0)
+        raw = stdout.getvalue()
+        report = json.loads(raw)
+        self.assertEqual(set(report["classes"].keys()), {"csv", "xlsx", "code"})
+        self.assertEqual(report["classes"]["code"]["misses"], [])
+        for forbidden in ("rh_live_abcd1234", "API_SECRET=", "Authorization: Bearer", "BEGIN RSA PRIVATE KEY", "AKIA"):
+            self.assertNotIn(forbidden, raw)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -70,13 +70,17 @@ class Snapshot(unittest.TestCase):
         doc = self.snapshot(inventory=[
             (None, 2, 8, 7),
             ("relayhall:report", 1, 3, 3),
+            ("relayhall:project", 1, 1, 1),
             ("relaybrain:document", 1, 0, 0),
             ("relaybrain:document-text", 1, 5, 4),
         ])
         inv = doc["inventory"]
         self.assertEqual((inv["items"], inv["chunks"], inv["vectors"]), (2, 8, 7))
         self.assertEqual({c["category"]: c["items"] for c in inv["byCategory"]},
-                         {"relayhall:report": 1, "relaybrain:document": 1, "relaybrain:document-text": 1})
+                         {"relayhall:report": 1, "relayhall:project": 1,
+                          "relaybrain:document": 1, "relaybrain:document-text": 1})
+        self.assertIn("relayhall:project", ps.CATEGORIES)
+        self.assertIn("^relayhall/project/", ps.INVENTORY_SQL)
         self.assertNotIn("items", doc)
         self.assertNotIn("itemsTruncated", doc)
 

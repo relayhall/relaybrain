@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — RB-12 (`relayhall-project` Board Publication) & `v0.1.0-beta.3` Upgrade Notes
+
+- **RB-12 (`relayhall-project` governed Project publication):** Extended the governed RelayHall Board v2 connector (`connectors/relayhall.py`, `deployment_config.py`, `foundation/postgres/notes.py`, `processing_status.py`, `runtime_pg_ingest.py`) to admit `relayhall-project` (`relayhall:project` category, `relayhall/project/<id>` ref). Projects render their description, goal, non-archived Phases with goals, and current Charter under Core v2 `publish`/`withdraw` + `/board-publication/broker/get` fail-closed release authorization. Automatically enabling Board publication remains OFF by default (`"enabled": false` on Core, opt-in `"relayhall-project"` in `relayhall_source.kinds`).
+- **`v0.1.0-beta.3` Upgrade Notes:**
+  1. **`"processing_status": true` in `config/ingest.json`:** Processing queue and inventory status sampling is an explicit top-level boolean opt-in (`"processing_status": true` on PostgreSQL + local CAS installs; existing configs keep sampling disabled unless set).
+  2. **`relayhall_source.projects: "auto"` removed:** `deployment_config.py` refuses `"projects": "auto"`; operators must configure an explicit list of `{id, name, compartment}` project mappings matching `compartment == id`.
+  3. **Migration `0040_vector_search_hnsw_stability.sql` ownership on already-provisioned bases:** Because `provision-store.sql` / `provision-store-capabilities.sql` transfer `rb_model.ensure_projection_index` (`relaybrain_ingest`) and `rb_model.search_projections` (`relaybrain_vector_owner`) away from `relaybrain_migration_owner`, return both functions to `relaybrain_migration_owner` as superuser before running `relaybrain-pg-migrate upgrade` through `0040`, then call `reapply_store_provisioning()` (or re-run `provision-store.sql` + `provision-store-capabilities.sql`) as superuser afterward before restarting services.
+
 ## Unreleased — Stand-alone RelayBrain Cutover & Migration 0034 Owner-Only Privacy (cards 029705b4, adb54bc9, 7defaf46)
 
 - **S1/S2 (`embedder --adopt` & G1 document posture):** Added `relaybrain install embedder --adopt` for hand-built host-unit estates (`src/relaybrain/installer.py`), and enforced the split store's document posture when `governor.target = "native"` (personal binary uploads admitted with post-commit digestion; non-personal binary uploads refused under G1).

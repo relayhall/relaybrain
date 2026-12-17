@@ -98,9 +98,11 @@ condition (for N5)" of docs/erasure.md).
   tombstone. Archived, soft-deleted and absent (404 on the single read) items are tombstones.
 - Transport: https, or plain http only to a loopback host; no redirect followed; the credential is a `secret-ref:`
   resolved per request and never in an exception or a document.
-- Documents: refs `relayhall/report/<id>` and `relayhall/task/<id>`, categories `relayhall:report` and `relayhall:task`,
-  kind `docs`, the item rendered as markdown (title, server-side metadata, body; a Task's subtasks and success criteria).
-  The deployment's descriptor must list the two categories for them to be searchable.
+- Documents: refs `relayhall/report/<id>`, `relayhall/task/<id>`, and (via v2 Board publication) `relayhall/project/<id>`,
+  categories `relayhall:report`, `relayhall:task`, and `relayhall:project`, kind `docs`, the item rendered as markdown
+  (title/name, server-side metadata, body/goal; a Task's subtasks and success criteria; a Project's description, goal,
+  non-archived Phases with goals, and Charter). The deployment's descriptor lists the configured categories so they are
+  searchable.
 
 ## The worker (section 8.3, "Worker")
 
@@ -112,7 +114,8 @@ bounded backoff). The queue holds no content, so nothing an erasure must find wa
 
 ## Board source in the ingest daemon
 
-Board ingestion is off unless the operator supplies a `relayhall_source` block with explicit project IDs. An installation
+Board ingestion is off unless the operator supplies a `relayhall_source` block with explicit project IDs (`projects: "auto"`
+is refused; `compartment` must equal `id`). An installation
 without that block keeps its existing ingestion behavior. The Board worker shares the deployment's ingestion login and
 embedding pipeline. A source refusal logs the exception class and leaves document and note processing running. A lost
 database connection still terminates the daemon so its supervisor can restart it.
@@ -127,7 +130,7 @@ database connection still terminates the daemon so its supervisor can restart it
      "compartment": "00000000-0000-4000-8000-000000000001"}
   ],
   "shared_visibilities": ["default"],
-  "kinds": ["relayhall-report", "relayhall-task"],
+  "kinds": ["relayhall-report", "relayhall-task", "relayhall-project"],
   "state_file": "/var/lib/relaybrain/relayhall-ingest-state.json",
   "poll_seconds": 60,
   "batch": 10,
@@ -164,9 +167,9 @@ does not establish eligibility.
   to a `Tombstone` fail-closed; Core/broker unavailability fails closed as a retriable `ConnectorError` without leaking
   cached content. Automatic publication stays off by default (`enabled: false`), with zero general backfill.
 
-### Optional processing statistics
+### Optional processing statistics (`v0.1.0-beta.3` opt-in)
 
-Set the top-level `"processing_status": true` on a PostgreSQL ingest daemon with local CAS to enable sampling.
+Set the top-level `"processing_status": true` in `config/ingest.json` on a PostgreSQL ingest daemon with local CAS to enable sampling.
 Existing configurations and one-shot jobs start no status worker. The optional worker uses the same existing
 ingest login through a separate read-only connection. It reads queue counts and writes an atomic aggregate
 snapshot at most once per five seconds. The inventory query runs at most once per thirty seconds, including
@@ -174,8 +177,9 @@ during sustained ingestion. Queries have a short statement timeout. A slow or un
 hold the ingestion connection. S3-only installations do not start the worker.
 
 The file lives beside the CAS root and is bound to one deployment. The queue excludes jobs without a
-deployment-qualified kind. Notes throughput comes from the local reconciliation pass. The inventory result
-contains at most six category rows and one total row. It counts current live heads and active projections
+deployment-qualified kind. Notes throughput comes from the local reconciliation pass. The inventory result contains at most seven category rows and one total row (`relayhall:report`, `relayhall:task`,
+`relayhall:project`, `relaybrain:note`, `relaybrain:document`, `relaybrain:document-text`, `relaybrain:document-transcript`).
+It counts current live heads and active projections
 and counts a document and its derived records as one logical item. Old sidecar schemas and invalid data
 yield an unavailable processing result while other statistics remain usable.
 

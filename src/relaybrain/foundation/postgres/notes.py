@@ -20,6 +20,7 @@ DOCUMENT_CATEGORIES = ("relaybrain:document", "relaybrain:document-text")
 RELAYHALL_KIND_CATEGORIES = {
     "relayhall-report": "relayhall:report",
     "relayhall-task": "relayhall:task",
+    "relayhall-project": "relayhall:project",
 }
 TYPE_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 REF_PREFIX = "note/"
