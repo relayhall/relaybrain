@@ -40,7 +40,7 @@ Every native shared library bundled inside a locked wheel is recorded with its S
   - `cryptography/hazmat/bindings/_rust.abi3.so` (`3d6423664bffe926fd91d1913d1c5ddda5c31ee7ff1cae06fc8b71c47c9501a1`): `Apache-2.0 OR BSD-3-Clause`.
 - **`pypdfium2 5.14.0`**:
   - `pypdfium2_raw/libpdfium.so` (`fd4de9f91f183476d04b1bc3fd17dacd95aba349c55d2c376512d95e082b441e`): Chromium PDFium (`Apache-2.0 AND BSD-3-Clause AND FTL AND ICU AND MIT AND IJG AND BSD-2-Clause AND Libpng AND Zlib`).
-- **`pillow 12.3.0` (`pillow.libs/`)**:
+- **`pillow 13.0.0` (`pillow.libs/`)**:
   - 18 shared codec libraries (`libXau`, `libavif`, `libbrotlicommon`, `libbrotlidec`, `libfreetype` elected under `FTL`, `libharfbuzz`, `libjpeg`, `liblcms2`, `liblzma`, `libopenjp2`, `libpng16`, `libsharpyuv`, `libtiff`, `libwebp`, `libwebpdemux`, `libwebpmux`, `libxcb`, `libzstd`).
 - **`lxml 6.1.3`**:
   - `lxml/etree.cpython-312-x86_64-linux-gnu.so` (`857d4774abd3ac4382f2de2e0e8e38d4e5bdbd18afb88781b6405cefee6fa02a`): `BSD-3-Clause AND MIT AND Zlib AND LGPL-2.1-only` (`libxml2`/`libxslt`/`libexslt` `MIT`, `zlib` `Zlib`, `libiconv` `LGPL-2.1-only` `https://www.gnu.org/software/libiconv/`).

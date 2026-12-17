@@ -571,16 +571,32 @@ class EstatePasswdTests(unittest.TestCase):
         self.assertTrue(any("must have a nologin shell" in e for e in self.errors()))
     def test_a_password_field_that_is_not_x_is_red(self):
         self.write(["root:$6$salt$hash:0:0:root:/nonexistent:/sbin/nologin"] + self.GOOD[1:])
-        self.assertTrue(any("literal password field x" in e for e in self.errors()))
+        errors = self.errors()
+        self.assertTrue(any("literal password field x" in e for e in errors))
+        self.assertFalse(any("$6$salt$hash" in e for e in errors), errors)
     def test_the_image_postgres_entry_must_keep_its_ids(self):
         self.write([self.GOOD[0], "postgres:x:1000:1000:postgres:/nonexistent:/sbin/nologin", self.GOOD[2]])
         self.assertTrue(any("postgres entry must be 999:999" in e for e in self.errors()))
     def test_a_malformed_line_or_a_missing_file_is_red(self):
         self.write(self.GOOD[:2] + ["relaybrain-pg:x:4242:4242:/tmp:/sbin/nologin"])
-        self.assertTrue(any("not a 7-field passwd entry" in e for e in self.errors()))
+        errors = self.errors()
+        self.assertTrue(any("not a 7-field passwd entry" in e for e in errors))
+        self.assertFalse(any("relaybrain-pg:x:4242" in e for e in errors), errors)
         (self.estate / "postgres" / "passwd").unlink()
         self.assertEqual(len(self.errors()), 1)
         self.assertIn("missing", self.errors()[0])
+    def test_main_stderr_does_not_echo_password_field_prefix(self):
+        import contextlib, io
+        copy = Copy(self); copy.instantiate()
+        self.write(["root:$6$SecretSaltHash:0:0:root:/nonexistent:/sbin/nologin"] + self.GOOD[1:])
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = module.main(["--estate", str(self.estate), str(copy.dir)])
+        self.assertEqual(rc, 1)
+        err_text = stderr.getvalue()
+        self.assertIn("literal password field x", err_text)
+        self.assertNotIn("$6$SecretSalt", err_text)
+        self.assertNotIn("SecretSalt", err_text)
     def test_a_padded_or_empty_name_is_red(self):
         # r10 MINOR-1, the reviewer's own variants: ` root` is not `root`, so it was taken for the
         # service entry and the file passed as root + postgres + a padded root.

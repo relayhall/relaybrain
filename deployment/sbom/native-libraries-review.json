@@ -137,144 +137,144 @@
     },
     "pillow.libs/libXau-154567c4.so.6.0.0": {
       "name": "libXau",
-      "wheel": "pillow==12.3.0",
-      "sha256": "05484d24bf78cb8ed03169f1cb067204d829cb7af21de8820400d29d115e4320",
+      "wheel": "pillow==13.0.0",
+      "sha256": "8b5a93469805d3550471766696d4755f05bc6ca0587f22c03037ca7d12545c8b",
       "upstream": "X.Org libXau",
       "license": "MIT",
       "review": "N8 reviewed: X.Org libXau under MIT licence bundled in pillow"
     },
-    "pillow.libs/libavif-8a7f9d56.so.16.4.2": {
+    "pillow.libs/libavif-c6062d5f.so.16.4.2": {
       "name": "libavif",
-      "wheel": "pillow==12.3.0",
-      "sha256": "3a8819e60f0fd7c716ef14776085a81c941db354002a9f9a679da38447e5507f",
+      "wheel": "pillow==13.0.0",
+      "sha256": "d12ec0b696860b292114b130ecac6082fc75c198c1b4fa57b26089e9b0a7eb6a",
       "upstream": "AOMedia libavif",
       "license": "BSD-2-Clause",
       "review": "N8 reviewed: AOMedia libavif under BSD-2-Clause bundled in pillow"
     },
     "pillow.libs/libbrotlicommon-53534446.so.1.2.0": {
       "name": "libbrotlicommon",
-      "wheel": "pillow==12.3.0",
-      "sha256": "d0034d3c0dc0dc698266f9ce61ef1701402960eb0f18c0defadc61b91f793d88",
+      "wheel": "pillow==13.0.0",
+      "sha256": "72c1ab487e4bd44c906336747bf1926cbf5f164f9d05e0b4fd18b7d8d113b7fe",
       "upstream": "Google Brotli",
       "license": "MIT",
       "review": "N8 reviewed: Brotli common dictionary library under MIT licence bundled in pillow"
     },
     "pillow.libs/libbrotlidec-7e5462ba.so.1.2.0": {
       "name": "libbrotlidec",
-      "wheel": "pillow==12.3.0",
-      "sha256": "301d8f1b7365c0204485f7bdc89165936fa8212b36c4f78563fe4229df53863c",
+      "wheel": "pillow==13.0.0",
+      "sha256": "1b497acc3d8d8e1fc286088f0c288be7c0c54bf5a8fa94b12b23e54de205d48c",
       "upstream": "Google Brotli",
       "license": "MIT",
       "review": "N8 reviewed: Brotli decoder library under MIT licence bundled in pillow"
     },
-    "pillow.libs/libfreetype-9fc94c80.so.6.20.6": {
+    "pillow.libs/libfreetype-57f805ba.so.6.20.6": {
       "name": "libfreetype",
-      "wheel": "pillow==12.3.0",
-      "sha256": "994d650f4fe686013580524dd868d7001325fa3bbf408800eaa4778138a7e690",
+      "wheel": "pillow==13.0.0",
+      "sha256": "5be086dea47fd1c3fadd431ee79fe0b5e5a0c6c38e78f1db55cf2dad17dea430",
       "upstream": "FreeType 2",
       "license": "FTL",
       "review": "N8 reviewed: FreeType 2 font engine elected under permissive FreeType License (FTL)"
     },
-    "pillow.libs/libharfbuzz-172d1f63.so.0.61421.0": {
+    "pillow.libs/libharfbuzz-fb49c9fc.so.0.61450.0": {
       "name": "libharfbuzz",
-      "wheel": "pillow==12.3.0",
-      "sha256": "7ff87422406706600619c8467a2daa42a8122207dcb95337273ae18419f7a220",
+      "wheel": "pillow==13.0.0",
+      "sha256": "4a30b9e3a12a72691b70b14945f3e8adaa8c2bc191bd8b706aae6ed0f0fa9fc0",
       "upstream": "HarfBuzz",
       "license": "MIT",
       "review": "N8 reviewed: HarfBuzz text shaping library under Old-MIT/MIT licence bundled in pillow"
     },
-    "pillow.libs/libjpeg-31e2ca52.so.62.4.0": {
+    "pillow.libs/libjpeg-6dc8d115.so.62.4.0": {
       "name": "libjpeg",
-      "wheel": "pillow==12.3.0",
-      "sha256": "6d7c754529b30aff22efaaf88ba02061714591702c03f297f00ccb32ee6d9d9a",
+      "wheel": "pillow==13.0.0",
+      "sha256": "cc04bc42fd6296e81d24d13955fb95bd829624f6c74105eaf4a7fcf2ce42e048",
       "upstream": "libjpeg-turbo",
       "license": "IJG AND BSD-3-Clause AND Zlib",
       "review": "N8 reviewed: libjpeg-turbo under permissive IJG, BSD-3-Clause, and Zlib licences bundled in pillow"
     },
-    "pillow.libs/liblcms2-dade1fbf.so.2.0.19": {
+    "pillow.libs/liblcms2-88eaba2f.so.2.0.19": {
       "name": "liblcms2",
-      "wheel": "pillow==12.3.0",
-      "sha256": "2549d6886e7de9960792e10ac87acfb9895e2afae85b7aac02108080cc7d3a71",
+      "wheel": "pillow==13.0.0",
+      "sha256": "4cf9f69016c7804bcb4fa56f5bbc55640cb1b7196ac7b93ba29ed9df9bd9ff4d",
       "upstream": "Little CMS 2",
       "license": "MIT",
       "review": "N8 reviewed: Little CMS 2 color engine under MIT licence bundled in pillow"
     },
-    "pillow.libs/liblzma-2be87c3e.so.5.8.3": {
+    "pillow.libs/liblzma-de26b416.so.5.8.4": {
       "name": "liblzma",
-      "wheel": "pillow==12.3.0",
-      "sha256": "535737fa00b49f62d14d6d9bce76482440df700b33d2666d636894f751dd25f1",
+      "wheel": "pillow==13.0.0",
+      "sha256": "ab4d2f260d6777088cc4bd96ce4997a5199d20b94e146a764b02c37d42477ce9",
       "upstream": "XZ Utils liblzma",
       "license": "0BSD",
       "review": "N8 reviewed: XZ Utils liblzma compression library under 0BSD bundled in pillow"
     },
-    "pillow.libs/libopenjp2-b07f72ad.so.2.5.4": {
+    "pillow.libs/libopenjp2-e530e1bf.so.2.5.4": {
       "name": "libopenjp2",
-      "wheel": "pillow==12.3.0",
-      "sha256": "185cb358047fd8b351c1d05b84a7e906c59d68d7f41222805f7042895ae266d8",
+      "wheel": "pillow==13.0.0",
+      "sha256": "eea7a2058e0f2084d41ba88c561bddc866bd38e74f76b5ca4fccb965e2fb1c24",
       "upstream": "OpenJPEG",
       "license": "BSD-2-Clause",
       "review": "N8 reviewed: OpenJPEG 2000 codec under BSD-2-Clause bundled in pillow"
     },
-    "pillow.libs/libpng16-abb096d5.so.16.58.0": {
+    "pillow.libs/libpng16-1d1ba958.so.16.58.0": {
       "name": "libpng16",
-      "wheel": "pillow==12.3.0",
-      "sha256": "44f1d1d821c9b57cda2b32d4a278eeaa03bc9930ae9da0ec0f384c3daf165e12",
+      "wheel": "pillow==13.0.0",
+      "sha256": "38d5a01026f61afba1bb94698846722840067fc87b2ee9003fe8dcccf1bc155f",
       "upstream": "libpng",
       "license": "Libpng",
       "review": "N8 reviewed: libpng 1.6 reference library under permissive Libpng licence bundled in pillow"
     },
     "pillow.libs/libsharpyuv-0066295b.so.0.1.2": {
       "name": "libsharpyuv",
-      "wheel": "pillow==12.3.0",
-      "sha256": "c2c5e89368b3bf9276a3cfea7e52ceb624db1c0c986c127169616219d5325807",
+      "wheel": "pillow==13.0.0",
+      "sha256": "8abd5c39ee3b26330288b2e833d4d9b5d4b5ed4c881649057354df17326b6996",
       "upstream": "WebP libsharpyuv",
       "license": "BSD-3-Clause",
       "review": "N8 reviewed: WebP libsharpyuv colour conversion library under BSD-3-Clause bundled in pillow"
     },
-    "pillow.libs/libtiff-fc87e79d.so.6.2.0": {
+    "pillow.libs/libtiff-20b7e810.so.6.3.0": {
       "name": "libtiff",
-      "wheel": "pillow==12.3.0",
-      "sha256": "522bafb6812978fc53db6c32e5c57786186b551fc5fd6a7c61b857ca01261d16",
+      "wheel": "pillow==13.0.0",
+      "sha256": "729883f61144533eb3215d405e4daad528a68f89e9a1fccf51e9862819f30020",
       "upstream": "LibTIFF",
       "license": "libtiff",
       "review": "N8 reviewed: LibTIFF library under permissive libtiff BSD-style licence bundled in pillow"
     },
     "pillow.libs/libwebp-51b0b3f7.so.7.2.0": {
       "name": "libwebp",
-      "wheel": "pillow==12.3.0",
-      "sha256": "7df9ad3680dd09d756511334791c8c896207863816eb2910840e5fc4ae10028a",
+      "wheel": "pillow==13.0.0",
+      "sha256": "6a97159a7c36acacb112618eb74720c97bbab4ecc499a8bfeb495dd726285259",
       "upstream": "WebP libwebp",
       "license": "BSD-3-Clause",
       "review": "N8 reviewed: WebP codec library under BSD-3-Clause bundled in pillow"
     },
     "pillow.libs/libwebpdemux-9fe2abcc.so.2.0.17": {
       "name": "libwebpdemux",
-      "wheel": "pillow==12.3.0",
-      "sha256": "a7ccaaf4388d8ec212ca85be17907e8e021b7da113f7f48c47722c1ebe602f8e",
+      "wheel": "pillow==13.0.0",
+      "sha256": "5d728787db553c48c74dccd93d2763ec88234850a5f2f821df11483c8d28d2a7",
       "upstream": "WebP libwebpdemux",
       "license": "BSD-3-Clause",
       "review": "N8 reviewed: WebP demuxer library under BSD-3-Clause bundled in pillow"
     },
     "pillow.libs/libwebpmux-8fb1c9f6.so.3.1.2": {
       "name": "libwebpmux",
-      "wheel": "pillow==12.3.0",
-      "sha256": "48ebf91c4d208901a48f851fb4c851d380fededd2a272104e3ca24c17499deba",
+      "wheel": "pillow==13.0.0",
+      "sha256": "6bdb41f738f088e7420374d67a4a6523cc4786f340d355d2bf4f124dcf3d5820",
       "upstream": "WebP libwebpmux",
       "license": "BSD-3-Clause",
       "review": "N8 reviewed: WebP muxer library under BSD-3-Clause bundled in pillow"
     },
-    "pillow.libs/libxcb-ad31f5a3.so.1.1.0": {
+    "pillow.libs/libxcb-9065bb12.so.1.1.0": {
       "name": "libxcb",
-      "wheel": "pillow==12.3.0",
-      "sha256": "633fe8df9f1bfc0ef60de6a3495a599ec56e56216491b90b79604cfecfb88000",
+      "wheel": "pillow==13.0.0",
+      "sha256": "f3707868b0b2e78dbdac0994d2977b0ec4303c9c6250f03576b1bd93c42cad63",
       "upstream": "X.Org libxcb",
       "license": "MIT",
       "review": "N8 reviewed: X.Org C Binding library under MIT licence bundled in pillow"
     },
-    "pillow.libs/libzstd-44be1190.so.1.5.7": {
+    "pillow.libs/libzstd-40ad5e7e.so.1.5.7": {
       "name": "libzstd",
-      "wheel": "pillow==12.3.0",
-      "sha256": "9501ab40e92a57491cadd2d02df46b596f24e74e6c0476b8500793f822fa0072",
+      "wheel": "pillow==13.0.0",
+      "sha256": "95a5af7845018639470635243c36b428f90af32b728804af6d951e7fcb08bbea",
       "upstream": "Zstandard libzstd",
       "license": "BSD-3-Clause",
       "review": "N8 reviewed: Zstandard compression library elected under BSD-3-Clause bundled in pillow"

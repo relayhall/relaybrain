@@ -15,10 +15,11 @@
   "distributions": {
     "pip": "25.1.1",
     "setuptools": "80.9.0",
-    "wheel": "0.45.1",
+    "wheel": "0.48.0",
     "relaybrain": "0.1.0b1",
     "lxml": "6.1.3",
-    "pillow": "12.3.0",
+    "packaging": "26.3",
+    "pillow": "13.0.0",
     "pypdfium2": "5.14.0",
     "python-docx": "1.2.0",
     "typing-extensions": "4.16.0",
@@ -30,12 +31,12 @@
   "metadata_overrides": {},
   "licence_exceptions": {
     "pillow": {
-      "version": "12.3.0",
+      "version": "13.0.0",
       "license": "MIT-CMU",
       "basis": "digester image policy: permissive Historical Permission Notice and Disclaimer / MIT-CMU variant on unmodified image decoder pinned with hashes",
       "files": [
         {
-          "path": "pillow-12.3.0.dist-info/licenses/LICENSE",
+          "path": "pillow-13.0.0.dist-info/licenses/LICENSE",
           "sha256": "dda12a98c1979cf3d94df1cff45d27a4cb3f04a60c76f76902ac54cac03ec0ce"
         }
       ]

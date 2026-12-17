@@ -139,7 +139,7 @@ class BoardIngestWorker(ingest.IngestWorker):
         def existing(tx):
             cursor = tx.execute(
                 "SELECT ref FROM rb_publication.heads WHERE deployment_id=%s AND NOT tombstoned"
-                " AND (starts_with(ref,'relayhall/task/') OR starts_with(ref,'relayhall/report/'))",
+                " AND (starts_with(ref,'relayhall/task/') OR starts_with(ref,'relayhall/report/') OR starts_with(ref,'relayhall/project/'))",
                 (self.pipeline.deployment_id,),
             )
             return list(iter(cursor.fetchone, None))

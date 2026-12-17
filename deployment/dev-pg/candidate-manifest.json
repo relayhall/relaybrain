@@ -12,7 +12,7 @@
     "deployment/dev-pg/relaybrain-pg-lifecycle.service": "c32e4a552180e257be2b69315e259a98c950aa13b9bb1e505000982a1bb9e04c",
     "deployment/dev-pg/relaybrain-pg-source.service": "df59604f9eb4d2e806798f6a4a7310706bc5205dd13390fc7016e05b7bbf1782",
     "docs/dev-pg-candidate.md": "47abdcaaded6140fc802ca39a832c9326b88de3af6fbd4b75178440c82da63b8",
-    "scripts/validate_dev_pg_candidate.py": "f9eff06b71254bd911d8aa9da4515be7d2e408aa5309da6c269404497e788fa3",
-    "tests/test_dev_pg_candidate.py": "348fae0a1e9e8d5714b48590f8b5d3651edb9e807b072f0b26653f9ffcad9697"
+    "scripts/validate_dev_pg_candidate.py": "6c8519a0b4a791ff919c9ef251e5c0634d7edd892fbc0a7bdc38e9e88d24de66",
+    "tests/test_dev_pg_candidate.py": "248221b8bceb579bfa6c7dc28b1361aba9d53998a0b38a5a0ebc0e63f77be6cd"
   }
 }

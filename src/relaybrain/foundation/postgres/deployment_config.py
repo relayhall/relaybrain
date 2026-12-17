@@ -716,7 +716,7 @@ def _relayhall_source_config(value):
     try:connector.ProjectMap([connector.Project(*p) for p in projects])
     except ValueError as error:raise ConfigRefused("relayhall_source."+str(error)) from None
     projects=tuple(projects)
-    kinds=_text_list(d.get("kinds"),"relayhall_source.kinds",2,"relayhall-(report|task)",(connector.REPORT_KIND,connector.TASK_KIND))
+    kinds=_text_list(d.get("kinds"),"relayhall_source.kinds",3,"relayhall-(report|task|project)",(connector.REPORT_KIND,connector.TASK_KIND))
     _require(len(kinds)>=1,"relayhall_source.kinds")
     visibilities=_text_list(d.get("shared_visibilities"),"relayhall_source.shared_visibilities",8,"[a-z0-9_-]{1,32}",
         connector.SHARED_VISIBILITIES)

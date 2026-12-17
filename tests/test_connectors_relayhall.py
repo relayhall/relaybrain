@@ -152,6 +152,39 @@ class Mapping(Base):
         self.assertEqual(rh.task_item(task_row(project="Beta", description="kf:private"), PROJECTS,
                                       rh.Policy(private_markers=("kf:private",))).reason, "withdrawn")
 
+    def test_a_project_renders_goal_phases_and_charter_and_fails_closed(self):
+        row = {
+            "id": P1,
+            "projectId": P1,
+            "name": "Alpha",
+            "description": "Core project description",
+            "goal": "Ship governed project publication",
+            "status": "active",
+            "phases": [
+                {"id": "ph-1", "name": "Build", "goal": "Implement connector", "status": "in-progress", "position": 0},
+            ],
+            "charter": {"content": "Rule 1: Keep publication opt-in.", "version": 3},
+            "createdAt": "2026-12-10T00:00:00Z",
+            "updatedAt": "2026-12-14T00:00:00Z",
+        }
+        item = rh.project_item(row, PROJECTS, rh.Policy(private_markers=("kf:private",)), TOKEN)
+        self.assertIsInstance(item, Document)
+        self.assertEqual((item.ref, item.compartment, item.category, item.kind, item.media_type, item.title),
+                         ("relayhall/project/" + P1, "c-alpha", "relayhall:project", "docs", "text/markdown", "Alpha"))
+        text = item.data.decode()
+        self.assertIn("# Alpha\n", text)
+        self.assertIn("## Goal\n\nShip governed project publication\n", text)
+        self.assertIn("## Description\n\nCore project description\n", text)
+        self.assertIn("- **Build** (in-progress): Implement connector\n", text)
+        self.assertIn("## Charter (v3)\n\nRule 1: Keep publication opt-in.\n", text)
+        self.assertEqual(rh.project_item({**row, "status": "archived"}, PROJECTS, rh.Policy()).reason, "archived")
+        self.assertEqual(rh.project_item({**row, "is_hidden": True}, PROJECTS, rh.Policy()).reason, "withdrawn")
+        self.assertEqual(rh.project_item({**row, "id": str(uuid.UUID(int=99)), "projectId": str(uuid.UUID(int=99))},
+                                         PROJECTS, rh.Policy()).reason, "withdrawn")
+        self.assertEqual(rh.project_item({**row, "goal": "kf:private"}, PROJECTS,
+                                         rh.Policy(private_markers=("kf:private",))).reason, "withdrawn")
+        self.assertEqual(rh.project_item({**row, "description": "leak " + TOKEN}, PROJECTS, rh.Policy(), TOKEN).reason, "withdrawn")
+
     def test_the_project_map_refuses_bad_and_duplicate_entries(self):
         for rows in ([{"id": P1, "name": "A"}], [{"id": P1, "name": "A", "compartment": "c"}, {"id": P1, "name": "B", "compartment": "d"}],
                      "not a list", [None]):
@@ -209,6 +242,8 @@ class Polling(Base):
         self.assertEqual(source.fetch(rh.TASK_KIND + "/" + task["id"]).compartment, "c-alpha")
         with self.assertRaises(rh.ConnectorError):
             source.fetch("other-kind/" + row["id"])
+        with self.assertRaises(rh.ConnectorError):
+            self.source(kinds=(rh.PROJECT_KIND,)).fetch(rh.PROJECT_KIND + "/" + P1)
 
     def test_a_row_that_is_not_the_one_asked_for_is_refused(self):
         row = report_row(project_id=P1)
@@ -224,7 +259,7 @@ class Polling(Base):
         self.assertNotEqual(change_ids(d, change), change_ids(d, rh.Change(rh.REPORT_KIND, P1, "2026-10-26T10:00:01Z")))
         self.assertNotEqual(change_ids(d, change), change_ids(d, rh.Change(rh.TASK_KIND, P1, "2026-10-26T10:00:00Z")))
         self.assertNotEqual(change_ids(d, change), change_ids(other, change))
-        for kind in (rh.REPORT_KIND, rh.TASK_KIND):
+        for kind in (rh.REPORT_KIND, rh.TASK_KIND, rh.PROJECT_KIND):
             self.assertLessEqual(len(effect_kind(d, rh.Change(kind, P1, "x"))), 128)
         self.assertEqual(effect_kind(d, change), "ingest/%s/relayhall-report/%s" % (d, P1))
 

@@ -19,7 +19,7 @@ WRITE_EVERY_SECONDS = 5.0
 INVENTORY_EVERY_SECONDS = 30.0
 
 CATEGORIES = frozenset({
-    "relayhall:report", "relayhall:task", "relaybrain:note", "relaybrain:document",
+    "relayhall:report", "relayhall:task", "relayhall:project", "relaybrain:note", "relaybrain:document",
     "relaybrain:document-text", "relaybrain:document-transcript",
 })
 
@@ -40,13 +40,14 @@ SELECT pipeline,
 FROM scoped o JOIN rb_jobs.jobs j ON o.id=j.outbox_id GROUP BY 1"""
 QUEUE_FIELDS = ("pipeline", "queued", "retrying", "running", "failed", "done", "oldest_pending")
 
-# Count only current heads and active projections. Return one total row and at most six category
+# Count only current heads and active projections. Return one total row and at most seven category
 # rows. Reference identities stay in PostgreSQL, including the doc ID needed to merge derivatives.
 INVENTORY_SQL = r"""WITH live AS (
  SELECT h.deployment_id,r.id,
   CASE
    WHEN h.ref ~ '^relayhall/report/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN 'relayhall:report'
    WHEN h.ref ~ '^relayhall/task/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN 'relayhall:task'
+   WHEN h.ref ~ '^relayhall/project/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN 'relayhall:project'
    WHEN h.ref ~ '^note/[0-9a-f]{32}$' THEN 'relaybrain:note'
    WHEN h.ref ~ '^doc/[0-9a-f]{32}$' THEN 'relaybrain:document'
    WHEN h.ref ~ '^doc/[0-9a-f]{32}[.]text$' THEN 'relaybrain:document-text'
@@ -74,7 +75,7 @@ SELECT l.category,count(DISTINCT l.logical_ref) AS items,coalesce(sum(c.n),0)::b
  coalesce(sum(v.n),0)::bigint AS vectors
 FROM classified l LEFT JOIN chunks c ON c.revision_id=l.id LEFT JOIN vectors v ON v.revision_id=l.id
 GROUP BY GROUPING SETS ((),(l.category))
-ORDER BY l.category NULLS FIRST LIMIT 7"""
+ORDER BY l.category NULLS FIRST LIMIT 8"""
 
 
 def _iso(value) -> str | None:
